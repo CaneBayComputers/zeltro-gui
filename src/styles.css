@@ -3008,6 +3008,10 @@ body { overflow: hidden; }
     flex: 1 1 auto;
     min-height: 0;
     position: relative;
+    /* Clipped. Between a size change and the refit that follows it, xterm can
+       draw a row past its box — and an unclipped terminal then sat on top of
+       the message bar and swallowed the click meant to unfold it. */
+    overflow: hidden;
     background: var(--term-bg);
 }
 .session-viewport .terminal-pane {
@@ -3079,3 +3083,54 @@ body { overflow: hidden; }
 
 .zoom-control { display: flex; align-items: center; gap: 0.5rem; }
 .zoom-control input[type="range"] { flex: 1 1 auto; }
+
+/* The message box: a bar that folds it away or drags it taller, above the
+   text area and its buttons. */
+.session-view .tile-compose {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding: 0;
+}
+.compose-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.15rem 0.5rem;
+    cursor: ns-resize;
+    user-select: none;
+    touch-action: none;
+}
+.compose-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.1rem 0.35rem;
+    font: 500 0.72rem 'Inter', sans-serif;
+    color: var(--text-muted);
+    background: none;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+}
+.compose-toggle:hover { color: var(--text-primary); background: rgba(var(--overlay-rgb), 0.06); }
+.compose-chevron { font-size: 0.8rem; }
+/* A grip in the middle says "this edge moves". */
+.compose-grip {
+    flex: 1 1 auto;
+    height: 4px;
+    margin-right: 5.5rem;
+    background: radial-gradient(circle, var(--border-accent) 1.2px, transparent 1.4px) center / 8px 4px repeat-x;
+    opacity: 0.7;
+}
+.compose-bar:hover .compose-grip { opacity: 1; }
+.compose-body {
+    display: flex;
+    gap: 0.5rem;
+    align-items: flex-end;
+    padding: 0 0.5rem 0.5rem;
+}
+.session-view .tile-compose-input { height: var(--compose-height, 96px); min-height: 0; }
+.compose-collapsed .session-view .compose-body { display: none; }
+/* No text selection or iframe stealing the pointer mid-drag. */
+.compose-resizing, .compose-resizing * { cursor: ns-resize !important; user-select: none !important; }

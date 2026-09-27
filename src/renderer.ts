@@ -76,6 +76,7 @@ document.addEventListener('DOMContentLoaded', (): void => {
     loadFilterState();
     loadTerminalFontSize();
     loadUiZoom();
+    loadComposeLayout();
     hydrateIcons();
     // Once, on the container: rows are rebuilt on every poll.
     document.getElementById('projects-grid')?.addEventListener('click', onProjectListClick);
@@ -670,6 +671,97 @@ function nudgeUiZoom(direction: number): void {
 }
 
 ipcRenderer.on('ui-zoom', (_event: any, direction: number) => nudgeUiZoom(direction));
+
+// The message box under each terminal: foldable to a bar, and taller by
+// dragging its top edge upward. One layout for every session, remembered —
+// switching projects should not rearrange the screen.
+const COMPOSE_KEY = 'zeltro-gui-compose';
+const COMPOSE_MIN = 44;
+const COMPOSE_DEFAULT = 96;
+
+const composeLayout = { collapsed: false, height: COMPOSE_DEFAULT };
+
+function loadComposeLayout(): void {
+    try {
+        const saved = JSON.parse(localStorage.getItem(COMPOSE_KEY) || '{}');
+        composeLayout.collapsed = saved.collapsed === true;
+        const h = Number(saved.height);
+        if (h >= COMPOSE_MIN && h <= 2000) composeLayout.height = Math.round(h);
+    } catch { /* defaults */ }
+    applyComposeLayout();
+}
+
+function saveComposeLayout(): void {
+    try { localStorage.setItem(COMPOSE_KEY, JSON.stringify(composeLayout)); } catch { /* not persisted */ }
+}
+
+// On the root, so a session opened later picks it up with no extra work.
+function applyComposeLayout(): void {
+    const root = document.documentElement;
+    root.style.setProperty('--compose-height', `${composeLayout.height}px`);
+    root.classList.toggle('compose-collapsed', composeLayout.collapsed);
+    document.querySelectorAll<HTMLElement>('.compose-toggle').forEach((b) => {
+        const label = composeLayout.collapsed ? 'Show the message box' : 'Hide the message box';
+        b.setAttribute('aria-label', label);
+        b.title = label;
+        const chevron = b.querySelector('.compose-chevron');
+        if (chevron) chevron.textContent = composeLayout.collapsed ? '▴' : '▾';
+    });
+    // The terminal just gained or lost rows.
+    requestAnimationFrame(() => {
+        const active = terminalSessions.get(activeTerminalId);
+        if (active) fitTerminal(active);
+    });
+}
+
+function setComposeCollapsed(collapsed: boolean): void {
+    composeLayout.collapsed = collapsed;
+    saveComposeLayout();
+    applyComposeLayout();
+}
+
+// Height of the text area, capped so the terminal always keeps some room.
+function setComposeHeight(px: number): void {
+    const view = document.querySelector('.session-view.active') as HTMLElement | null;
+    const max = Math.max(COMPOSE_MIN, (view?.getBoundingClientRect().height || 800) * 0.7);
+    composeLayout.height = Math.round(Math.min(max, Math.max(COMPOSE_MIN, px)));
+    applyComposeLayout();
+}
+
+// Dragging the bar up grows the box upward — it sits at the bottom of the
+// session, so extra height can only come out of the terminal above it.
+function wireComposeResize(bar: HTMLElement): void {
+    bar.addEventListener('pointerdown', (e: PointerEvent) => {
+        if ((e.target as HTMLElement).closest('.compose-toggle') || e.button !== 0) return;
+        e.preventDefault();
+        const startY = e.clientY;
+        // Dragging a folded box opens it, from nothing.
+        const startH = composeLayout.collapsed ? COMPOSE_MIN : composeLayout.height;
+        if (composeLayout.collapsed) { composeLayout.collapsed = false; applyComposeLayout(); }
+        bar.setPointerCapture(e.pointerId);
+        document.documentElement.classList.add('compose-resizing');
+
+        const move = (ev: PointerEvent) => setComposeHeight(startH + (startY - ev.clientY));
+        const end = (ev: PointerEvent) => {
+            bar.releasePointerCapture(ev.pointerId);
+            bar.removeEventListener('pointermove', move);
+            bar.removeEventListener('pointerup', end);
+            bar.removeEventListener('pointercancel', end);
+            document.documentElement.classList.remove('compose-resizing');
+            saveComposeLayout();
+        };
+        bar.addEventListener('pointermove', move);
+        bar.addEventListener('pointerup', end);
+        bar.addEventListener('pointercancel', end);
+    });
+    bar.addEventListener('dblclick', (e) => {
+        if ((e.target as HTMLElement).closest('.compose-toggle')) return;
+        composeLayout.height = COMPOSE_DEFAULT;
+        composeLayout.collapsed = false;
+        saveComposeLayout();
+        applyComposeLayout();
+    });
+}
 
 // Terminal text size.
 //
@@ -4226,6 +4318,14 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     const compose = document.createElement('div');
     compose.className = 'tile-compose';
     compose.innerHTML = `
+        <div class="compose-bar" data-testid="compose-bar-${project}"
+             title="Drag up to make the message box taller · double-click to reset">
+            <button class="compose-toggle" data-testid="compose-toggle-${project}"
+                    aria-label="Hide the message box" title="Hide the message box">
+                <span class="compose-chevron">▾</span> Message the agent</button>
+            <span class="compose-grip" aria-hidden="true"></span>
+        </div>
+        <div class="compose-body">
         <textarea class="tile-compose-input" rows="3"
                   data-testid="compose-input-${project}"
                   placeholder="Tell the agent what to change…  (Ctrl+Enter to send)"></textarea>
@@ -4240,7 +4340,13 @@ function buildSessionView(session: TerminalSession): HTMLElement {
             <button class="icon-btn icon-ai compose-send" title="Send (Ctrl+Enter)" aria-label="Send"
                     data-testid="compose-send-${project}"
                     onclick="sendCompose('${project}')">${icon('send')}</button>
+        </div>
         </div>`;
+    compose.querySelector('.compose-toggle')!.addEventListener('click', () => {
+        setComposeCollapsed(!composeLayout.collapsed);
+        if (!composeLayout.collapsed) (compose.querySelector('.tile-compose-input') as HTMLTextAreaElement)?.focus();
+    });
+    wireComposeResize(compose.querySelector('.compose-bar') as HTMLElement);
 
     // Ctrl+Enter sends; plain Enter is a newline.
     //
@@ -6511,6 +6617,10 @@ async function submitEditProject(): Promise<void> {
 };
 (window as any).setTerminalFontSize = setTerminalFontSize;
 (window as any).setUiZoom = setUiZoom;
+(window as any).setComposeCollapsed = setComposeCollapsed;
+(window as any).setComposeHeight = setComposeHeight;
+(window as any).saveComposeLayout = saveComposeLayout;
+(window as any).__composeLayout = () => ({ ...composeLayout });
 (window as any).nudgeUiZoom = nudgeUiZoom;
 (window as any).__uiZoom = () => ({ setting: uiZoom, actual: require('electron').webFrame.getZoomFactor() });
 (window as any).nudgeTerminalFontSize = nudgeTerminalFontSize;
