@@ -2920,6 +2920,47 @@ async function run() {
             (await win.evaluate(() => window.__activeSession()?.project)) === first);
         }
 
+        // The message box: open by default, folds to a bar, and grows upward
+        // when its bar is dragged up — out of the terminal's room, never all
+        // of it.
+        {
+          await win.evaluate(() => { localStorage.removeItem('zeltro-gui-compose'); window.setComposeCollapsed(false);
+            window.setComposeHeight(96); });
+          await win.waitForTimeout(300);
+          const cm = () => win.evaluate(() => {
+            const v = document.querySelector('.session-view.active');
+            return { input: Math.round(v.querySelector('.tile-compose-input').getBoundingClientRect().height),
+                     body: getComputedStyle(v.querySelector('.compose-body')).display,
+                     viewport: Math.round(v.querySelector('.session-viewport').getBoundingClientRect().height) };
+          });
+          const opened = await cm();
+          check('the message box is open by default', opened.body !== 'none' && opened.input === 96, JSON.stringify(opened));
+          await win.click(`[data-testid="compose-toggle-${first}"]`);
+          await win.waitForTimeout(300);
+          const folded = await cm();
+          check('the message box folds to its bar, giving the terminal the room',
+            folded.body === 'none' && folded.viewport > opened.viewport + 80, JSON.stringify({ opened, folded }));
+          // The unfold click must reach the bar: an unclipped terminal once
+          // drew over it and took the click.
+          await win.click(`[data-testid="compose-toggle-${first}"]`);
+          await win.waitForTimeout(300);
+          check('it unfolds again from the bar', (await cm()).body !== 'none');
+
+          const grip = await win.locator(`[data-testid="compose-bar-${first}"] .compose-grip`).boundingBox();
+          await win.mouse.move(grip.x + grip.width / 2, grip.y + 2);
+          await win.mouse.down();
+          await win.mouse.move(grip.x + grip.width / 2, grip.y - 120, { steps: 6 });
+          await win.mouse.up();
+          await win.waitForTimeout(300);
+          const dragged = await cm();
+          check('dragging its bar up grows it upward', Math.abs(dragged.input - 216) <= 3, JSON.stringify(dragged));
+          check('the height is remembered', (await win.evaluate(() => JSON.parse(localStorage.getItem('zeltro-gui-compose')).height)) === dragged.input);
+          await win.evaluate(() => window.setComposeHeight(99999));
+          await win.waitForTimeout(200);
+          check('it can never take the whole terminal', (await cm()).viewport > 100);
+          await win.evaluate(() => { window.setComposeHeight(96); window.saveComposeLayout(); });
+        }
+
         // Text size: every session, clamped, remembered.
         const sizes = await win.evaluate(async () => {
           window.setTerminalFontSize(13);
