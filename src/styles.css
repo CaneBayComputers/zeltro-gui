@@ -158,15 +158,18 @@
     --modal-header-fg: #0b1f0b;
 }
 
-/* ZELTRO — podiumcli.com. Values are the site's own custom properties from
-   docs/style.css, not eyeballed from a screenshot. */
+/* ZELTRO — navy and cyan from podiumcli.com's docs/style.css. The site uses
+   blue for every accent, and taken whole that made the theme monochrome: Stop
+   was blue, Trash was blue, "success" was blue. The accents are their own
+   colours again — pink for danger, violet for AI and secondary, amber for
+   warnings, emerald for go — at the -400 weight, bright enough for the navy. */
 :root[data-theme="zeltro"] {
-    --neon-pink: #67e8f9;
+    --neon-pink: #f472b6;
     --neon-cyan: #67e8f9;
-    --neon-purple: #38bdf8;
-    --neon-orange: #38bdf8;
+    --neon-purple: #a78bfa;
+    --neon-orange: #fbbf24;
     --accent-blue: #38bdf8;
-    --accent-green: #0ea5e9;
+    --accent-green: #34d399;
 
     --bg-primary: #04081d;
     --bg-secondary: #0a1232;
@@ -2959,6 +2962,14 @@ body { overflow: hidden; }
     gap: 0.75rem;
 }
 .workspace-empty h2 { color: var(--text-primary); font-weight: 600; }
+/* A soft panel of the theme's own background, so the Matrix rain or the
+   Trapper Keeper shapes stay behind the words rather than through them. */
+.workspace-empty {
+    padding: 1.6rem 2.2rem;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--bg-primary) 84%, transparent);
+    backdrop-filter: blur(3px);
+}
 .workspace-emoji { font-size: 3rem; line-height: 1; }
 
 /* Only the selected session is shown; the others keep running behind it. */
@@ -3134,3 +3145,47 @@ body { overflow: hidden; }
 .compose-collapsed .session-view .compose-body { display: none; }
 /* No text selection or iframe stealing the pointer mid-drag. */
 .compose-resizing, .compose-resizing * { cursor: ns-resize !important; user-select: none !important; }
+
+
+/* ===========================================================================
+   THEME BACKGROUNDS
+   Retro keeps the original: grid, glows and mountain silhouettes, all above.
+   Light is a static pattern. Matrix, Zeltro and Dark are animated on a canvas
+   (#theme-bg) the renderer draws behind everything.
+   =========================================================================== */
+
+/* The mountains, grid and glows belong to Retro. */
+:root[data-theme="dark"] body,
+:root[data-theme="light"] body,
+:root[data-theme="matrix"] body,
+:root[data-theme="zeltro"] body { background-image: none; }
+:root[data-theme="dark"] body::before, :root[data-theme="dark"] body::after,
+:root[data-theme="light"] body::before, :root[data-theme="light"] body::after,
+:root[data-theme="matrix"] body::before, :root[data-theme="matrix"] body::after,
+:root[data-theme="zeltro"] body::before, :root[data-theme="zeltro"] body::after { display: none; }
+
+#theme-bg {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: -1;
+    pointer-events: none;
+    display: none;
+}
+/* The rain is bright by nature; dimmed so it stays behind the words. */
+#theme-bg[data-theme="matrix"] { opacity: 0.45; }
+
+/* Light: an early-90s Trapper Keeper. */
+:root[data-theme="light"] body {
+    background-color: #ffffff;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22560%22 height=%22560%22 viewBox=%220 0 560 560%22%3E %3Cg opacity=%220.42%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E %3Cpath d=%22M40 70 L110 20 L130 110 Z%22 fill=%22none%22 stroke=%22%23ff2e93%22 stroke-width=%226%22/%3E %3Cpath d=%22M300 40 q20 -30 40 0 t40 0 t40 0 t40 0%22 fill=%22none%22 stroke=%22%23ffd400%22 stroke-width=%229%22/%3E %3Ccircle cx=%22470%22 cy=%22150%22 r=%2238%22 fill=%22none%22 stroke=%22%23111%22 stroke-width=%225%22/%3E %3Ccircle cx=%22488%22 cy=%22136%22 r=%2238%22 fill=%22%2300c2c7%22 opacity=%220.85%22/%3E %3Cpath d=%22M60 250 l30 -30 l30 30 l30 -30 l30 30 l30 -30%22 fill=%22none%22 stroke=%22%237b2ff7%22 stroke-width=%227%22/%3E %3Cpath d=%22M250 190 l-18 44 h22 l-14 46 l40 -58 h-24 l18 -32 z%22 fill=%22%2336c5f0%22 stroke=%22%23111%22 stroke-width=%223%22/%3E %3Crect x=%22380%22 y=%22300%22 width=%2270%22 height=%2270%22 fill=%22%23ff2e93%22 transform=%22rotate(18 415 335)%22/%3E %3Crect x=%22392%22 y=%22312%22 width=%2270%22 height=%2270%22 fill=%22none%22 stroke=%22%23111%22 stroke-width=%224%22 transform=%22rotate(18 427 347)%22/%3E %3Cpath d=%22M120 400 q25 -40 50 0 t50 0 t50 0%22 fill=%22none%22 stroke=%22%2300c2c7%22 stroke-width=%228%22/%3E %3Cpath d=%22M60 470 L100 540 L20 540 Z%22 fill=%22%23ffd400%22 stroke=%22%23111%22 stroke-width=%223%22/%3E %3Ccircle cx=%22300%22 cy=%22470%22 r=%2214%22 fill=%22%237b2ff7%22/%3E %3Ccircle cx=%22220%22 cy=%22120%22 r=%229%22 fill=%22%23ff2e93%22/%3E %3Cg fill=%22%23111%22%3E%3Ccircle cx=%22340%22 cy=%22120%22 r=%223%22/%3E%3Ccircle cx=%22355%22 cy=%22120%22 r=%223%22/%3E%3Ccircle cx=%22370%22 cy=%22120%22 r=%223%22/%3E %3Ccircle cx=%22340%22 cy=%22135%22 r=%223%22/%3E%3Ccircle cx=%22355%22 cy=%22135%22 r=%223%22/%3E%3Ccircle cx=%22370%22 cy=%22135%22 r=%223%22/%3E %3Ccircle cx=%22340%22 cy=%22150%22 r=%223%22/%3E%3Ccircle cx=%22355%22 cy=%22150%22 r=%223%22/%3E%3Ccircle cx=%22370%22 cy=%22150%22 r=%223%22/%3E%3C/g%3E %3Cg stroke-width=%226%22%3E%3Cline x1=%22470%22 y1=%22440%22 x2=%22500%22 y2=%22470%22 stroke=%22%23ffd400%22/%3E%3Cline x1=%22160%22 y1=%22300%22 x2=%22190%22 y2=%22290%22 stroke=%22%23ff2e93%22/%3E %3Cline x1=%22510%22 y1=%22250%22 x2=%22520%22 y2=%22285%22 stroke=%22%237b2ff7%22/%3E%3Cline x1=%2230%22 y1=%22170%22 x2=%2255%22 y2=%22185%22 stroke=%22%2300c2c7%22/%3E %3Cline x1=%22330%22 y1=%22400%22 x2=%22355%22 y2=%22385%22 stroke=%22%23111%22/%3E%3Cline x1=%22440%22 y1=%22520%22 x2=%22470%22 y2=%22530%22 stroke=%22%2336c5f0%22/%3E%3C/g%3E %3Cpath d=%22M500 60 l14 14 m0 -14 l-14 14%22 stroke=%22%23111%22 stroke-width=%224%22/%3E %3Cpath d=%22M260 340 l14 14 m0 -14 l-14 14%22 stroke=%22%237b2ff7%22 stroke-width=%224%22/%3E %3Cpath d=%22M210 520 a26 26 0 0 1 52 0%22 fill=%22none%22 stroke=%22%23ff2e93%22 stroke-width=%227%22/%3E %3C/g%3E%3C/svg%3E");
+    background-size: 440px 440px;
+    /* Stated outright: body's own rule sets no-repeat for its first layer,
+       which this pattern now is, and it drew once in the corner. */
+    background-repeat: repeat;
+    background-position: 0 0;
+}
+/* Cards need to be solid enough that the pattern stays behind them. */
+:root[data-theme="light"] .project-list .project-card { background: rgba(255, 255, 255, 0.9) !important; }
+:root[data-theme="light"] .project-sidebar { background: rgba(255, 255, 255, 0.55); }
