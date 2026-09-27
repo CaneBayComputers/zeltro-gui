@@ -449,25 +449,6 @@ body::before {
     margin-bottom: 3rem;
 }
 
-/* Services section margin and layout */
-.services {
-    margin-top: 3rem;
-    text-align: center;
-}
-
-.services-header {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    gap: 2rem;
-    margin-bottom: 1.5rem;
-}
-
-.services-controls {
-    display: flex;
-    gap: 1rem;
-}
-
 .section h2 {
     font-size: 1.5rem;
     font-weight: 600;
@@ -475,164 +456,6 @@ body::before {
     margin-bottom: 1rem;
     padding-bottom: 0.5rem;
     border-bottom: 2px solid var(--neon-purple);
-}
-
-/* Projects Grid */
-/*
- * --per-row is the user's Project layout setting. It is carried on a data
- * attribute rather than an inline style so the narrow-window rules below can
- * still override it — an inline style would beat them and leave four
- * unreadable columns on a small screen.
- */
-.projects-grid {
-    --per-row-pref: 2;
-    --per-row: var(--per-row-pref);
-    display: flex;
-    flex-wrap: wrap;
-    gap: 1rem;
-    /* The filter bar above supplies the gap from the header now; keeping 2rem
-       here as well stacked the two into a large empty band. */
-    margin: 0 1rem 1rem 1rem;
-    justify-content: flex-start;
-}
-
-.projects-grid[data-per-row="1"] { --per-row-pref: 1; }
-.projects-grid[data-per-row="2"] { --per-row-pref: 2; }
-.projects-grid[data-per-row="3"] { --per-row-pref: 3; }
-.projects-grid[data-per-row="4"] { --per-row-pref: 4; }
-
-.project-card {
-    background: var(--card-bg);
-    border: 1px solid var(--border-subtle);
-    padding: 1rem;
-    border-radius: 4px;
-    transition: transform 0.2s ease, box-shadow 0.2s ease;
-    flex: 0 0 calc((100% - (var(--per-row) - 1) * 1rem) / var(--per-row));
-    min-width: 300px;
-    position: relative !important;
-    overflow: hidden;
-}
-
-.project-card:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-}
-
-.project-card.placeholder {
-    text-align: center;
-}
-
-.project-card.placeholder .btn {
-    margin-top: 1.5rem;
-}
-
-/*
- * A narrow window caps the setting rather than replacing it: someone who asked
- * for one tile per row should still get one, not be widened back to two.
- */
-@media (max-width: 1400px) {
-    .projects-grid { --per-row: min(var(--per-row-pref), 2); }
-}
-
-@media (max-width: 768px) {
-    .projects-grid { --per-row: 1; }
-}
-
-/*
- * Agent terminals hosted inside a project tile.
- *
- * Collapsing clips the pane instead of resizing it. The pane keeps its full
- * pixel height and is pulled up by a negative margin so its BOTTOM shows
- * through the sliver — the most recent output, which is the part worth seeing.
- * Refitting to the sliver instead would resize the pty to two rows and wreck
- * whatever the agent is drawing.
- */
-.tile-terminal-host:empty {
-    display: none;
-}
-
-.tile-terminal {
-    --term-height: 320px;
-    --sliver-height: 58px;
-    margin-top: 0.75rem;
-    border: 1px solid var(--border-subtle);
-    border-radius: 6px;
-    overflow: hidden;
-    background: var(--bg-tertiary);
-}
-
-.tile-terminal-bar {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.35rem 0.5rem;
-    background: var(--bg-secondary);
-    border-bottom: 1px solid var(--border-subtle);
-}
-
-.tile-terminal-label {
-    font-size: 0.82rem;
-    font-weight: 600;
-    color: var(--text-primary);
-    white-space: nowrap;
-}
-
-.tile-terminal-status {
-    flex: 1;
-    min-width: 0;
-    font-size: 0.74rem;
-    color: var(--text-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-/* A finished session has to be legible while collapsed — the bar is the only
-   thing guaranteed to be on screen. */
-.tile-terminal.exited .tile-terminal-status {
-    color: var(--accent-green);
-}
-
-.tile-terminal-toggle,
-.tile-terminal-close {
-    padding: 0 0.35rem;
-    font-size: 0.95rem;
-    line-height: 1;
-    color: var(--text-muted);
-    background: none;
-    border: none;
-    cursor: pointer;
-}
-
-.tile-terminal-toggle:hover,
-.tile-terminal-close:hover {
-    color: var(--text-primary);
-}
-
-/* The clipping window. The bar must stay outside it, or the pane pulled up by
-   the negative margin below would be drawn straight over the top of it. */
-.tile-terminal-viewport {
-    height: var(--term-height);
-    overflow: hidden;
-    transition: height 0.18s ease;
-}
-
-.tile-terminal.collapsed .tile-terminal-viewport {
-    height: var(--sliver-height);
-}
-
-/* The modal's panes are absolutely positioned so they can stack; a tile pane
-   is the only thing in its viewport and has to take part in layout instead. */
-.tile-terminal .terminal-pane {
-    position: static;
-    inset: auto;
-    height: var(--term-height);
-    padding: 0.35rem;
-    transition: margin-top 0.18s ease;
-}
-
-.tile-terminal.collapsed .terminal-pane {
-    margin-top: calc(var(--sliver-height) - var(--term-height));
 }
 
 /* Generic cards (for other sections) */
@@ -717,6 +540,15 @@ body::before {
 }
 
 /* Project card base styling - override the generic styles above */
+/* position + overflow are load-bearing. The card's ::before gradient and its
+   busy overlay are absolutely positioned, and without a positioned card they
+   size themselves to the whole window instead — every card's tint stacked
+   over the entire app turned the background solid purple. */
+.project-card {
+    position: relative !important;
+    overflow: hidden;
+}
+
 .project-card {
     background: rgba(var(--shadow-rgb), calc(0.3 * var(--tint-strength))) !important;
     border: 1px solid rgba(var(--glow-rgb), calc(0.3 * var(--tint-strength))) !important;
@@ -1056,7 +888,18 @@ span.status-indicator {
 #settings-modal .modal-content {
     max-width: 860px;
     width: 92vw;
+    /* The panel scrolls and the header, tabs and Save stay put. With the
+       whole window scrolling, Save for a profile sat below a long form and
+       read as missing. */
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
 }
+#settings-modal .modal-header,
+#settings-modal .settings-tabs,
+#settings-modal #settings-footer { flex: 0 0 auto; }
+#settings-modal .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+#settings-modal #settings-footer { margin-top: 0; }
 
 .modal-content {
     background: var(--card-bg);
@@ -2603,95 +2446,6 @@ span.status-indicator {
     padding: 0.05rem 0.5rem;
 }
 
-/* The terminal fills whatever the modal leaves it rather than claiming a fixed
-   share of the viewport. A fixed height (58vh) plus header, tabs, status line
-   and footer added up to more than the modal's max-height, so the bottom of the
-   terminal ran past the panel. Everything is flex now and only the panes grow. */
-.terminal-modal .modal-content {
-    height: 86vh;
-}
-
-.terminal-modal .modal-body {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-}
-
-.terminal-panes {
-    position: relative;
-    flex: 1 1 auto;
-    min-height: 200px;
-    background: var(--bg-primary);
-    border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-    padding: 0.5rem;
-    overflow: hidden;
-}
-
-.terminal-pane {
-    position: absolute;
-    inset: 0.5rem;
-}
-
-#build-terminal-status {
-    flex: 0 0 auto;
-    margin: 0.5rem 0 0;
-}
-
-.terminal-tabs {
-    display: none;
-    gap: 0.3rem;
-    padding: 0 1.2rem;
-    flex-wrap: wrap;
-    flex: 0 0 auto;
-}
-
-.terminal-tab {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.3rem 0.6rem;
-    border: 1px solid var(--border-subtle);
-    border-bottom: none;
-    border-radius: 6px 6px 0 0;
-    background: var(--bg-secondary);
-    color: var(--text-secondary);
-    font-size: 0.8rem;
-    cursor: pointer;
-    max-width: 15rem;
-    white-space: nowrap;
-    overflow: hidden;
-}
-
-.terminal-tab:hover {
-    background: var(--card-hover);
-}
-
-.terminal-tab.active {
-    background: var(--card-bg);
-    color: var(--text-primary);
-    border-color: var(--accent-blue);
-}
-
-.terminal-tab.exited span {
-    opacity: 0.55;
-    text-decoration: line-through;
-}
-
-.tab-close {
-    background: none;
-    border: none;
-    color: var(--text-muted);
-    cursor: pointer;
-    font-size: 1rem;
-    line-height: 1;
-    padding: 0 0.1rem;
-}
-
-.tab-close:hover {
-    color: var(--neon-pink);
-}
-
 /* Framework picker, built from the CLI's frameworks.json and grouped by runtime */
 .framework-group {
     display: block;
@@ -2762,24 +2516,6 @@ span.status-indicator {
 
 .footer-note a:hover {
     text-decoration: underline;
-}
-
-/* "Modify with AI" is the same action as Create, but it appears on every tile.
-   At the full gradient it repeats a dozen times and outshouts Start/Stop and the
-   flagship header button, so the tile variant is an outline that still reads as
-   the AI action without dominating the grid. */
-.project-actions .btn-create {
-    padding: 0.3rem 0.6rem;
-    font-size: 0.8rem;
-    background: transparent;
-    color: var(--neon-purple);
-    border: 1px solid var(--neon-purple);
-    font-weight: 500;
-}
-
-.project-actions .btn-create:hover {
-    background: rgba(var(--glow-rgb), calc(0.15 * var(--tint-strength)));
-    filter: none;
 }
 
 /* Live CLI output inside the loading overlay. Scaffolding a framework runs
@@ -2994,4 +2730,342 @@ label > .form-help {
     color: var(--text-secondary);
     font-size: 0.75rem;
     font-weight: 600;
+}
+
+
+/* ===========================================================================
+   WORKSPACE LAYOUT
+   Projects stacked down the left; the selected project's AI session fills the
+   rest of the window, top to bottom and edge to edge. The page itself never
+   scrolls — the project list and the terminal each scroll on their own, so the
+   terminal can always be exactly the height of the window.
+   =========================================================================== */
+
+html, body { height: 100%; }
+body { overflow: hidden; }
+
+.app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+}
+.header { flex: 0 0 auto; }
+.header-content { max-width: none; }
+.header-actions { align-items: center; gap: 0.45rem; }
+.update-banner { flex: 0 0 auto; }
+
+.main-content.workspace-layout {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+}
+
+/* --- The project list ----------------------------------------------------- */
+
+.project-sidebar {
+    flex: 0 0 340px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--border-subtle);
+    background: rgba(var(--shadow-rgb), calc(0.25 * var(--tint-strength)));
+}
+
+.project-sidebar .project-filters {
+    justify-content: flex-start;
+    gap: 0.4rem;
+    margin: 0;
+    padding: 0.6rem 0.6rem 0.4rem;
+}
+.project-sidebar .project-filters .filter-group { flex-wrap: wrap; gap: 0.35rem; }
+.project-sidebar .project-filters select { font-size: 0.78rem; padding: 0.25rem 0.4rem; }
+.project-sidebar .emoji-chip { padding: 0.15rem 0.45rem; font-size: 0.85rem; }
+
+.project-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    padding: 0.3rem 0.6rem 0.8rem;
+}
+
+/* A row, not a tile. Overrides the card rules above, several of which carry
+   !important from when tiles needed to win against a generic card style. */
+.project-list .project-card {
+    flex: 0 0 auto;
+    min-width: 0;
+    padding: 0.5rem 0.6rem 0.45rem;
+    border-radius: 8px;
+    cursor: pointer;
+}
+.project-list .project-card:hover { transform: none; }
+.project-list .project-card.placeholder { cursor: default; text-align: center; padding: 1.2rem 0.8rem; }
+
+.project-row.selected {
+    border-color: var(--neon-cyan) !important;
+    box-shadow: inset 3px 0 0 var(--neon-cyan), 0 0 12px rgba(var(--glow-rgb), calc(0.2 * var(--tint-strength))) !important;
+}
+
+.row-top {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
+}
+.row-emoji { font-size: 1.05rem; line-height: 1; }
+.row-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    font-size: 0.92rem;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* A plain dot now; the tile version was an emoji pinned to the corner. */
+.project-row .project-status-dot {
+    position: static !important;
+    top: auto !important;
+    right: auto !important;
+    z-index: auto !important;
+    flex: 0 0 auto;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #64748b;
+    font-size: 0;
+}
+.project-row .project-status-dot.running {
+    background: var(--accent-green);
+    filter: drop-shadow(0 0 4px rgba(16, 185, 129, 0.8));
+}
+.project-row .project-status-dot.stopped { background: #ef4444; filter: none; }
+.project-row .project-status-dot.disabled { background: #64748b; filter: none; }
+
+.project-row .project-description {
+    margin: 0.25rem 0 0;
+    font-size: 0.78rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.project-row .project-urls { margin: 0.3rem 0 0; }
+.project-row .project-urls:empty { display: none; }
+.url-row { display: flex; align-items: center; }
+.url-row .url-scope { flex: 0 0 2.9rem; }
+.project-row .url-link { font-size: 0.72rem; margin: 0 0.4rem 0.15rem 0; padding: 0.1rem 0.35rem; }
+.project-row .project-actions { margin-top: 0.4rem; gap: 0.3rem; }
+.project-row .host-badge { flex: 0 0 auto; }
+.row-notice-host:empty { display: none; }
+
+/* The session badge is what makes the list a tab strip: it says which projects
+   have a terminal to switch to, and whether its agent is still running. */
+.row-session {
+    flex: 0 0 auto;
+    display: inline-flex;
+    color: var(--accent-green);
+}
+.row-session .icon { width: 15px; height: 15px; }
+.row-session.live { animation: session-breathe 2.4s ease-in-out infinite; }
+.row-session.exited { color: var(--text-muted); animation: none; }
+@keyframes session-breathe { 50% { opacity: 0.45; } }
+
+/* A message just arrived from another project's agent. */
+.project-row.bus-flash { animation: bus-flash 2.5s ease-out; }
+@keyframes bus-flash {
+    0%   { box-shadow: 0 0 0 2px var(--neon-pink), 0 0 18px var(--neon-pink); }
+    100% { box-shadow: none; }
+}
+
+.project-sidebar .app-footer {
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 0.45rem 0.6rem;
+    border-top: 1px solid var(--border-subtle);
+    text-align: left;
+}
+.project-sidebar .footer-links { justify-content: flex-start; align-items: center; margin: 0; gap: 0.35rem; }
+.project-sidebar .footer-note { margin-left: auto; font-size: 0.72rem; }
+
+/* --- Icon buttons ---------------------------------------------------------- */
+
+.icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    cursor: pointer;
+    font: 600 0.78rem 'Inter', sans-serif;
+    transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.icon-btn .icon { width: 16px; height: 16px; }
+.icon-btn:hover { color: var(--text-primary); border-color: var(--border-accent); background: rgba(var(--overlay-rgb), 0.06); }
+.icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.icon-btn.icon-lg { width: 36px; height: 36px; }
+.icon-btn.icon-lg .icon { width: 19px; height: 19px; }
+.icon-btn.icon-ok { color: var(--accent-green); }
+.icon-btn.icon-warn { color: var(--neon-orange); }
+.icon-btn.icon-danger { color: var(--neon-pink); }
+.icon-btn.icon-ai { color: var(--neon-purple); }
+.icon-btn.icon-primary { color: var(--neon-cyan); }
+.icon-btn.icon-ok:hover { border-color: var(--accent-green); }
+.icon-btn.icon-warn:hover { border-color: var(--neon-orange); }
+.icon-btn.icon-danger:hover { border-color: var(--neon-pink); }
+.icon-btn.icon-ai:hover { border-color: var(--neon-purple); }
+.icon-btn.icon-primary:hover { border-color: var(--neon-cyan); }
+.icon-btn .update-badge { position: absolute; top: -6px; right: -8px; }
+.workspace-empty .icon { width: 1em; height: 1em; vertical-align: -0.12em; }
+
+/* --- The workspace --------------------------------------------------------- */
+
+.workspace {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+}
+
+.workspace-placeholder {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2rem;
+}
+.workspace-empty {
+    max-width: 30rem;
+    text-align: center;
+    color: var(--text-secondary);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.75rem;
+}
+.workspace-empty h2 { color: var(--text-primary); font-weight: 600; }
+.workspace-emoji { font-size: 3rem; line-height: 1; }
+
+/* Only the selected session is shown; the others keep running behind it. */
+.session-view {
+    display: none;
+    flex: 1 1 auto;
+    min-height: 0;
+    flex-direction: column;
+}
+.session-view.active { display: flex; }
+
+.session-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.35rem 0.6rem;
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--border-subtle);
+}
+.session-label { font-weight: 600; font-size: 0.88rem; white-space: nowrap; }
+.session-profile {
+    font-size: 0.72rem;
+    color: var(--neon-purple);
+    border: 1px solid var(--neon-purple);
+    border-radius: 999px;
+    padding: 0.05rem 0.5rem;
+    white-space: nowrap;
+}
+.session-status {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 0.76rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.session-view.exited .session-status { color: var(--accent-green); }
+
+.font-size-control { display: inline-flex; align-items: center; gap: 0.3rem; }
+.font-size-control .icon-btn { width: 30px; height: 26px; }
+.font-size-readout { min-width: 2.6em; text-align: center; font-size: 0.72rem; color: var(--text-muted); }
+
+/* The terminal takes everything the bar and the compose box leave. */
+.session-viewport {
+    flex: 1 1 auto;
+    min-height: 0;
+    position: relative;
+    background: var(--term-bg);
+}
+.session-viewport .terminal-pane {
+    position: absolute;
+    inset: 6px 4px 4px 8px;
+}
+
+.session-view .tile-compose { flex: 0 0 auto; }
+.session-view .tile-compose-input { resize: none; }
+.tile-compose-actions { align-items: center; }
+.compose-send { width: 36px; height: 34px; }
+
+/* --- Settings additions ---------------------------------------------------- */
+
+.services-toolbar { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
+.services-toolbar select {
+    background: var(--card-bg);
+    color: var(--text-primary);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 0.3rem 0.5rem;
+}
+[data-settings-panel="services"] .services-grid { margin: 0.75rem 0 0; }
+[data-settings-panel="services"] .service-card { flex: 0 0 calc(33.333% - 0.67rem); padding: 1rem; }
+
+.ai-profile-list { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.75rem; }
+.ai-profile-card {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.6rem 0.75rem;
+    background: var(--card-bg);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+}
+.ai-profile-card.is-default { border-color: var(--neon-cyan); }
+.ai-profile-default { display: flex; align-items: center; gap: 0.3rem; font-size: 0.75rem; color: var(--text-muted); white-space: nowrap; }
+.ai-profile-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
+.ai-profile-actions { display: flex; gap: 0.3rem; }
+.ai-editor-title { margin: 0.6rem 0 0.2rem; }
+
+.profile-choice-list { display: flex; flex-direction: column; gap: 0.45rem; }
+.profile-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    cursor: pointer;
+}
+.profile-choice.selected { border-color: var(--neon-cyan); background: rgba(var(--glow-rgb), calc(0.08 * var(--tint-strength))); }
+.profile-choice input { margin-top: 0.2rem; }
+.profile-choice-main { display: flex; flex-direction: column; gap: 0.2rem; }
+.profile-choice-name { display: flex; align-items: center; gap: 0.5rem; }
+.profile-choice-name .rec-badge { margin-left: 0; }
+#profile-chooser-warning { margin-top: 0.75rem; }
+
+.form-row { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+.form-row .form-group { flex: 1 1 12rem; }
+
+@media (max-width: 900px) {
+    .project-sidebar { flex-basis: 270px; }
+    .session-profile { display: none; }
 }

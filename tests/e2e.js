@@ -80,7 +80,11 @@ function check(name, condition, detail = '') {
 async function run() {
   console.log('\nZeltro GUI — end-to-end\n');
 
-  const { app, win } = await launchApp();
+  // A scratch bus directory, so the suite never writes this machine's real
+  // ~/.zeltro/bus — where a live Zeltro's agents would read test sessions as
+  // peers. ZELTRO_BUS_DIR is the CLI's own override, and the app honours it.
+  const TEST_BUS_DIR = require('path').join(require('os').tmpdir(), `zeltro-gui-test-bus-${process.pid}`);
+  const { app, win } = await launchApp({ env: { ZELTRO_BUS_DIR: TEST_BUS_DIR } });
 
   try {
     // --- Launch ---------------------------------------------------------
@@ -284,7 +288,9 @@ async function run() {
             .find((c) => c.querySelector('h3')?.textContent?.trim() === name
                       || c.innerText.includes(name));
           if (!card) { bad.push(`${name}: no card`); continue; }
-          const buttons = [...card.querySelectorAll('button')].map((b) => b.textContent.trim());
+          // Icon buttons: the name is the aria-label, up to any " — " explanation.
+          const buttons = [...card.querySelectorAll('button')]
+            .map((b) => (b.getAttribute('aria-label') || b.textContent).split(' — ')[0].trim());
           if (!buttons.includes('Stop')) bad.push(`${name}: offers "${buttons[0]}" not "Stop"`);
           if (!buttons.some((b) => /Modify with AI/.test(b))) bad.push(`${name}: no "Modify with AI"`);
           if (!buttons.includes('Trash')) bad.push(`${name}: destructive button is not labelled "Trash"`);
@@ -1135,7 +1141,8 @@ async function run() {
         window.renderProjects();
         await new Promise((r) => setTimeout(r, 200));
         const card = document.querySelector('[data-testid="disabled-card"]');
-        const buttons = card ? [...card.querySelectorAll('button')].map((b) => b.textContent.trim()) : [];
+        const buttons = card ? [...card.querySelectorAll('button')]
+          .map((b) => (b.getAttribute('aria-label') || b.textContent).split(' — ')[0].trim()) : [];
         window.__setMetaStatus(name, undefined);
         window.resetFilters();
         window.renderProjects();
@@ -1197,8 +1204,10 @@ async function run() {
 
     // --- Service manager -------------------------------------------------
     console.log('\nservice manager');
-    await win.click(t('manage-services'));
-    await win.waitForSelector('#service-manager-modal.show', { timeout: 8000 });
+    // A tab of Settings now, not a window of its own off the dashboard.
+    await win.evaluate(() => window.showServiceManager());
+    await win.waitForSelector('#settings-modal.show', { timeout: 8000 });
+    await win.waitForSelector('#service-manager-list', { state: 'visible', timeout: 8000 });
     // Wait for the rows themselves rather than a fixed delay. The list is filled
     // asynchronously, and on a machine with an unreachable host configured the
     // app can be busy for ten seconds waiting out that handshake — which made a
@@ -1306,7 +1315,9 @@ async function run() {
       busy.present && busy.covers && busy.spins, JSON.stringify(busy));
     check('the row cannot be clicked again while busy', busy.buttonsDisabled);
 
-    await win.click('#service-manager-modal .modal-close');
+    // Back to the Status tab, where the service cards are — they only have text
+    // to read while their tab is showing.
+    await win.evaluate(() => window.showServicesTab('status'));
     await win.waitForTimeout(300);
 
     // Web UI links belong on the service's own card, not in a detached row of
@@ -1344,6 +1355,18 @@ async function run() {
         shown === optional.includes(name),
         `enabled=${optional.includes(name)}, rendered=${shown}`);
     }
+
+    // Shared Services moved off the dashboard into Settings, and took the
+    // separate Manage window with it.
+    const dashHtml = require('fs').readFileSync(
+      require('path').join(require('./helpers').ROOT, 'src/index.html'), 'utf8');
+    check('shared services live in Settings, not on the dashboard',
+      /data-settings-panel="services"[\s\S]*id="services-grid"/.test(dashHtml)
+      && !/<section class="services">/.test(dashHtml)
+      && !/id="service-manager-modal"/.test(dashHtml));
+
+    await win.evaluate(() => window.closeAllModals());
+    await win.waitForTimeout(200);
 
     // --- Install-an-app modal (the step 2 feature) ----------------------
     // Reached through New Project now, so the test walks the same path a user
@@ -2051,40 +2074,19 @@ async function run() {
       await win.isVisible('[data-settings-panel="appearance"]')
       && !(await win.isVisible('[data-settings-panel="ai"]')));
 
-    // --- Project layout --------------------------------------------------
-    await win.click(t('settings-tab-layout'));
-    await win.waitForTimeout(150);
-    check('Project layout tab reveals its controls',
-      await win.isVisible('#layout-per-row') && await win.isVisible('#layout-terminal-host'));
-    check('projects per row defaults to 2 and stops at 4',
-      await win.inputValue('#layout-per-row') === '2' &&
-      (await win.locator('#layout-per-row option').evaluateAll((o) => o.map((x) => x.value)))
-        .join(',') === '1,2,3,4');
-    check('the CLI opens inside Zeltro by default',
-      await win.inputValue('#layout-terminal-host') === 'tile');
+    // --- Layout customization is gone -------------------------------------
+    //
+    // Projects are a stacked list with the session beside them, so a tiles-per-
+    // row setting and a choice of where the CLI opens both stopped meaning
+    // anything. They were removed rather than left as controls that do nothing.
+    check('Settings has no Layout tab', await win.locator(t('settings-tab-layout')).count() === 0);
+    check('the per-row and terminal-location settings are gone',
+      await win.locator('#layout-per-row, #layout-terminal-host').count() === 0);
+    check('Settings has a Shared Services tab', await win.locator(t('settings-tab-services')).count() === 1);
 
-    // The setting has to reach the grid as a data attribute, not an inline
-    // style — an inline style would beat the narrow-window rules that cap it.
-    await win.selectOption('#layout-per-row', '4');
-    await win.waitForTimeout(150);
-    const gridAttrs = await win.evaluate(() => {
-      const g = document.getElementById('projects-grid');
-      return { attr: g.getAttribute('data-per-row'), inline: g.style.getPropertyValue('--per-row') };
-    });
-    check('projects per row lands on the grid as an attribute',
-      gridAttrs.attr === '4' && gridAttrs.inline === '', JSON.stringify(gridAttrs));
-
-    // A wide setting must still be capped on a narrow window, or four tiles
-    // become four unreadable slivers.
-    const capped = await win.evaluate(() => {
-      const g = document.getElementById('projects-grid');
-      return getComputedStyle(g).getPropertyValue('--per-row').trim();
-    });
-    check('the effective column count respects the window width',
-      capped === '4' || capped === '2' || capped === '1', `--per-row=${capped}`);
-
-    await win.selectOption('#layout-per-row', '2');
-    await win.waitForTimeout(150);
+    // Save/Cancel only belong to editing an AI profile. On every tab they used
+    // to save the AI agent — Save on the Theme tab reinstalled an agent.
+    check('no Save button on the Appearance tab', !(await win.isVisible(t('ai-settings-save'))));
 
     // --- SSH host profiles ------------------------------------------------
     await win.click(t('settings-tab-hosts'));
@@ -2352,19 +2354,27 @@ async function run() {
     // Bounded by the next function rather than a character count. A fixed
     // window cut off just before `hostId: host` and reported a real property as
     // missing — the assertion was measuring my guess at the function's length.
-    const modifyStart = aiSrc.indexOf('async function modifyWithAI');
-    const modifyEnd = aiSrc.indexOf('\nasync function ', modifyStart + 10);
-    const modifyBlock = aiSrc.slice(modifyStart, modifyEnd > 0 ? modifyEnd : modifyStart + 3000);
+    const block = (name) => {
+      const start = aiSrc.indexOf(name);
+      const end = aiSrc.indexOf('\nasync function ', start + 10);
+      return aiSrc.slice(start, end > 0 ? end : start + 3000);
+    };
+    const modifyBlock = block('async function modifyWithAI');
+    const resumeBlock = block('async function startResumeSession');
+    // Modify asks which profile first, and asks it of the project's host.
+    check('Modify opens the profile chooser for the project\'s host',
+      /hostOf\(projectName\)/.test(modifyBlock) && /showProfileChooser\(projectName, host\)/.test(modifyBlock));
+    // What a profile can do is asked of the host it will run on.
     check('the agent check asks the host the agent will run on',
-      /get-ai-agent', host/.test(modifyBlock));
+      /aiCapsFor\(hostId\)/.test(block('async function profileProblem')));
     check('the projects directory comes from that host too',
-      /get-projects-dir-on', host/.test(modifyBlock));
+      /get-projects-dir-on', host/.test(resumeBlock));
     check('the terminal opens on the project\'s host',
-      /hostId: host/.test(modifyBlock));
+      /hostId: host/.test(resumeBlock));
     // Two hosts can each have a project of this name; a shared session key
     // would focus the wrong machine's terminal.
     check('agent session keys are host-scoped',
-      /resume-\$\{host\}-\$\{projectName\}/.test(modifyBlock));
+      /resume-\$\{host\}-\$\{projectName\}/.test(resumeBlock));
 
     // --- Executor ---------------------------------------------------------
     //
@@ -2420,7 +2430,17 @@ async function run() {
 
     await win.click(t('settings-tab-ai'));
     await win.waitForTimeout(150);
-    check('AI tab reveals the agent form', await win.isVisible('#ai-agent'));
+    // The tab opens on the profile list; the form is one step in.
+    check('AI tab opens on the profile list', await win.isVisible(t('ai-profile-list'))
+      && await win.isVisible(t('ai-profile-host-default')) && !(await win.isVisible('#ai-agent')));
+    await win.click(t('ai-profile-edit-host-default'));
+    await win.waitForSelector('#ai-agent', { state: 'visible', timeout: 15000 });
+    check('editing Host default reveals the agent form', await win.isVisible('#ai-agent'));
+    // The form finishes loading from the host a moment after it is shown.
+    await win.waitForSelector(t('ai-settings-save'), { state: 'visible', timeout: 15000 }).catch(() => {});
+    const saveBox = await win.locator(t('ai-settings-save')).boundingBox();
+    check('Save appears while editing, on screen without scrolling',
+      !!saveBox && saveBox.y + saveBox.height <= (win.viewportSize()?.height || 10000), JSON.stringify(saveBox));
 
     const agentOptions = await win.locator('#ai-agent option').evaluateAll((o) => o.map((x) => x.value));
     check('offers every agent the CLI supports plus none',
@@ -2795,43 +2815,179 @@ async function run() {
     // tile-terminal section below covers — a separate window that tracked
     // sessions in tabs was a second home for something that already had one.
 
-// --- Terminals hosted inside a project tile --------------------------
+// --- AI sessions in the workspace -----------------------------------
     //
-    // The whole risk here is the projects grid: it is rebuilt from scratch on
-    // every status poll, so a terminal living in a tile has to survive having
-    // its surroundings replaced.
+    // Projects are a list on the left; the selected project's session fills
+    // everything to the right. The list is rebuilt on every poll and the
+    // workspace never is, so the old tile-terminal hazards cannot recur — these
+    // checks make sure they don't, and cover what replaced them.
     if (expectedProjects > 0) {
-      console.log('\ntile terminals');
-      // Must be a project that actually HAS a tile. This used to take the first
-      // project the CLI listed, which on this machine is disabled — and a
-      // disabled project is deliberately hidden, so there was no tile for the
-      // terminal to attach to and the check failed on a correct behaviour.
-      const target = await win.evaluate(() => window.__visibleProjects()[0]?.name);
-      if (!target) {
-        check('a visible project exists to host a terminal', false,
-          'no visible projects — this check cannot prove anything here');
-      }
+      console.log('\nworkspace sessions');
+      const names = await win.evaluate(() => window.__visibleProjects().filter((p) => !window.isDisabled(p)).map((p) => p.name));
+      const [first, second] = names;
+      if (!first) check('a visible project exists to host a session', false, 'no visible projects');
 
-      const opened = target ? await win.evaluate(async (name) => {
-        await window.openAgentTerminal({
-          title: '✨ ' + name, status: 'test', cwd: '/tmp', command: 'sh',
-          args: ['-c', 'echo tile-hello; sleep 120'],
-          sessionKey: 'tile-' + name, tileProject: name
+      const echoLoop = 'stty -echo; echo ws-hello; while IFS= read -r l; do printf "GOT: %s\\n" "$l"; done';
+      const open = (name) => win.evaluate(async ([n, cmd]) => {
+        await window.openAgentTerminal({ title: '✨ ' + n, status: 'test', cwd: '/tmp', command: 'bash',
+          args: ['-c', cmd], sessionKey: 'ws-' + n, project: n });
+        await new Promise((r) => setTimeout(r, 700));
+      }, [name, echoLoop]);
+
+      if (first) {
+        await open(first);
+        const placed = await win.evaluate((n) => {
+          const view = document.querySelector(`[data-testid="session-${CSS.escape(n)}"]`);
+          const ws = document.getElementById('workspace').getBoundingClientRect();
+          const v = view?.getBoundingClientRect();
+          const list = document.getElementById('projects-grid');
+          return {
+            inWorkspace: !!view && document.getElementById('workspace').contains(view),
+            inList: !!view && list.contains(view),
+            // Fills it: the same box as the workspace, give or take a pixel.
+            fills: !!v && Math.abs(v.width - ws.width) < 2 && Math.abs(v.height - ws.height) < 2,
+            badge: !!document.querySelector(`[data-testid="row-session-${CSS.escape(n)}"]`),
+            selected: document.querySelector('.project-row.selected')?.dataset.project === n
+          };
+        }, first);
+        check('a session opens in the workspace, not in the project list',
+          placed.inWorkspace && !placed.inList, JSON.stringify(placed));
+        check('the session fills the workspace top to bottom, edge to edge', placed.fills, JSON.stringify(placed));
+        check('its row is selected and carries a session badge', placed.badge && placed.selected, JSON.stringify(placed));
+        await screenshot(win, '08-workspace-session');
+
+        // The list is rebuilt on every poll; the terminal must not notice.
+        const survived = await win.evaluate(async (n) => {
+          const before = document.querySelector('#workspace .xterm-screen');
+          window.renderProjects();
+          await new Promise((r) => setTimeout(r, 300));
+          const after = document.querySelector('#workspace .xterm-screen');
+          return { sameNode: !!before && before === after, sessions: window.__terminalCount() };
+        }, first);
+        check('a session survives the project list being rebuilt',
+          survived.sameNode && survived.sessions === 1, JSON.stringify(survived));
+
+        // Typing in the compose box survives a poll without any focus juggling,
+        // because nothing around it is rebuilt.
+        const composeSel = `[data-testid="compose-input-${first}"]`;
+        await win.click(composeSel);
+        await win.type(composeSel, 'still typing', { delay: 10 });
+        await win.evaluate(() => window.loadProjects());
+        await win.waitForTimeout(1500);
+        const kept = await win.evaluate((sel) => {
+          const el = document.querySelector(sel);
+          return { focused: document.activeElement === el, value: el?.value };
+        }, composeSel);
+        check('the compose box keeps its text and focus through a refresh',
+          kept.value === 'still typing' && kept.focused, JSON.stringify(kept));
+        check('the attach button is rendered, not just defined',
+          await win.locator(`[data-testid="compose-attach-${first}"]`).count() === 1);
+
+        // Sending types it into the session, which echoes it back.
+        await win.fill(composeSel, 'a line from compose');
+        await win.click(`[data-testid="compose-send-${first}"]`);
+        await win.waitForTimeout(700);
+        check('sending the compose box delivers it to the session',
+          /GOT: a line from compose/.test(await win.evaluate((n) => window.__terminalText(n), first) || ''));
+
+        // A second project's session hides the first rather than ending it.
+        if (second) {
+          await open(second);
+          const two = await win.evaluate(([a, b]) => ({
+            count: window.__terminalCount(),
+            active: window.__activeSession()?.project,
+            firstHidden: getComputedStyle(document.querySelector(`[data-testid="session-${CSS.escape(a)}"]`)).display === 'none'
+          }), [first, second]);
+          check('opening another project hides the first session without ending it',
+            two.count === 2 && two.active === second && two.firstHidden, JSON.stringify(two));
+
+          // The list is the tab strip: selecting a row brings its session back.
+          await win.click(`[data-testid="project-row-${first}"] .row-name`);
+          await win.waitForTimeout(300);
+          check('selecting a row brings its session back',
+            (await win.evaluate(() => window.__activeSession()?.project)) === first);
+        }
+
+        // Text size: every session, clamped, remembered.
+        const sizes = await win.evaluate(async () => {
+          window.setTerminalFontSize(13);
+          document.querySelector('.session-view.active [data-testid="font-larger"]').click();
+          document.querySelector('.session-view.active [data-testid="font-larger"]').click();
+          await new Promise((r) => setTimeout(r, 100));
+          const after = { size: window.__terminalFontSize(), all: window.__terminalFontSizes(),
+            stored: localStorage.getItem('zeltro-gui-terminal-font') };
+          window.setTerminalFontSize(99);
+          const clamped = window.__terminalFontSize();
+          window.setTerminalFontSize(13);
+          return { ...after, clamped };
         });
-        await new Promise((r) => setTimeout(r, 900));
-        const card = document.querySelector(`[data-terminal-host="${CSS.escape(name)}"]`);
-        // The Terminals window is gone, so there is no tab bar, header button or
-        // modal to assert about — only whether the session landed in its tile.
-        return { inTile: !!card?.querySelector('.tile-terminal') };
-      }, target) : { inTile: false };
-      if (target) {
-        check('the agent terminal opens inside the project tile', opened.inTile,
-          JSON.stringify(opened));
-      }
-      await screenshot(win, '08-tile-terminal');
+        check('A+ grows the text in every session, not just the visible one',
+          sizes.size === 15 && sizes.all.every((n) => n === 15), JSON.stringify(sizes));
+        check('the text size is remembered', sizes.stored === '15', JSON.stringify(sizes));
+        check('an out-of-range size is refused, leaving the size as it was', sizes.clamped === 15, JSON.stringify(sizes));
 
-      // The Terminals window is gone rather than merely unused: a second home
-      // for sessions meant two × buttons that meant different things.
+        const wheel = await win.evaluate(async () => {
+          const vp = document.querySelector('.session-view.active .session-viewport');
+          vp.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 50));
+          const n = window.__terminalFontSize();
+          window.setTerminalFontSize(13);
+          return n;
+        });
+        check('Ctrl+scroll over the terminal grows the text', wheel === 14, String(wheel));
+
+        // A filter must never hide a project whose agent is still running.
+        const pinned = await win.evaluate(async (n) => {
+          window.toggleEmojiFilter('⛔');
+          await new Promise((r) => setTimeout(r, 200));
+          const still = !!document.querySelector(`[data-testid="project-row-${CSS.escape(n)}"]`);
+          window.resetFilters();
+          return still;
+        }, first);
+        check('a filter cannot hide a project with a live session', pinned);
+
+        // --- Agent bus, both ends real ---------------------------------------
+        //
+        // The CLI's `zeltro send` against peers.json this app publishes, into
+        // the scratch bus directory the suite launched with.
+        const busCaps = await win.evaluate(() => require('electron').ipcRenderer.invoke('get-ai-caps', 'local'));
+        if (busCaps.bus && second) {
+          await win.waitForTimeout(800);
+          const projectsDir = await win.evaluate(() => require('electron').ipcRenderer.invoke('get-projects-dir-on', 'local'));
+          const send = require('child_process').spawnSync('zeltro',
+            ['send', second, '--', 'hello over the bus'],
+            { cwd: require('path').join(projectsDir, first), env: { ...process.env, ZELTRO_BUS_DIR: TEST_BUS_DIR }, encoding: 'utf8' });
+          check('zeltro send accepts a session this app published', send.status === 0, send.stdout + send.stderr);
+          await win.waitForTimeout(3500);
+          const got = await win.evaluate((n) => window.__terminalText(n), second) || '';
+          check('a message from one project arrives in another\'s terminal, marked with its sender',
+            new RegExp(`GOT: \\[Zeltro message from ${first}@\\S+\\] hello over the bus`).test(got), got.slice(-400));
+
+          const many = await win.evaluate(([a, b]) => window.__formatBusMessage(
+            { id: 'x', from: { project: 'hub', host: 'h' }, to: [`${a}@h`, `${b}@h`], body: 'all hands', sent_at: '' }, `${a}@h`), [first, second]);
+          check('a one-to-many message names the group and gives a reply-all',
+            /to \S+, \S+\] all hands/.test(many) && /reply to all: zeltro send hub@h \S+ -- /.test(many), many);
+
+          const bounce = await win.evaluate(([a]) => window.__deliverBusMessage({ id: 'y', from: { project: a, host: window.__busAddress(a).split('@')[1] },
+            to: ['ghost@nowhere'], body: 'anyone?', sent_at: '' }), [first]);
+          await win.waitForTimeout(500);
+          check('an undeliverable message is bounced back to its sender',
+            bounce.missing[0] === 'ghost@nowhere'
+            && /Your message was not delivered to ghost@nowhere/.test(await win.evaluate((n) => window.__terminalText(n), first) || ''));
+        } else {
+          console.log('  – installed CLI has no agent bus; skipping the end-to-end message check');
+        }
+
+        await win.evaluate(() => window.__killAllTerminals());
+        await win.waitForTimeout(600);
+        check('closing sessions removes their views and badges',
+          await win.evaluate(() => document.querySelectorAll('.session-view, .row-session').length === 0
+            && window.__terminalCount() === 0));
+      }
+    }
+
+    // --- The terminals window and tile terminals are gone ---------------------
+    {
       const rendererSrcT = require('fs').readFileSync(
         require('path').join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
       const htmlSrcT = require('fs').readFileSync(
@@ -2839,178 +2995,111 @@ async function run() {
       check('the terminals window is removed, not just hidden',
         !/build-terminal-modal|terminals-button|terminal-tabs/.test(htmlSrcT)
         && !/function showTerminals|function activateTerminal/.test(rendererSrcT));
-
-      // Typing into the compose box must survive the ten-second poll.
-      //
-      // It did not: renderProjects calls detachTileTerminals, which parks each
-      // wrapper — and detaching a node blurs whatever is focused inside it. So
-      // focus and the caret were lost mid-sentence, roughly twice a minute.
-      // Reported from real use before any test covered it.
-      const composeSel = `[data-testid="compose-input-${target}"]`;
-      if (await win.locator(composeSel).count() > 0) {
-        await win.click(composeSel);
-        await win.type(composeSel, 'still typing', { delay: 10 });
-        await win.evaluate(() => window.loadProjects());
-        await win.waitForTimeout(2500);
-        const survived = await win.evaluate((s) => {
-          const el = document.querySelector(s);
-          return { focused: document.activeElement === el, value: el?.value };
-        }, composeSel);
-        // Focus is asserted through the app's own restore, not the harness:
-        // window.evaluate itself moves focus, so this checks the value survived
-        // AND that the app put focus back rather than the browser leaving it.
-        check('the compose box keeps its text through a refresh',
-          survived.value === 'still typing', JSON.stringify(survived));
-
-        const focusSrc = require('fs').readFileSync(
-          require('path').join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
-        // The capture has to precede detachTileTerminals; placed after it, it
-        // only ever saw <body> and restored nothing.
-        const renderBlock = focusSrc.slice(focusSrc.indexOf('function renderProjects'),
-                                           focusSrc.indexOf('function renderProjects') + 3000);
-        check('focus is captured before the tile panes are detached',
-          renderBlock.indexOf('captureTileFocus()') < renderBlock.indexOf('detachTileTerminals()')
-          && renderBlock.includes('captureTileFocus()'));
-        check('the caret is restored, not just focus',
-          /setSelectionRange\(pendingFocus\.start/.test(focusSrc));
-      }
-
-      // The paperclip has to actually render. It did not: an edit adding it was
-      // discarded when a later replacement in the same script failed, so the
-      // handler existed with nothing to invoke it — invisible in every test that
-      // only checked the function was defined.
-      check('the attach button is rendered, not just defined',
-        await win.locator(`[data-testid="compose-attach-${target}"]`).count() === 1);
-
-      // Ctrl+Enter sends; plain Enter is a newline. The inverse is the chat
-      // convention, but this box holds a paragraph written over a minute or two,
-      // and a stray Enter would fire it half-written at an agent that then acts
-      // on it.
-      const composeSrc = require('fs').readFileSync(
-        require('path').join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
+      check('tile-hosted terminals are removed, not just unused',
+        !/function (detachTileTerminals|reattachTileTerminals|toggleTileTerminal|anchorSliver)/.test(rendererSrcT));
       check('plain Enter does not send the compose box',
-        /e\.key === 'Enter' && \(e\.ctrlKey \|\| e\.metaKey\)/.test(composeSrc));
-      check('the send chord is stated in the placeholder',
-        /Ctrl\+Enter to send/.test(composeSrc));
-
-      // Attaching writes into the compose box rather than sending on its own:
-      // a bare path tells the agent nothing about what to do with the file, and
-      // sending would interrupt whatever it is mid-way through.
-      const attachBlock = composeSrc.slice(composeSrc.indexOf('async function attachFiles'),
-                                           composeSrc.indexOf('function sendCompose'));
+        /e\.key === 'Enter' && \(e\.ctrlKey \|\| e\.metaKey\)/.test(rendererSrcT));
+      check('the send chord is stated in the placeholder', /Ctrl\+Enter to send/.test(rendererSrcT));
+      const attachBlock = rendererSrcT.slice(rendererSrcT.indexOf('async function attachFiles'),
+                                             rendererSrcT.indexOf('function sendCompose'));
       check('an attachment lands in the compose box, not straight at the agent',
         /compose-input-/.test(attachBlock) && !/sendCompose\(/.test(attachBlock));
-      check('attachments are named in the message, not counted',
-        /result\.attached\.join/.test(attachBlock));
-
+      check('attachments are named in the message, not counted', /result\.attached\.join/.test(attachBlock));
       const attachMain = require('fs').readFileSync(
         require('path').join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
       const attachHandler = attachMain.slice(attachMain.indexOf("ipcMain.handle('attach-files'"),
                                              attachMain.indexOf("ipcMain.handle('choose-files'"));
-      // A remote project's files have to sit next to the code the agent edits,
-      // and that code is on the host.
       check('remote attachments go over sftp to the project host',
         /fastPut/.test(attachHandler) && /projects-dir/.test(attachHandler));
-      // A filename is attacker-adjacent input the moment it is joined to a path.
-      check('an attachment cannot escape the uploads folder',
-        /safeUploadName/.test(attachHandler));
+      check('an attachment cannot escape the uploads folder', /safeUploadName/.test(attachHandler));
+      // A classic script's top-level function IS a window property. An export
+      // under the same name but a different value replaces the real function —
+      // which is how bus delivery once typed nothing at all.
+      const funcs = new Set([...rendererSrcT.matchAll(/^(?:async\s+)?function\s+(\w+)/gm)].map((m) => m[1]));
+      const shadowing = [...rendererSrcT.matchAll(/^\(window as any\)\.(\w+)\s*=\s*([^;\n]+)/gm)]
+        .filter((m) => funcs.has(m[1]) && m[2].trim() !== m[1]).map((m) => m[1]);
+      check('no window export replaces the function it is named after', shadowing.length === 0, shadowing.join(', '));
+    }
 
-      // The real trap: a poll rebuilds #projects-grid.innerHTML underneath it.
-      const survived = await win.evaluate(async (name) => {
-        const before = document.querySelector('.tile-terminal .xterm-screen');
-        window.renderProjects();
-        await new Promise((r) => setTimeout(r, 400));
-        const host = document.querySelector(`[data-terminal-host="${CSS.escape(name)}"]`);
-        const after = host?.querySelector('.tile-terminal .xterm-screen');
-        return {
-          stillThere: !!after,
-          // Same DOM node, not a rebuilt one — a re-created terminal would have
-          // lost its scrollback and its pty.
-          sameNode: !!before && before === after,
-          sessions: window.__terminalCount()
-        };
-      }, target);
-      check('a tile terminal survives the grid being re-rendered',
-        survived.stillThere && survived.sameNode && survived.sessions === 1,
-        JSON.stringify(survived));
+    // --- AI profiles ------------------------------------------------------
+    console.log('\nai profiles');
+    {
+      const ipc = (ch, ...a) => win.evaluate(([c, args]) => require('electron').ipcRenderer.invoke(c, ...args), [ch, a]);
+      await win.evaluate(() => window.showSettings('ai'));
+      await win.waitForSelector(t('ai-profile-list'), { state: 'visible', timeout: 8000 });
+      check('Host default is always listed, and is the default out of the box',
+        await win.isVisible(t('ai-profile-host-default'))
+        && (await win.evaluate(() => window.__defaultAiProfile())) === 'host-default');
+      check('Host default cannot be deleted', await win.locator(t('ai-profile-delete-host-default')).count() === 0);
 
-      // Collapsing must clip, not resize: refitting to the sliver would tell
-      // the pty it has two rows and wreck whatever the agent is drawing.
-      const collapsed = await win.evaluate(async (name) => {
-        const rowsBefore = window.__terminalRows();
-        window.toggleTileTerminal(name);
-        await new Promise((r) => setTimeout(r, 400));
-        const wrap = document.querySelector('.tile-terminal');
-        const viewport = wrap.querySelector('.tile-terminal-viewport');
-        const pane = wrap.querySelector('.terminal-pane');
-        return {
-          collapsed: wrap.classList.contains('collapsed'),
-          rowsBefore,
-          rowsAfter: window.__terminalRows(),
-          viewportHeight: viewport.getBoundingClientRect().height,
-          paneHeight: pane.getBoundingClientRect().height,
-          barVisible: wrap.querySelector('.tile-terminal-bar').getBoundingClientRect().height > 0
-        };
-      }, target);
-      check('collapsing leaves a sliver rather than hiding the terminal',
-        collapsed.collapsed && collapsed.viewportHeight > 20 && collapsed.viewportHeight < 100,
-        JSON.stringify(collapsed));
-      check('the collapsed sliver shows the BOTTOM of the output',
-        collapsed.paneHeight > collapsed.viewportHeight + 100,
-        `pane ${collapsed.paneHeight} clipped to ${collapsed.viewportHeight}`);
-      check('collapsing does not resize the pty',
-        collapsed.rowsAfter === collapsed.rowsBefore,
-        `${collapsed.rowsBefore} -> ${collapsed.rowsAfter} rows`);
-      check('the bar stays readable while collapsed', collapsed.barVisible);
+      await win.click(t('ai-profile-add'));
+      await win.waitForSelector(t('ai-profile-name'), { state: 'visible' });
+      check('a new profile does not offer "None" as its agent',
+        await win.evaluate(() => document.querySelector('#ai-agent option[value=""]').hidden));
+      check('a profile does not offer autonomy, which belongs to a host',
+        !(await win.isVisible('#ai-unattended-group')));
+      await win.click(t('ai-settings-save'));
+      check('a profile needs a name', ((await win.textContent('#ai-profile-name-error')) || '').length > 0);
 
-      // Clipping to the pane's bottom edge is not enough: a session that has
-      // printed two lines into a 24-row terminal has 22 blank rows down there,
-      // and the sliver came up empty. It has to follow the cursor.
-      const sliverContent = await win.evaluate(async () => {
-        const wrap = document.querySelector('.tile-terminal');
-        const viewport = wrap.querySelector('.tile-terminal-viewport');
-        const pane = wrap.querySelector('.terminal-pane');
-        const vp = viewport.getBoundingClientRect();
+      await win.fill(t('ai-profile-name'), 'Suite Haiku');
+      await win.selectOption('#ai-agent', 'claude');
+      await win.fill(t('ai-model'), 'claude-haiku-4-5');
+      await win.fill(t('ai-api-key'), 'sk-ant-suite-000');
+      await win.click(t('ai-settings-save'));
+      await win.waitForSelector(t('ai-profile-list'), { state: 'visible', timeout: 5000 });
+      const created = (await win.evaluate(() => window.__aiProfiles())).find((p) => p.name === 'Suite Haiku');
+      check('saving adds the profile to the list', !!created && created.hasKey && created.model === 'claude-haiku-4-5',
+        JSON.stringify(created));
+      const store = await ipc('get-ai-profiles');
+      check('a profile\'s key never comes back to the page', !JSON.stringify(store).includes('sk-ant-suite'));
+      const onDisk = require('fs').readFileSync(require('path').join(require('./helpers').testUserDataDir(), 'ai-profiles.json'), 'utf8');
+      check('a profile\'s key is not stored in the clear', !onDisk.includes('sk-ant-suite'));
 
-        // Which rendered rows actually fall inside the sliver's window.
-        const visibleRows = [...pane.querySelectorAll('.xterm-rows > div')]
-          .filter((row) => {
-            const r = row.getBoundingClientRect();
-            return r.bottom > vp.top + 1 && r.top < vp.bottom - 1;
-          })
-          .map((row) => row.textContent.trim())
-          .filter(Boolean);
+      await win.click(t(`ai-profile-default-${created.id}`));
+      await win.waitForTimeout(300);
+      check('a profile can be made the default', (await win.evaluate(() => window.__defaultAiProfile())) === created.id);
+      await win.evaluate(() => window.closeAllModals());
 
-        return { visibleRows, marginTop: pane.style.marginTop };
-      });
-      check('the sliver shows the most recent output, not blank rows',
-        sliverContent.visibleRows.some((r) => r.includes('tile-hello')),
-        JSON.stringify(sliverContent));
+      // The default is pre-selected where a session starts.
+      if (expectedProjects > 0) {
+        const target = await win.evaluate(() => window.__visibleProjects().filter((p) => !window.isDisabled(p))[0]?.name);
+        await win.click(`[data-testid="modify-${target}"]`);
+        await win.waitForSelector('#profile-chooser-modal.show', { timeout: 15000 });
+        check('Modify asks which profile to use, with the default pre-selected',
+          await win.isChecked(`[data-testid="profile-choice-${created.id}"] input`)
+          && await win.locator('#profile-chooser-list .profile-choice').count() >= 2);
+        await screenshot(win, '09-profile-chooser');
+        await win.evaluate(() => window.closeAllModals());
+      }
+      await win.evaluate(() => window.showCreateWithAI());
+      await win.waitForSelector('#create-ai-modal.show', { timeout: 8000 });
+      await win.waitForTimeout(500);
+      check('Create with AI pre-selects the default profile', (await win.inputValue(t('create-profile'))) === created.id);
+      await win.evaluate(() => window.closeAllModals());
 
-      await screenshot(win, '09-tile-terminal-collapsed');
+      // Deleting the default hands the job back to the host's own setting.
+      await win.evaluate(() => window.showSettings('ai'));
+      await win.waitForSelector(t(`ai-profile-delete-${created.id}`), { state: 'visible' });
+      await win.evaluate(() => { window.__realConfirm = window.confirm; window.confirm = () => true; });
+      await win.click(t(`ai-profile-delete-${created.id}`));
+      await win.waitForTimeout(400);
+      await win.evaluate(() => { window.confirm = window.__realConfirm; });
+      check('deleting the default profile falls back to Host default',
+        (await win.evaluate(() => window.__defaultAiProfile())) === 'host-default'
+        && !(await win.evaluate(() => window.__aiProfiles())).some((p) => p.name === 'Suite Haiku'));
+      await win.evaluate(() => window.closeAllModals());
 
-      // A filter must never hide a project whose agent is still running.
-      const pinned = await win.evaluate(async (name) => {
-        window.toggleEmojiFilter('⛔');
-        await new Promise((r) => setTimeout(r, 300));
-        const host = document.querySelector(`[data-terminal-host="${CSS.escape(name)}"]`);
-        const still = !!host?.querySelector('.tile-terminal');
-        window.resetFilters();
-        await new Promise((r) => setTimeout(r, 300));
-        return still;
-      }, target);
-      check('a filter cannot hide a project with a live agent session', pinned);
-
-      const closed = await win.evaluate(async (name) => {
-        window.closeTileTerminal(name);
-        await new Promise((r) => setTimeout(r, 600));
-        return {
-          sessions: window.__terminalCount(),
-          leftovers: document.querySelectorAll('.tile-terminal').length
-        };
-      }, target);
-      check('closing a tile session removes it and its chrome',
-        closed.sessions === 0 && closed.leftovers === 0, JSON.stringify(closed));
+      // A profile only goes to a CLI that understands one. An older CLI ignores
+      // the environment and runs its OWN agent: the wrong agent, no error.
+      const mainSrcP = require('fs').readFileSync(require('path').join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
+      check('the per-session override names match the CLI contract',
+        ['ZELTRO_AI_AGENT', 'ZELTRO_AI_MODEL', 'ZELTRO_AI_API_BASE', 'ZELTRO_AI_API_KEY', 'ZELTRO_AI_API_KEY_FILE']
+          .every((v) => mainSrcP.includes(`'${v}'`)));
+      const rendSrcP = require('fs').readFileSync(require('path').join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
+      check('a profile is refused on a CLI without session overrides',
+        /if \(!caps\.overrides\)/.test(rendSrcP.slice(rendSrcP.indexOf('async function profileProblem'))));
+      check('a remote key travels in a file, never on the command line',
+        /writeSecretFile/.test(mainSrcP) && /apiKeyFile/.test(mainSrcP.slice(mainSrcP.indexOf('async function profileLaunch'))));
     }
 
     // --- Installers -----------------------------------------------------

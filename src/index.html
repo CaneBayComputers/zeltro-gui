@@ -34,105 +34,59 @@
                 </div>
                 <!-- Actions only. Help/Patreon/Donate live in the footer so the
                      header carries just the things you actually do. -->
+                <!-- Icons, with the words in title and aria-label. Create with
+                     AI keeps its label: it is the flagship, and the one thing
+                     on screen that should never need hovering to identify. -->
                 <div class="header-actions">
                     <button class="btn btn-create" onclick="showCreateWithAI()" data-testid="create-ai">✨ Create with AI</button>
-                    <button class="btn btn-success" onclick="startAllProjects()" data-testid="start-all">Start All</button>
-                    <button class="btn btn-warning" onclick="stopAllProjects()" data-testid="stop-all">Stop All</button>
-                    <button class="btn btn-primary" onclick="createNewProject()" data-testid="new-project">+ New Project</button>
-                    <button class="btn btn-primary" onclick="cloneProject()" data-testid="clone-project">📥 Clone</button>
-                    <!-- Only appears while sessions are alive, so they can be
-                         reopened after the window is hidden. -->
-                    
-                    <button class="btn btn-secondary" onclick="showSettings('appearance')" data-testid="settings-open" title="Theme and AI agent settings">⚙️ Settings</button>
-                    <button class="btn btn-secondary" onclick="showDonateModal()" data-testid="donate" title="Support Zeltro">💳 Donate</button>
+                    <button class="icon-btn icon-lg icon-ok" data-icon="play-all" onclick="startAllProjects()" data-testid="start-all" title="Start all projects" aria-label="Start all projects"></button>
+                    <button class="icon-btn icon-lg icon-warn" data-icon="stop-all" onclick="stopAllProjects()" data-testid="stop-all" title="Stop all projects" aria-label="Stop all projects"></button>
+                    <button class="icon-btn icon-lg icon-primary" data-icon="plus" onclick="createNewProject()" data-testid="new-project" title="New project" aria-label="New project"></button>
+                    <button class="icon-btn icon-lg icon-primary" data-icon="clone" onclick="cloneProject()" data-testid="clone-project" title="Clone a repository" aria-label="Clone a repository"></button>
+                    <button class="icon-btn icon-lg" data-icon="settings" onclick="showSettings('appearance')" data-testid="settings-open" title="Settings" aria-label="Settings"></button>
+                    <button class="icon-btn icon-lg icon-danger" data-icon="heart" onclick="showDonateModal()" data-testid="donate" title="Support Zeltro" aria-label="Support Zeltro"></button>
                 </div>
             </div>
         </header>
 
         <!-- Main Content -->
         <div id="update-banner" class="update-banner" data-testid="update-banner" style="display: none;"></div>
-            <main class="main-content">
-            <!-- Project Dashboard -->
-            <section class="dashboard">
-
+        <!--
+            Projects stacked down the left; the selected project's AI session
+            fills everything to the right, top to bottom and edge to edge. The
+            list is the tab strip — a row with a live session carries a
+            terminal badge, and selecting it brings that session up.
+        -->
+        <main class="main-content workspace-layout">
+            <aside class="project-sidebar" data-testid="project-sidebar">
                 <div id="project-filters" class="project-filters" data-testid="project-filters"></div>
 
-                <!-- Projects Grid -->
-                <div id="projects-grid" data-testid="projects-grid" class="projects-grid">
+                <div id="projects-grid" data-testid="projects-grid" class="project-list">
                     <!-- Projects will be loaded here -->
-                    <div class="project-card placeholder">
-                        <div class="project-icon">🚀</div>
-                        <h3>Create Your First Project</h3>
-                        <p>Get started by creating a new Laravel or WordPress project</p>
-                        <button class="btn btn-primary" onclick="createNewProject()">+ New Project</button>
-                        <button class="btn btn-secondary" onclick="console.log('Test button works!'); alert('Button works!');">Test</button>
-                    </div>
                 </div>
-            </section>
 
-            <!-- Services Status -->
-            <section class="services">
-                <div class="services-header">
-                    <h3>Shared Services</h3>
-                    <!-- Services are per host: each machine has its own Docker
-                         network, its own Redis and its own enabled set. There is
-                         no sensible merged view, so the panel shows one host at
-                         a time and everything in it follows this. Hidden when
-                         there is only one host. -->
-                    <select id="services-host" data-testid="services-host"
-                            onchange="setServicesHost(this.value)" style="display: none;"></select>
-                    <div class="services-controls">
-                        <button class="btn btn-success btn-small" onclick="startServices()" data-testid="start-services">▶ Start Services</button>
-                        <button class="btn btn-warning btn-small" onclick="stopServices()" data-testid="stop-services">⏹ Stop Services</button>
-                        <!-- Web UI links live on each service's own card now,
-                             next to that service's status, rather than as a row
-                             of buttons up here detached from what they open. -->
-                        <button class="btn btn-secondary btn-small" onclick="showServiceManager()"
-                                data-testid="manage-services" title="Turn optional shared services on or off">⚙️ Manage Services</button>
+                <!-- Secondary links -->
+                <footer class="app-footer">
+                    <div class="footer-links">
+                        <button class="icon-btn" onclick="openUrl('https://github.com/CaneBayComputers/zeltro-gui')" data-testid="github-gui" title="Zeltro GUI on GitHub" aria-label="Zeltro GUI on GitHub"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></button>
+                        <button class="icon-btn" onclick="showUpdates()"
+                                data-testid="updates-open" title="Check for updates" aria-label="Check for updates"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M8 1.5 3.5 6h2.6v4.2h3.8V6h2.6L8 1.5Z"/><path d="M3 12.5h10v1.6H3v-1.6Z"/></svg><span
+                                id="update-badge" class="update-badge" data-testid="update-badge"
+                                style="display: none;"></span></button>
+                        <p class="footer-note">
+                            <a href="#" data-testid="mit-license" onclick="event.preventDefault(); openUrl('https://github.com/CaneBayComputers/zeltro-gui/blob/master/LICENSE')">MIT License</a>
+                            &nbsp;·&nbsp; © Shawn Welch
+                        </p>
                     </div>
-                </div>
-                <div id="services-grid" data-testid="services-grid" class="services-grid">
-                    <!-- Services will be loaded dynamically -->
-                </div>
-            </section>
+                </footer>
+            </aside>
 
-            <!-- Secondary links, moved out of the header -->
-            <footer class="app-footer">
-                <div class="footer-links">
-                    <button class="btn btn-secondary btn-small" onclick="openUrl('https://github.com/CaneBayComputers/zeltro-gui')" data-testid="github-gui" title="Zeltro GUI on GitHub"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg> GitHub</button>
-                    <button class="btn btn-secondary btn-small" onclick="showUpdates()"
-                            data-testid="updates-open" title="Check for updates"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M8 1.5 3.5 6h2.6v4.2h3.8V6h2.6L8 1.5Z"/><path d="M3 12.5h10v1.6H3v-1.6Z"/></svg> Updates<span
-                            id="update-badge" class="update-badge" data-testid="update-badge"
-                            style="display: none;"></span></button>
-                </div>
-                <p class="footer-note">
-                    <a href="#" data-testid="mit-license" onclick="event.preventDefault(); openUrl('https://github.com/CaneBayComputers/zeltro-gui/blob/master/LICENSE')">MIT License</a>
-                    &nbsp;·&nbsp; © Shawn Welch
-                </p>
-            </footer>
+            <!-- Session views are appended here by the renderer and never
+                 rebuilt, so a status poll cannot touch a running terminal. -->
+            <section id="workspace" class="workspace" data-testid="workspace">
+                <div id="workspace-placeholder" class="workspace-placeholder"></div>
+            </section>
         </main>
-
-        <div id="service-manager-modal" class="modal">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h3>⚙️ Shared Services</h3>
-                    <button class="modal-close" onclick="closeModal()">&times;</button>
-                </div>
-                <div class="modal-body">
-                    <p class="stage-intro">
-                        Optional services are off until you turn them on. Databases start
-                        automatically for a project that declares one; the rest are yours to choose.
-                    </p>
-                    <div id="service-manager-list" data-testid="service-manager-list">
-                        <p class="app-list-empty">Loading…</p>
-                    </div>
-                    <p class="form-help" id="service-always-on"></p>
-                </div>
-                <div class="form-actions">
-                    <button class="btn btn-secondary" onclick="closeModal()">Close</button>
-                </div>
-            </div>
-        </div>
 
         <!-- Modals -->
         <div id="new-project-modal" class="modal">
@@ -414,40 +368,52 @@
                     <button class="settings-tab" data-settings-tab="appearance"
                             data-testid="settings-tab-appearance"
                             onclick="switchSettingsTab('appearance')">🎨 Appearance</button>
-                    <button class="settings-tab" data-settings-tab="layout"
-                            data-testid="settings-tab-layout"
-                            onclick="switchSettingsTab('layout')">🧩 Layout</button>
+                    <button class="settings-tab" data-settings-tab="services"
+                            data-testid="settings-tab-services"
+                            onclick="switchSettingsTab('services')">🗄️ Shared Services</button>
                     <button class="settings-tab" data-settings-tab="hosts"
                             data-testid="settings-tab-hosts"
                             onclick="switchSettingsTab('hosts')">🖧 Remotes</button>
                     <button class="settings-tab" data-settings-tab="ai"
                             data-testid="settings-tab-ai"
-                            onclick="switchSettingsTab('ai')">🤖 AI Agent</button>
+                            onclick="switchSettingsTab('ai')">🤖 AI Profiles</button>
                     <button class="settings-tab" data-settings-tab="github"
                             data-testid="settings-tab-github"
                             onclick="showSettings('github')"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg> GitHub</button>
                     
                 </div>
 
-                <div class="modal-body" data-settings-panel="layout" style="display: none;">
-                    <div class="form-group">
-                        <label for="layout-per-row">Projects per row</label>
-                        <select id="layout-per-row" data-testid="layout-per-row" onchange="setProjectsPerRow(this.value)">
-                            <option value="1">1</option>
-                            <option value="2">2</option>
-                            <option value="3">3</option>
-                            <option value="4">4</option>
-                        </select>
+                <!--
+                    Shared Services, moved here from the bottom of the
+                    dashboard. Services are per host — each machine has its own
+                    Docker network, Redis and enabled set — so everything in
+                    this tab follows the host picker.
+                -->
+                <div class="modal-body" data-settings-panel="services" style="display: none;">
+                    <div class="services-toolbar">
+                        <select id="services-host" data-testid="services-host"
+                                onchange="setServicesHost(this.value)" style="display: none;"></select>
+                        <button class="btn btn-success btn-small" onclick="startServices()" data-testid="start-services">▶ Start</button>
+                        <button class="btn btn-warning btn-small" onclick="stopServices()" data-testid="stop-services">⏹ Stop</button>
                     </div>
-
-                    <div class="form-group">
-                        <label for="layout-terminal-host">Where the CLI opens</label>
-                        <select id="layout-terminal-host" data-testid="layout-terminal-host"
-                                onchange="setTerminalHost(this.value)">
-                            <option value="tile">Inside Zeltro — a terminal in the project's tile</option>
-                            <option value="system">Your system terminal</option>
-                        </select>
-                        <span class="form-help" id="layout-terminal-host-help"></span>
+                    <div class="settings-subtabs">
+                        <button class="settings-subtab active" data-services-tab="status"
+                                data-testid="services-tab-status" onclick="showServicesTab('status')">Status</button>
+                        <button class="settings-subtab" data-services-tab="optional"
+                                data-testid="manage-services" onclick="showServicesTab('optional')">Optional services</button>
+                    </div>
+                    <div data-services-panel="status">
+                        <div id="services-grid" data-testid="services-grid" class="services-grid"></div>
+                    </div>
+                    <div data-services-panel="optional" style="display: none;">
+                        <p class="stage-intro">
+                            Optional services are off until you turn them on. Databases start
+                            automatically for a project that declares one; the rest are yours to choose.
+                        </p>
+                        <div id="service-manager-list" data-testid="service-manager-list">
+                            <p class="app-list-empty">Loading…</p>
+                        </div>
+                        <p class="form-help" id="service-always-on"></p>
                     </div>
                 </div>
 
@@ -496,6 +462,16 @@
                         <span class="form-help">English is more accurate for English. Same download size.</span>
                     </div>
 
+                    <div class="form-group">
+                        <label class="checkbox-row">
+                            <input type="checkbox" id="agent-bus-enabled" data-testid="agent-bus-enabled"
+                                   onchange="setAgentBusEnabled(this.checked)" checked>
+                            Let project AI sessions message each other
+                        </label>
+                        <span class="form-help">Agents use <code>zeltro peers</code> and <code>zeltro send</code>;
+                            Zeltro types each message into the recipient's terminal, marked with who sent it.</span>
+                    </div>
+
                     <div id="dictation-status" data-testid="dictation-status"></div>
 
                     <div id="dictation-device-group" class="form-group" style="display: none;">
@@ -517,6 +493,15 @@
                     <div class="form-group">
                         <label>Theme</label>
                         <div id="theme-picker" class="theme-picker" data-testid="theme-picker"></div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="terminal-font-size">Terminal text size <span class="font-size-readout"></span></label>
+                        <input type="range" id="terminal-font-size" data-testid="terminal-font-size"
+                               min="9" max="28" step="1" value="13"
+                               oninput="setTerminalFontSize(this.value)">
+                        <span class="form-help">Also A− / A+ on a session's bar, or Ctrl+scroll over the terminal.
+                            View → Zoom scales the whole window.</span>
                     </div>
                 </div>
 
@@ -555,15 +540,33 @@
                 
 
                 <div class="modal-body" data-settings-panel="ai" style="display: none;">
+                    <div id="ai-profiles-view">
+                        <p class="stage-intro">
+                            The agent setups you pick from when you open a session. The default is
+                            pre-selected in Modify and in Create with AI.
+                        </p>
+                        <div id="ai-profile-list" class="ai-profile-list" data-testid="ai-profile-list"></div>
+                        <button class="btn btn-secondary btn-small" data-testid="ai-profile-add"
+                                onclick="editAiProfile('')">+ Add a profile</button>
+                    </div>
+
+                    <div id="ai-profile-editor" style="display: none;">
+                    <button type="button" class="link-button" data-testid="ai-profile-back"
+                            onclick="showAiProfileList()">← All profiles</button>
+                    <h4 id="ai-editor-title" class="ai-editor-title"></h4>
+                    <p class="stage-intro" id="ai-editor-intro"></p>
+
+                    <div class="form-group" id="ai-profile-name-group">
+                        <label for="ai-profile-name">Profile name</label>
+                        <input type="text" id="ai-profile-name" data-testid="ai-profile-name" maxlength="40"
+                               placeholder="e.g. Claude Opus, Cheap Qwen, Local Ollama">
+                        <div class="field-error" id="ai-profile-name-error"></div>
+                    </div>
+
                     <div class="form-group" id="ai-host-group" style="display: none;">
                         <label for="ai-host">Host</label>
                         <select id="ai-host" data-testid="ai-host" onchange="setAiHost(this.value)"></select>
                     </div>
-
-                    <p class="stage-intro">
-                        Used by Create with AI and Modify with AI. Zeltro installs the agent for you
-                        if it is not already on this machine.
-                    </p>
 
                     <div class="form-group">
                         <label for="ai-agent">Agent</label>
@@ -660,10 +663,11 @@
                         <p class="form-help">Installing the agent — this can take a couple of minutes.</p>
                         <pre id="ai-settings-output" class="install-output" data-testid="ai-settings-output"></pre>
                     </div>
+                    </div>
                 </div>
-                <div class="form-actions">
-                    <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
-                    <button class="btn btn-primary" onclick="saveAiSettings()" data-testid="ai-settings-save">Save</button>
+                <div class="form-actions" id="settings-footer" style="display: none;">
+                    <button class="btn btn-secondary" onclick="showAiProfileList()">Cancel</button>
+                    <button class="btn btn-primary" onclick="saveAiEditor()" data-testid="ai-settings-save">Save</button>
                 </div>
             </div>
         </div>
@@ -702,9 +706,23 @@
                             <span class="form-help">Plain English. Zeltro works out the stack and builds it.</span>
                             <div class="field-error" id="create-idea-error"></div>
                         </div>
-                        <div id="create-no-agent" class="agent-warning" style="display: none;">
-                            No AI agent is configured. Run <code>zeltro ai-set</code> in a terminal first.
+                        <!-- The same host and profile carry through all three
+                             phases: the stack is worked out by the agent that
+                             will build it, on the machine it will live on. -->
+                        <div class="form-row">
+                            <div class="form-group" id="create-host-group" style="display: none;">
+                                <label for="create-host">Host</label>
+                                <select id="create-host" data-testid="create-host"
+                                        onchange="setCreateHost(this.value)"></select>
+                            </div>
+                            <div class="form-group">
+                                <label for="create-profile">AI profile</label>
+                                <select id="create-profile" data-testid="create-profile"
+                                        onchange="setCreateProfile(this.value)"></select>
+                            </div>
                         </div>
+                        <div id="create-no-agent" class="agent-warning" data-testid="create-no-agent" style="display: none;"></div>
+                        <pre id="create-install-output" class="install-output" style="display: none;"></pre>
                     </div>
 
                     <!-- Stage 2: thinking -->
@@ -751,6 +769,35 @@
                             data-testid="create-classify">Work out the stack</button>
                     <button class="btn btn-primary" onclick="handleCreateFromChoice()" id="create-confirm-btn"
                             data-testid="create-confirm" style="display: none;" disabled>Create it</button>
+                </div>
+            </div>
+        </div>
+
+        <!--
+            Which AI profile a Modify session runs with. The default is
+            pre-selected, so opening a session as usual is one Enter. A problem
+            with the choice — an old CLI, an agent missing on that host — is
+            explained here, where a different profile is one click away.
+        -->
+        <div id="profile-chooser-modal" class="modal" data-testid="profile-chooser">
+            <div class="modal-content" style="max-width: 560px;">
+                <div class="modal-header">
+                    <h3 id="profile-chooser-title">Open an AI session</h3>
+                    <button class="modal-close" onclick="closeModal()">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p class="stage-intro">Which AI profile should this session use?</p>
+                    <div id="profile-chooser-list" class="profile-choice-list" data-testid="profile-chooser-list"></div>
+                    <div id="profile-chooser-warning" class="agent-warning" data-testid="profile-chooser-warning"
+                         style="display: none;"></div>
+                    <pre id="profile-chooser-output" class="install-output" style="display: none;"></pre>
+                </div>
+                <div class="form-actions">
+                    <button class="btn btn-secondary" data-testid="profile-chooser-manage"
+                            onclick="closeModal(); showSettings('ai')">Manage profiles</button>
+                    <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+                    <button class="btn btn-primary" id="profile-chooser-open" data-testid="profile-chooser-open"
+                            onclick="confirmProfileChoice()">Open session</button>
                 </div>
             </div>
         </div>
