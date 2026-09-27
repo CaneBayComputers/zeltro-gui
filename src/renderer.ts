@@ -2627,9 +2627,366 @@ function isThemeName(v: string | null): v is ThemeName {
     return !!v && THEMES.some(t => t.id === v);
 }
 
+// ---------------------------------------------------------------------------
+// THEME BACKGROUNDS
+//
+// Each theme has its own backdrop. Retro's mountains and Light's shapes are
+// plain CSS. Matrix, Zeltro and Dark move, so they share one canvas fixed
+// behind the app, and each gets a painter. It is drawn at a low frame rate,
+// stops while the window is hidden, and draws one still frame for anyone who
+// has asked their system for reduced motion.
+// ---------------------------------------------------------------------------
+
+interface BgPainter {
+    fps: number;
+    /** Called on start and on every resize, in CSS pixels. */
+    init(w: number, h: number): void;
+    frame(ctx: CanvasRenderingContext2D, w: number, h: number, t: number): void;
+    /** Frames to run up front for the still version, so it is not empty. */
+    warmup?: number;
+}
+
+let bgCanvas: HTMLCanvasElement | null = null;
+let bgCtx: CanvasRenderingContext2D | null = null;
+let bgPainter: BgPainter | null = null;
+let bgRaf = 0;
+let bgLast = 0;
+let bgSize = { w: 0, h: 0 };
+
+function reducedMotion(): boolean {
+    try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
+}
+
+function sizeBackground(): void {
+    if (!bgCanvas || !bgCtx) return;
+    const dpr = window.devicePixelRatio || 1;
+    bgSize = { w: window.innerWidth, h: window.innerHeight };
+    bgCanvas.width = Math.round(bgSize.w * dpr);
+    bgCanvas.height = Math.round(bgSize.h * dpr);
+    bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    bgPainter?.init(bgSize.w, bgSize.h);
+}
+
+function stopThemeBackground(): void {
+    if (bgRaf) cancelAnimationFrame(bgRaf);
+    bgRaf = 0;
+    bgPainter = null;
+    if (bgCanvas) bgCanvas.style.display = 'none';
+}
+
+function startThemeBackground(theme: string): void {
+    stopThemeBackground();
+    const painter = BG_PAINTERS[theme];
+    if (!painter) return;
+
+    if (!bgCanvas) {
+        bgCanvas = document.createElement('canvas');
+        bgCanvas.id = 'theme-bg';
+        bgCanvas.setAttribute('aria-hidden', 'true');
+        bgCanvas.dataset.testid = 'theme-bg';
+        document.body.prepend(bgCanvas);
+        bgCtx = bgCanvas.getContext('2d');
+        window.addEventListener('resize', () => { if (bgPainter) sizeBackground(); });
+        // Hidden means nothing to look at: stop drawing, then carry on.
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) { if (bgRaf) cancelAnimationFrame(bgRaf); bgRaf = 0; }
+            else if (bgPainter && !bgRaf && !reducedMotion()) bgRaf = requestAnimationFrame(bgLoop);
+        });
+    }
+    bgPainter = painter;
+    bgCanvas.dataset.theme = theme;
+    bgCanvas.style.display = 'block';
+    sizeBackground();
+
+    if (reducedMotion()) {
+        // A still, but a full one: run the painter forward so the rain has
+        // fallen and the stars are out, then stop.
+        for (let i = 0; i < (painter.warmup || 1); i++) painter.frame(bgCtx!, bgSize.w, bgSize.h, i * 1000 / painter.fps);
+        return;
+    }
+    bgLast = 0;
+    bgRaf = requestAnimationFrame(bgLoop);
+}
+
+function bgLoop(t: number): void {
+    if (!bgPainter || !bgCtx) return;
+    bgRaf = requestAnimationFrame(bgLoop);
+    // A low, fixed rate. A backdrop at 60fps behind a terminal is work nobody
+    // sees, and the terminal is what should get the frames.
+    if (t - bgLast < 1000 / bgPainter.fps) return;
+    bgLast = t;
+    bgPainter.frame(bgCtx, bgSize.w, bgSize.h, t);
+}
+
+// --- Matrix: digital rain ---------------------------------------------------
+
+// Half-width katakana is the look, but only where a font has it. Where one
+// does not, every glyph is the same box, so draw one and compare it with a
+// character no font has.
+function glyphsRender(sample: string): boolean {
+    try {
+        const c = document.createElement('canvas');
+        c.width = 40; c.height = 40;
+        const x = c.getContext('2d')!;
+        const draw = (ch: string) => {
+            x.clearRect(0, 0, 40, 40);
+            x.font = '28px monospace';
+            x.fillText(ch, 4, 30);
+            return x.getImageData(0, 0, 40, 40).data.join(',');
+        };
+        return draw(sample) !== draw('\u{10FFFD}');
+    } catch {
+        return false;
+    }
+}
+
+const MATRIX_KATAKANA = 'ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ';
+const MATRIX_FALLBACK = '0123456789ABCDEFZ:.=*+-<>|¦';
+
+const matrixPainter: BgPainter = (() => {
+    const size = 16;
+    let glyphs: string[] = [];
+    let drops: number[] = [];
+    let speeds: number[] = [];
+    return {
+        fps: 18,
+        warmup: 140,
+        init(w: number, h: number) {
+            if (!glyphs.length) {
+                glyphs = [...(glyphsRender('ｱ') ? MATRIX_KATAKANA : '') + MATRIX_FALLBACK];
+            }
+            const cols = Math.ceil(w / size);
+            // Staggered starts, so the first second is not one flat curtain.
+            drops = Array.from({ length: cols }, () => -Math.random() * (h / size) * 1.5);
+            speeds = Array.from({ length: cols }, () => 0.45 + Math.random() * 0.7);
+            if (bgCtx) { bgCtx.fillStyle = '#000600'; bgCtx.fillRect(0, 0, w, h); }
+        },
+        frame(ctx, w, h) {
+            // Not a clear: a translucent wash, which is what leaves the trails.
+            ctx.fillStyle = 'rgba(0, 6, 0, 0.14)';
+            ctx.fillRect(0, 0, w, h);
+            ctx.font = `${size}px monospace`;
+            ctx.textBaseline = 'top';
+            for (let i = 0; i < drops.length; i++) {
+                const y = Math.floor(drops[i]!) * size;
+                if (y >= 0) {
+                    const ch = glyphs[(Math.random() * glyphs.length) | 0]!;
+                    // The leading glyph is nearly white; the one behind it
+                    // turns green and fades with the wash.
+                    ctx.fillStyle = '#39ff14';
+                    ctx.fillText(glyphs[(Math.random() * glyphs.length) | 0]!, i * size, y - size);
+                    ctx.fillStyle = '#d7ffd7';
+                    ctx.fillText(ch, i * size, y);
+                }
+                drops[i]! += speeds[i]!;
+                if (y > h && Math.random() > 0.975) drops[i] = -Math.random() * 20;
+            }
+        }
+    };
+})();
+
+// --- Zeltro: glitching blocks -------------------------------------------------
+
+const zeltroPainter: BgPainter & { glitchNow(): void } = (() => {
+    interface Block { x: number; y: number; w: number; h: number; color: string; alpha: number; kind: number; vx: number; }
+    let blocks: Block[] = [];
+    let glitchUntil = 0;
+    let nextGlitch = 0;
+    let bands: Array<{ y: number; h: number; dx: number }> = [];
+    // The theme's own accents: cyan and sky, then violet, pink, amber and
+    // emerald. Blues outnumber the rest so it still reads as Zeltro.
+    const colors = ['56, 189, 248', '103, 232, 249', '56, 189, 248', '103, 232, 249',
+                    '167, 139, 250', '244, 114, 182', '251, 191, 36', '52, 211, 153'];
+    const snap = (n: number) => Math.round(n / 8) * 8;
+    return {
+        fps: 24,
+        warmup: 1,
+        init(w: number, h: number) {
+            const count = Math.max(24, Math.round((w * h) / 26000));
+            blocks = Array.from({ length: count }, () => {
+                const wide = Math.random() < 0.3;
+                return {
+                    x: snap(Math.random() * w), y: snap(Math.random() * h),
+                    w: snap(wide ? 80 + Math.random() * 260 : 16 + Math.random() * 90),
+                    h: snap(wide ? 8 + Math.random() * 24 : 16 + Math.random() * 90),
+                    color: colors[(Math.random() * colors.length) | 0]!,
+                    alpha: 0.05 + Math.random() * 0.12,
+                    kind: Math.random(),           // filled / outline / scanlined
+                    vx: (Math.random() - 0.5) * 0.25
+                };
+            });
+        },
+        frame(ctx, w, h, t) {
+            ctx.fillStyle = '#04081d';
+            ctx.fillRect(0, 0, w, h);
+
+            const drawBlocks = (dx = 0, tint?: string, boost = 1) => {
+                for (const b of blocks) {
+                    const c = tint || b.color;
+                    const a = Math.min(1, b.alpha * boost);
+                    if (b.kind < 0.55) {
+                        ctx.fillStyle = `rgba(${c}, ${a})`;
+                        ctx.fillRect(b.x + dx, b.y, b.w, b.h);
+                    } else if (b.kind < 0.8) {
+                        ctx.strokeStyle = `rgba(${c}, ${Math.min(1, a * 2)})`;
+                        ctx.lineWidth = 1;
+                        ctx.strokeRect(b.x + dx + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+                    } else {
+                        ctx.fillStyle = `rgba(${c}, ${Math.min(1, a * 1.6)})`;
+                        for (let yy = b.y; yy < b.y + b.h; yy += 4) ctx.fillRect(b.x + dx, yy, b.w, 1);
+                    }
+                }
+            };
+
+            for (const b of blocks) {
+                b.x += b.vx;
+                if (b.x > w) b.x = -b.w;
+                if (b.x + b.w < 0) b.x = w;
+            }
+            drawBlocks();
+
+            // Now and then, for a fraction of a second, it glitches: an RGB
+            // split, a few horizontal slices knocked sideways, and a spray of
+            // dead pixels. Rare and brief, or it stops being a surprise and
+            // starts being a flicker.
+            if (!nextGlitch) nextGlitch = t + 1500 + Math.random() * 3000;
+            if (t > nextGlitch) {
+                glitchUntil = t + 90 + Math.random() * 220;
+                nextGlitch = t + 1800 + Math.random() * 4200;
+                bands = Array.from({ length: 2 + ((Math.random() * 4) | 0) }, () => ({
+                    y: Math.random() * h, h: 4 + Math.random() * 40, dx: (Math.random() - 0.5) * 80
+                }));
+            }
+            if (t < glitchUntil) {
+                // Loud enough to read as a glitch: at the blocks' own faint
+                // alpha the split was invisible on navy.
+                ctx.globalCompositeOperation = 'lighter';
+                drawBlocks(-4, '255, 0, 128', 3.5);
+                drawBlocks(4, '0, 255, 255', 3.5);
+                ctx.globalCompositeOperation = 'source-over';
+                const canvas = ctx.canvas;
+                const dpr = canvas.width / w;
+                for (const band of bands) {
+                    ctx.drawImage(canvas, 0, band.y * dpr, canvas.width, band.h * dpr, band.dx, band.y, w, band.h);
+                    // The tear itself: a thin bright edge and a tinted wash.
+                    ctx.fillStyle = `rgba(${colors[(Math.random() * colors.length) | 0]}, 0.12)`;
+                    ctx.fillRect(0, band.y, w, band.h);
+                    ctx.fillStyle = 'rgba(230, 237, 255, 0.35)';
+                    ctx.fillRect(Math.max(0, band.dx), band.y, w * (0.2 + Math.random() * 0.6), 1);
+                }
+                for (let i = 0; i < 60; i++) {
+                    const size = 4 + ((Math.random() * 3) | 0) * 4;
+                    ctx.fillStyle = `rgba(${colors[(Math.random() * colors.length) | 0]}, ${0.35 + Math.random() * 0.5})`;
+                    ctx.fillRect(snap(Math.random() * w), snap(Math.random() * h), size, size);
+                }
+            }
+
+            // Faint scanlines over everything, always.
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.018)';
+            for (let y = 0; y < h; y += 3) ctx.fillRect(0, y, w, 1);
+        },
+        // For the suite and for screenshots: glitch on the next frame.
+        glitchNow() { nextGlitch = 1; }
+    };
+})();
+
+// --- Dark: a night sky ------------------------------------------------------
+//
+// Dark is the theme for getting out of the way, so its surprise is a quiet
+// one: a sky that barely moves, stars that breathe, and once in a while — not
+// often — a shooting star.
+
+const darkPainter: BgPainter = (() => {
+    interface Star { x: number; y: number; r: number; depth: number; phase: number; speed: number; hue: string; }
+    let stars: Star[] = [];
+    let nebula: HTMLCanvasElement | null = null;
+    let meteor: { x: number; y: number; vx: number; vy: number; life: number } | null = null;
+    let nextMeteor = 0;
+    return {
+        fps: 24,
+        warmup: 1,
+        init(w: number, h: number) {
+            const count = Math.round((w * h) / 5200);
+            const hues = ['230, 237, 243', '200, 220, 255', '255, 236, 210', '190, 210, 255'];
+            stars = Array.from({ length: count }, () => {
+                const depth = Math.random();
+                return {
+                    x: Math.random() * w, y: Math.random() * h,
+                    r: 0.3 + depth * 1.1, depth,
+                    phase: Math.random() * Math.PI * 2, speed: 0.4 + Math.random() * 1.6,
+                    hue: hues[(Math.random() * hues.length) | 0]!
+                };
+            });
+            // The haze is drawn once and reused, not recomputed every frame.
+            nebula = document.createElement('canvas');
+            nebula.width = w; nebula.height = h;
+            const n = nebula.getContext('2d')!;
+            n.fillStyle = '#0d1117';
+            n.fillRect(0, 0, w, h);
+            const haze = (x: number, y: number, r: number, rgb: string, a: number) => {
+                const g = n.createRadialGradient(x, y, 0, x, y, r);
+                g.addColorStop(0, `rgba(${rgb}, ${a})`);
+                g.addColorStop(1, `rgba(${rgb}, 0)`);
+                n.fillStyle = g;
+                n.fillRect(0, 0, w, h);
+            };
+            haze(w * 0.78, h * 0.22, Math.max(w, h) * 0.45, '79, 70, 229', 0.10);
+            haze(w * 0.18, h * 0.8, Math.max(w, h) * 0.4, '20, 184, 166', 0.06);
+            haze(w * 0.5, h * 0.55, Math.max(w, h) * 0.3, '129, 140, 248', 0.04);
+        },
+        frame(ctx, w, h, t) {
+            if (nebula) ctx.drawImage(nebula, 0, 0, w, h);
+            for (const s of stars) {
+                // Nearer stars drift a touch faster: a little parallax.
+                s.x -= 0.02 + s.depth * 0.06;
+                if (s.x < -2) s.x = w + 2;
+                const twinkle = 0.55 + 0.45 * Math.sin(s.phase + t / 1000 * s.speed);
+                ctx.fillStyle = `rgba(${s.hue}, ${(0.25 + s.depth * 0.55) * twinkle})`;
+                ctx.beginPath();
+                ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            if (!nextMeteor) nextMeteor = t + 6000 + Math.random() * 12000;
+            if (!meteor && t > nextMeteor) {
+                const speed = 9 + Math.random() * 6;
+                const angle = Math.PI * (0.12 + Math.random() * 0.12);
+                meteor = { x: w * (0.3 + Math.random() * 0.7), y: -20, vx: -Math.cos(angle) * speed,
+                           vy: Math.sin(angle) * speed, life: 1 };
+                nextMeteor = t + 25000 + Math.random() * 35000;
+            }
+            if (meteor) {
+                const tail = 18;
+                const g = ctx.createLinearGradient(meteor.x, meteor.y,
+                    meteor.x - meteor.vx * tail, meteor.y - meteor.vy * tail);
+                g.addColorStop(0, `rgba(235, 242, 255, ${0.9 * meteor.life})`);
+                g.addColorStop(1, 'rgba(235, 242, 255, 0)');
+                ctx.strokeStyle = g;
+                ctx.lineWidth = 1.6;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(meteor.x, meteor.y);
+                ctx.lineTo(meteor.x - meteor.vx * tail, meteor.y - meteor.vy * tail);
+                ctx.stroke();
+                meteor.x += meteor.vx;
+                meteor.y += meteor.vy;
+                meteor.life -= 0.012;
+                if (meteor.life <= 0 || meteor.y > h + 40 || meteor.x < -200) meteor = null;
+            }
+        }
+    };
+})();
+
+const BG_PAINTERS: Record<string, BgPainter> = {
+    matrix: matrixPainter,
+    zeltro: zeltroPainter,
+    dark: darkPainter
+};
+
 function applyTheme(name: ThemeName, persist = true): void {
     currentTheme = name;
     document.documentElement.setAttribute('data-theme', name);
+    startThemeBackground(name);
     if (persist) {
         try { localStorage.setItem(THEME_STORAGE_KEY, name); } catch { /* private mode */ }
     }
@@ -6617,6 +6974,11 @@ async function submitEditProject(): Promise<void> {
 };
 (window as any).setTerminalFontSize = setTerminalFontSize;
 (window as any).setUiZoom = setUiZoom;
+(window as any).__zeltroGlitch = () => zeltroPainter.glitchNow();
+(window as any).__themeBackground = () => ({
+    canvas: !!bgCanvas && bgCanvas.style.display !== 'none', theme: bgCanvas?.dataset.theme || '',
+    running: !!bgRaf, painter: !!bgPainter
+});
 (window as any).setComposeCollapsed = setComposeCollapsed;
 (window as any).setComposeHeight = setComposeHeight;
 (window as any).saveComposeLayout = saveComposeLayout;

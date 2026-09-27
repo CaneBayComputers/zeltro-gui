@@ -85,6 +85,10 @@ async function run() {
   // peers. ZELTRO_BUS_DIR is the CLI's own override, and the app honours it.
   const TEST_BUS_DIR = require('path').join(require('os').tmpdir(), `zeltro-gui-test-bus-${process.pid}`);
   const { app, win } = await launchApp({ env: { ZELTRO_BUS_DIR: TEST_BUS_DIR } });
+  // Uncaught errors in the page — an animation frame that throws dies
+  // silently otherwise, and the backdrop just stops.
+  const pageErrors = [];
+  win.on('pageerror', (e) => pageErrors.push(e.message));
 
   try {
     // --- Launch ---------------------------------------------------------
@@ -2729,7 +2733,48 @@ async function run() {
       if (dot.running) check(`${theme}: a running project's light is green`, dot.running === 'rgb(16, 185, 129)', dot.running);
       if (dot.stopped) check(`${theme}: a stopped project's light is red`, dot.stopped === 'rgb(239, 68, 68)', dot.stopped);
 
+      // Each theme has its own backdrop: Retro's mountains and Light's pattern
+      // in CSS, the other three animated on the background canvas.
+      const bg = await win.evaluate(() => ({
+        ...window.__themeBackground(),
+        mountains: getComputedStyle(document.body, '::after').display !== 'none',
+        image: getComputedStyle(document.body).backgroundImage.slice(0, 40),
+        repeat: getComputedStyle(document.body).backgroundRepeat
+      }));
+      const animated = ['matrix', 'zeltro', 'dark'].includes(theme);
+      check(`${theme}: has its own background`,
+        theme === 'retro' ? bg.mountains && !bg.canvas
+        : theme === 'light' ? !bg.canvas && !bg.mountains && /svg/.test(bg.image) && /^repeat/.test(bg.repeat)
+        : bg.canvas && bg.running && bg.theme === theme && !bg.mountains,
+        JSON.stringify(bg));
+
       await screenshot(win, `08-theme-${theme}`);
+    }
+
+    // Zeltro's accents are their own colours, not five shades of blue: Stop,
+    // Trash and Start were all blue.
+    {
+      await win.evaluate(() => window.selectTheme('zeltro'));
+      const zp = await win.evaluate(() => {
+        const cs = getComputedStyle(document.documentElement);
+        return ['--neon-pink', '--neon-purple', '--neon-orange', '--accent-green', '--accent-blue']
+          .map((v) => cs.getPropertyValue(v).trim().toLowerCase());
+      });
+      check('the Zeltro theme is not monochrome blue', new Set(zp).size === zp.length, zp.join(' '));
+      // A glitch must be drawable without error, not just scheduled.
+      const errsBefore = pageErrors.length;
+      await win.evaluate(() => window.__zeltroGlitch());
+      await win.waitForTimeout(400);
+      check('a Zeltro glitch draws without errors', pageErrors.length === errsBefore, pageErrors.slice(errsBefore).join('; '));
+
+      // Reduced motion gets a still frame, not an animation.
+      await win.emulateMedia({ reducedMotion: 'reduce' });
+      await win.evaluate(() => window.selectTheme('matrix'));
+      await win.waitForTimeout(300);
+      const still = await win.evaluate(() => window.__themeBackground());
+      check('reduced motion draws the background once and stops', still.canvas && !still.running, JSON.stringify(still));
+      await win.emulateMedia({ reducedMotion: 'no-preference' });
+      await win.evaluate(() => window.selectTheme('retro'));
     }
 
     // Every ANSI colour must be legible on its own theme's terminal background.
