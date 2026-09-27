@@ -2839,8 +2839,12 @@ body { overflow: hidden; }
     background: #64748b;
     font-size: 0;
 }
+/* Fixed colours, not theme accents. A status light means green = running in
+   every theme, and the Zeltro theme's "--accent-green" is actually blue —
+   which turned every running project's light blue. The old dot was a 🟢
+   emoji, so it never followed the theme either. */
 .project-row .project-status-dot.running {
-    background: var(--accent-green);
+    background: #10b981;
     filter: drop-shadow(0 0 4px rgba(16, 185, 129, 0.8));
 }
 .project-row .project-status-dot.stopped { background: #ef4444; filter: none; }
