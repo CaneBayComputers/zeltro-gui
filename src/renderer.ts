@@ -2546,7 +2546,7 @@ async function showAboutVersions(): Promise<void> {
 type ThemeName = 'retro' | 'dark' | 'light' | 'matrix' | 'zeltro';
 
 const THEMES: { id: ThemeName; label: string; hint: string }[] = [
-    { id: 'retro',  label: 'Retro',  hint: 'The original synthwave look' },
+    { id: 'retro',  label: 'Retro',  hint: 'Synthwave sunset' },
     { id: 'dark',   label: 'Dark',   hint: 'Neutral slate, no neon' },
     { id: 'light',  label: 'Light',  hint: 'For bright rooms' },
     { id: 'matrix', label: 'Matrix', hint: 'Green on black' },
@@ -2557,13 +2557,13 @@ type XtermTheme = Record<string, string>;
 
 const TERMINAL_THEMES: Record<ThemeName, XtermTheme> = {
     retro: {
-        background: '#0f0f23', foreground: '#f8fafc',
-        cursor: '#00d4ff', selectionBackground: '#8b5cf655',
-        black: '#1e293b', red: '#ff5c8a', green: '#10b981', yellow: '#ffb454',
-        blue: '#0ea5e9', magenta: '#c084fc', cyan: '#00d4ff', white: '#cbd5e1',
-        brightBlack: '#64748b', brightRed: '#ff0080', brightGreen: '#34d399',
-        brightYellow: '#ffd166', brightBlue: '#38bdf8', brightMagenta: '#e879f9',
-        brightCyan: '#67e8f9', brightWhite: '#f8fafc'
+        background: '#0b0620', foreground: '#fdf6ff',
+        cursor: '#00f0ff', selectionBackground: '#b15cff55',
+        black: '#1d0f45', red: '#ff4d8d', green: '#2bff88', yellow: '#ffd23f',
+        blue: '#3da9ff', magenta: '#ff2bd6', cyan: '#00f0ff', white: '#d9cdf5',
+        brightBlack: '#8a7bb8', brightRed: '#ff7aa8', brightGreen: '#7dffb3',
+        brightYellow: '#ffe66d', brightBlue: '#7cc4ff', brightMagenta: '#ff7ae6',
+        brightCyan: '#7af8ff', brightWhite: '#ffffff'
     },
     dark: {
         background: '#0d1117', foreground: '#e6edf3',
@@ -2630,9 +2630,9 @@ function isThemeName(v: string | null): v is ThemeName {
 // ---------------------------------------------------------------------------
 // THEME BACKGROUNDS
 //
-// Each theme has its own backdrop. Retro's mountains and Light's shapes are
-// plain CSS. Matrix, Zeltro and Dark move, so they share one canvas fixed
-// behind the app, and each gets a painter. It is drawn at a low frame rate,
+// Each theme has its own backdrop. Light's shapes are plain CSS. Retro,
+// Matrix, Zeltro and Dark move, so they share one canvas fixed behind the
+// app, and each gets a painter. It is drawn at a low frame rate,
 // stops while the window is hidden, and draws one still frame for anyone who
 // has asked their system for reduced motion.
 // ---------------------------------------------------------------------------
@@ -2977,7 +2977,168 @@ const darkPainter: BgPainter = (() => {
     };
 })();
 
+// --- Retro: an outrun sunset ---------------------------------------------------
+//
+// The synthwave postcard: a striped sun sinking behind a mountain range, and a
+// neon grid floor rushing toward you. The sky, the sun's glow and the mountains
+// never change, so they are drawn once; each frame only moves the sun's
+// stripes and the grid.
+
+const retroPainter: BgPainter = (() => {
+    let backdrop: HTMLCanvasElement | null = null;   // sky, stars, sun glow
+    let ridge: HTMLCanvasElement | null = null;      // mountains, transparent
+    let sun: HTMLCanvasElement | null = null;        // scratch for the sun
+    let horizon = 0;
+    let sunR = 0;
+    const layer = (w: number, h: number) => {
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
+        return c;
+    };
+    return {
+        fps: 30,
+        warmup: 1,
+        init(w: number, h: number) {
+            horizon = Math.round(h * 0.6);
+            sunR = Math.min(w, h) * 0.2;
+
+            backdrop = layer(w, h);
+            const b = backdrop.getContext('2d')!;
+            const sky = b.createLinearGradient(0, 0, 0, horizon);
+            sky.addColorStop(0, '#07031a');
+            sky.addColorStop(0.55, '#1a0838');
+            sky.addColorStop(1, '#4b0d5e');
+            b.fillStyle = sky;
+            b.fillRect(0, 0, w, horizon);
+            // A handful of stars, fading out toward the horizon glow.
+            for (let i = 0; i < (w * horizon) / 7000; i++) {
+                const y = Math.random() * horizon * 0.8;
+                b.fillStyle = `rgba(255, 240, 255, ${0.15 + Math.random() * 0.5 * (1 - y / horizon)})`;
+                b.fillRect(Math.random() * w, y, Math.random() < 0.15 ? 2 : 1, Math.random() < 0.15 ? 2 : 1);
+            }
+            const glow = b.createRadialGradient(w / 2, horizon, 0, w / 2, horizon, sunR * 3.2);
+            glow.addColorStop(0, 'rgba(255, 43, 214, 0.45)');
+            glow.addColorStop(0.4, 'rgba(177, 92, 255, 0.18)');
+            glow.addColorStop(1, 'rgba(177, 92, 255, 0)');
+            b.fillStyle = glow;
+            b.fillRect(0, 0, w, horizon);
+
+            // Two ranges, the far one lighter, each with a neon rim.
+            ridge = layer(w, horizon);
+            const r = ridge.getContext('2d')!;
+            const range = (fill: string, rim: string, peak: number, seed: number) => {
+                const pts: Array<[number, number]> = [[0, horizon]];
+                let x = 0;
+                let rnd = seed;
+                const next = () => { rnd = (rnd * 9301 + 49297) % 233280; return rnd / 233280; };
+                while (x < w) {
+                    x += 40 + next() * 110;
+                    // A valley in the middle for the sun to set into; the
+                    // peaks rise toward the edges.
+                    const valley = 0.3 + 0.7 * Math.min(1, Math.abs(x - w / 2) / (w * 0.28));
+                    pts.push([x, horizon - (0.25 + next() * 0.75) * peak * valley]);
+                }
+                pts.push([w, horizon]);
+                r.beginPath();
+                r.moveTo(0, horizon);
+                for (const [px, py] of pts) r.lineTo(px, py);
+                r.closePath();
+                r.fillStyle = fill;
+                r.fill();
+                r.strokeStyle = rim;
+                r.lineWidth = 1.5;
+                r.beginPath();
+                pts.slice(1, -1).forEach(([px, py], i) => (i ? r.lineTo(px, py) : r.moveTo(px, py)));
+                r.stroke();
+            };
+            range('#2c0f5c', 'rgba(255, 43, 214, 0.55)', h * 0.16, 7);
+            range('#150733', 'rgba(0, 240, 255, 0.5)', h * 0.09, 13);
+
+            sun = layer(sunR * 2, sunR * 2);
+        },
+        frame(ctx, w, h, t) {
+            if (!backdrop || !ridge || !sun) return;
+            ctx.drawImage(backdrop, 0, 0, w, h);
+
+            // The sun, cut into bands that slide down and thicken toward the
+            // horizon. Cut on its own canvas: cutting on the main one would
+            // punch through the sky too.
+            const s = sun.getContext('2d')!;
+            const d = sunR * 2;
+            s.globalCompositeOperation = 'source-over';
+            s.clearRect(0, 0, d, d);
+            const face = s.createLinearGradient(0, 0, 0, d);
+            face.addColorStop(0, '#ffe66d');
+            face.addColorStop(0.45, '#ff9f1c');
+            face.addColorStop(0.75, '#ff2bd6');
+            face.addColorStop(1, '#b15cff');
+            s.fillStyle = face;
+            s.beginPath();
+            s.arc(sunR, sunR, sunR, 0, Math.PI * 2);
+            s.fill();
+            s.globalCompositeOperation = 'destination-out';
+            const spacing = d * 0.085;
+            const slide = ((t / 90) % spacing);
+            for (let y = d * 0.38 + slide - spacing; y < d; y += spacing) {
+                const depth = (y - d * 0.38) / (d * 0.62);
+                if (depth < 0) continue;
+                s.fillRect(0, y, d, 1 + depth * spacing * 0.55);
+            }
+            // drawImage places by the top-left corner: this puts the sun's
+            // centre a little over half a radius above the horizon, so the
+            // striped lower half is what shows above the valley.
+            ctx.drawImage(sun, w / 2 - sunR, horizon - sunR * 1.55);
+
+            ctx.drawImage(ridge, 0, 0, w, horizon);
+
+            // The floor.
+            const floor = ctx.createLinearGradient(0, horizon, 0, h);
+            floor.addColorStop(0, '#1a0838');
+            floor.addColorStop(1, '#07031a');
+            ctx.fillStyle = floor;
+            ctx.fillRect(0, horizon, w, h - horizon);
+
+            const drawGrid = (width: number, alpha: number) => {
+                ctx.lineWidth = width;
+                ctx.strokeStyle = `rgba(255, 43, 214, ${alpha})`;
+                ctx.beginPath();
+                // Receding lines, all meeting at the vanishing point.
+                const spread = w / 9;
+                for (let i = -14; i <= 14; i++) {
+                    ctx.moveTo(w / 2 + i * spread * 0.06, horizon);
+                    ctx.lineTo(w / 2 + i * spread * 1.6, h);
+                }
+                // Crossing lines, bunched at the horizon and spreading as they
+                // come closer: the rush toward you.
+                const rows = 18;
+                const phase = (t / 1400) % 1;
+                for (let k = 0; k < rows; k++) {
+                    const p = (k + phase) / rows;
+                    const y = horizon + (h - horizon) * Math.pow(p, 2.2);
+                    ctx.moveTo(0, y);
+                    ctx.lineTo(w, y);
+                }
+                ctx.stroke();
+            };
+            // A wide faint pass under a thin bright one reads as glow, at a
+            // fraction of what shadowBlur costs per frame.
+            drawGrid(4, 0.12);
+            drawGrid(1.2, 0.75);
+
+            // Haze where the floor meets the sky, and the horizon line itself.
+            const haze = ctx.createLinearGradient(0, horizon, 0, horizon + (h - horizon) * 0.25);
+            haze.addColorStop(0, 'rgba(75, 13, 94, 0.95)');
+            haze.addColorStop(1, 'rgba(75, 13, 94, 0)');
+            ctx.fillStyle = haze;
+            ctx.fillRect(0, horizon, w, (h - horizon) * 0.25);
+            ctx.fillStyle = 'rgba(255, 43, 214, 0.9)';
+            ctx.fillRect(0, horizon - 1, w, 2);
+        }
+    };
+})();
+
 const BG_PAINTERS: Record<string, BgPainter> = {
+    retro: retroPainter,
     matrix: matrixPainter,
     zeltro: zeltroPainter,
     dark: darkPainter
