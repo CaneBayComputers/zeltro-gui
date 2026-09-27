@@ -175,9 +175,14 @@ function createWindow(): void {
         { role: 'forceReload' },
         { role: 'toggleDevTools' },
         { type: 'separator' },
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
+        // Interface size, not Chromium's own zoom roles. The page owns the
+        // setting — it remembers it and shows it in Appearance — so the menu
+        // asks the page to change it rather than changing it underneath.
+        { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: () => sendUiZoom(0) },
+        { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: () => sendUiZoom(1) },
+        // The same, for keyboards where + is its own key or needs Shift.
+        { label: 'Zoom In', accelerator: 'CmdOrCtrl+Plus', visible: false, click: () => sendUiZoom(1) },
+        { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => sendUiZoom(-1) },
         { type: 'separator' },
         { role: 'togglefullscreen' }
       ]
@@ -244,6 +249,11 @@ function createWindow(): void {
 
   const menu = Menu.buildFromTemplate(template);
   Menu.setApplicationMenu(menu);
+
+  // Ctrl+scroll anywhere the page did not claim it (the terminal claims it for
+  // its own text size). Electron reports the request and applies nothing, so
+  // it goes through the same setting as the menu.
+  mainWindow.webContents.on('zoom-changed', (_e, direction) => sendUiZoom(direction === 'in' ? 1 : -1));
 
   // Check if Zeltro CLI is installed and configured
   const zeltroStatus: string = checkZeltroStatus();
@@ -667,6 +677,10 @@ function decryptSecret(secret: string | undefined): string {
 //
 // "host-default" is not stored — it is the absence of a profile, meaning the
 // host's own `zeltro ai-set` configuration.
+
+function sendUiZoom(direction: -1 | 0 | 1): void {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ui-zoom', direction);
+}
 
 const HOST_DEFAULT_PROFILE = 'host-default';
 const AI_AGENTS = ['claude', 'codex', 'gemini', 'qwen', 'aider'];

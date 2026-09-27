@@ -75,6 +75,7 @@ document.addEventListener('DOMContentLoaded', (): void => {
     renderThemePicker();
     loadFilterState();
     loadTerminalFontSize();
+    loadUiZoom();
     hydrateIcons();
     // Once, on the container: rows are rebuilt on every poll.
     document.getElementById('projects-grid')?.addEventListener('click', onProjectListClick);
@@ -616,12 +617,65 @@ function storedSetting(key: string): string | null {
     return legacy;
 }
 
+// Interface size — everything, terminals included.
+//
+// Electron's zoom factor, owned by the page so it is remembered across
+// restarts and shown in Appearance. The View menu, Ctrl+=/−/0 and Ctrl+scroll
+// outside a terminal all come through here rather than changing Chromium's
+// zoom underneath the setting. index.html applies the stored value before
+// first paint, so the app does not open small and then jump.
+const UI_ZOOM_KEY = 'zeltro-gui-ui-zoom';
+const UI_ZOOM_STEPS = [0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.4, 1.5, 1.75, 2, 2.25, 2.5];
+
+let uiZoom = 1;
+
+function loadUiZoom(): void {
+    try {
+        const n = Number(localStorage.getItem(UI_ZOOM_KEY));
+        if (n >= UI_ZOOM_STEPS[0]! && n <= UI_ZOOM_STEPS[UI_ZOOM_STEPS.length - 1]!) uiZoom = n;
+    } catch { /* storage unavailable; 100% it is */ }
+    applyUiZoom();
+}
+
+function applyUiZoom(): void {
+    try { require('electron').webFrame.setZoomFactor(uiZoom); } catch { /* not in Electron */ }
+    const readout = document.getElementById('ui-zoom-readout');
+    if (readout) readout.textContent = `${Math.round(uiZoom * 100)}%`;
+    const slider = document.getElementById('ui-zoom') as HTMLInputElement | null;
+    if (slider) slider.value = String(Math.round(uiZoom * 100));
+    // Every pixel measurement just changed, so the terminal's column count did too.
+    requestAnimationFrame(() => {
+        const active = terminalSessions.get(activeTerminalId);
+        if (active) fitTerminal(active);
+    });
+}
+
+function setUiZoom(value: number | string): void {
+    const n = Math.round(Number(value) * 100) / 100;
+    const min = UI_ZOOM_STEPS[0]!, max = UI_ZOOM_STEPS[UI_ZOOM_STEPS.length - 1]!;
+    if (!(n >= min && n <= max)) return;
+    uiZoom = n;
+    try { localStorage.setItem(UI_ZOOM_KEY, String(n)); } catch { /* not persisted */ }
+    applyUiZoom();
+}
+
+// Step to the next size up or down. Steps rather than a fixed increment, so
+// the sizes people land on are the same ones every time.
+function nudgeUiZoom(direction: number): void {
+    if (direction === 0) { setUiZoom(1); return; }
+    const next = direction > 0
+        ? UI_ZOOM_STEPS.find((z) => z > uiZoom + 0.001)
+        : [...UI_ZOOM_STEPS].reverse().find((z) => z < uiZoom - 0.001);
+    if (next !== undefined) setUiZoom(next);
+}
+
+ipcRenderer.on('ui-zoom', (_event: any, direction: number) => nudgeUiZoom(direction));
+
 // Terminal text size.
 //
-// The terminal now fills the whole workspace, so its text size is the thing
-// people actually want to change. Not Ctrl+=/Ctrl+-: the View menu already
-// binds those to whole-window zoom, and a menu accelerator fires before the
-// page ever sees the key, so a renderer handler for them would never run.
+// On top of the interface size, for the terminal alone: A−/A+ on a session's
+// bar, Ctrl+scroll over the terminal, or Appearance. Ctrl+=/− are the
+// interface size's.
 // The built-in AI profile meaning "no override: the host's own setting". Up
 // here because several initialisers further down read it at load time.
 const HOST_DEFAULT_PROFILE = 'host-default';
@@ -3015,6 +3069,7 @@ async function showSettings(tab: 'general' | 'appearance' | 'services' | 'hosts'
     const busBox = document.getElementById('agent-bus-enabled') as HTMLInputElement | null;
     if (busBox) busBox.checked = agentBusEnabled();
     renderFontSizeControls();
+    applyUiZoom();
     // Populate BEFORE showing, for the reason the old AI form learned the hard
     // way: a panel that finishes loading after it is interactive resets
     // whatever someone has just picked.
@@ -6455,6 +6510,9 @@ async function submitEditProject(): Promise<void> {
     return s ? { project: s.project, hostId: s.hostId, profile: s.profileLabel, exited: s.exited } : null;
 };
 (window as any).setTerminalFontSize = setTerminalFontSize;
+(window as any).setUiZoom = setUiZoom;
+(window as any).nudgeUiZoom = nudgeUiZoom;
+(window as any).__uiZoom = () => ({ setting: uiZoom, actual: require('electron').webFrame.getZoomFactor() });
 (window as any).nudgeTerminalFontSize = nudgeTerminalFontSize;
 (window as any).__terminalFontSize = () => terminalFontSize;
 (window as any).__terminalFontSizes = () => [...terminalSessions.values()].map((s) => s.term.options.fontSize);
