@@ -53,6 +53,10 @@ The signatures the GUI depends on:
 | `zeltro ai-set --json-output` | reports the configured agent; installs one when `--agent` is set. |
 | `zeltro resume <project>` | reopens the AI session in that project. |
 | `start-services` / `stop-services` | take no arguments the GUI needs; judge by exit code. |
+| `ai-set --json-output` | **read-only** since zeltro-cli#75. Reports the host default plus `session_overrides`, `installed_agents` and `agent_bus` — the GUI's probe for everything below. |
+| `ai-set --install-only --agent X` | installs an agent WITHOUT making it the host default. |
+| `ZELTRO_AI_AGENT` / `_MODEL` / `_API_BASE` / `_API_KEY` / `_API_KEY_FILE` | per-session AI overrides (zeltro-cli#75, `da4cb6c`). Unset = the host's .env; set-but-empty = none for this run. This is how an **AI profile** reaches a session. Never send them to a CLI whose probe lacks `session_overrides`: an older CLI ignores them and runs its own agent, silently. |
+| `zeltro peers` / `zeltro send` | the agent bus (zeltro-cli#76, `86e6397`). Agents send; the GUI publishes `~/.zeltro/bus/peers.json` on each host with a session and drains `outbox/`. `ZELTRO_BUS_DIR` overrides the location — the suite uses it. |
 
 **Do not hardcode anything the CLI publishes.** The app list, each framework's
 supported databases, the projects directory and the shared-service container

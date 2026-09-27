@@ -4,6 +4,7 @@ import * as path from 'path';
 import { spawn, ChildProcess, execSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
+import * as crypto from 'crypto';
 import * as http from 'http';
 import * as https from 'https';
 
@@ -656,6 +657,210 @@ function decryptSecret(secret: string | undefined): string {
     return '';
   }
 }
+
+// --- AI profiles -------------------------------------------------------------
+//
+// Named agent setups the renderer lets people pick per session. Stored here,
+// not in the renderer, because a profile can carry an API key: it is encrypted
+// on disk like SSH secrets and never sent back to the page. At launch it is
+// turned into environment variables on whichever host runs the session.
+//
+// "host-default" is not stored — it is the absence of a profile, meaning the
+// host's own `zeltro ai-set` configuration.
+
+const HOST_DEFAULT_PROFILE = 'host-default';
+const AI_AGENTS = ['claude', 'codex', 'gemini', 'qwen', 'aider'];
+
+interface StoredAiProfile {
+  id: string;
+  name: string;
+  agent: string;
+  model: string;
+  apiBase: string;
+  /** encryptSecret() output, or '' for none. */
+  apiKey: string;
+}
+
+interface AiProfileStore {
+  defaultId: string;
+  profiles: StoredAiProfile[];
+}
+
+function aiProfilesPath(): string {
+  return path.join(app.getPath('userData'), 'ai-profiles.json');
+}
+
+function readAiProfiles(): AiProfileStore {
+  try {
+    const raw = JSON.parse(fs.readFileSync(aiProfilesPath(), 'utf8'));
+    const profiles: StoredAiProfile[] = (Array.isArray(raw.profiles) ? raw.profiles : [])
+      .filter((p: any) => p && typeof p.id === 'string' && AI_AGENTS.includes(p.agent))
+      .map((p: any) => ({
+        id: p.id, name: String(p.name || p.agent), agent: p.agent,
+        model: String(p.model || ''), apiBase: String(p.apiBase || ''), apiKey: String(p.apiKey || '')
+      }));
+    const defaultId = profiles.some((p) => p.id === raw.defaultId) ? raw.defaultId : HOST_DEFAULT_PROFILE;
+    return { defaultId, profiles };
+  } catch {
+    return { defaultId: HOST_DEFAULT_PROFILE, profiles: [] };
+  }
+}
+
+function writeAiProfiles(store: AiProfileStore): void {
+  fs.writeFileSync(aiProfilesPath(), JSON.stringify(store, null, 2), { mode: 0o600 });
+}
+
+ipcMain.handle('get-ai-profiles', async () => {
+  const store = readAiProfiles();
+  return {
+    defaultId: store.defaultId,
+    // hasKey, never the key.
+    profiles: store.profiles.map(({ apiKey, ...rest }) => ({ ...rest, hasKey: !!apiKey }))
+  };
+});
+
+ipcMain.handle('save-ai-profile', async (_event: IpcMainInvokeEvent, input: {
+  id?: string; name: string; agent: string; model?: string; apiBase?: string;
+  apiKey?: string; clearKey?: boolean;
+}): Promise<{ ok: boolean; id?: string; error?: string }> => {
+  const name = String(input?.name || '').trim();
+  if (!name) return { ok: false, error: 'Give the profile a name.' };
+  if (!AI_AGENTS.includes(input.agent)) return { ok: false, error: `Unknown agent: ${input.agent}` };
+
+  const store = readAiProfiles();
+  const existing = input.id ? store.profiles.find((p) => p.id === input.id) : undefined;
+  if (input.id && !existing) return { ok: false, error: 'That profile no longer exists.' };
+  if (store.profiles.some((p) => p.name.toLowerCase() === name.toLowerCase() && p.id !== input.id)) {
+    return { ok: false, error: `There is already a profile called "${name}".` };
+  }
+
+  // The key field is write-only, like the settings panel's: blank keeps what
+  // is stored, and clearing has to be asked for.
+  const apiKey = input.apiKey ? encryptSecret(input.apiKey)
+    : input.clearKey ? '' : (existing?.apiKey || '');
+
+  const profile: StoredAiProfile = {
+    id: existing?.id || crypto.randomUUID(),
+    name, agent: input.agent,
+    model: String(input.model || '').trim(),
+    apiBase: String(input.apiBase || '').trim(),
+    apiKey
+  };
+  store.profiles = existing
+    ? store.profiles.map((p) => (p.id === profile.id ? profile : p))
+    : [...store.profiles, profile];
+  writeAiProfiles(store);
+  return { ok: true, id: profile.id };
+});
+
+ipcMain.handle('delete-ai-profile', async (_event: IpcMainInvokeEvent, id: string) => {
+  const store = readAiProfiles();
+  store.profiles = store.profiles.filter((p) => p.id !== id);
+  // Deleting the default hands the job back to the host's own setting rather
+  // than promoting some other profile nobody chose.
+  if (store.defaultId === id) store.defaultId = HOST_DEFAULT_PROFILE;
+  writeAiProfiles(store);
+  return { ok: true };
+});
+
+ipcMain.handle('set-default-ai-profile', async (_event: IpcMainInvokeEvent, id: string) => {
+  const store = readAiProfiles();
+  if (id !== HOST_DEFAULT_PROFILE && !store.profiles.some((p) => p.id === id)) return { ok: false };
+  store.defaultId = id;
+  writeAiProfiles(store);
+  return { ok: true };
+});
+
+// The per-session override contract with the CLI — zeltro-cli#75 (da4cb6c).
+// Unset means "use the host's .env"; set-but-empty means "none for this run",
+// which is how a profile with no key avoids inheriting the host's key for a
+// different provider. A key FILE, when non-empty, wins over the key variable.
+const AI_OVERRIDE_ENV = {
+  agent: 'ZELTRO_AI_AGENT',
+  model: 'ZELTRO_AI_MODEL',
+  apiBase: 'ZELTRO_AI_API_BASE',
+  apiKey: 'ZELTRO_AI_API_KEY',
+  apiKeyFile: 'ZELTRO_AI_API_KEY_FILE'
+} as const;
+
+interface ProfileLaunch {
+  env: CommandEnv;
+  /** Removes anything written to the host for this launch. Safe to call twice. */
+  cleanup: () => Promise<void>;
+}
+
+// Everything a command needs to run as a profile on a host.
+//
+// Locally the key rides in the child's environment, which only this user can
+// read. Over SSH the command line is visible in the host's process list, so the
+// key goes into a 0600 file and only its path is on the command line. The CLI
+// re-reads that file for nested `zeltro` calls an agent makes, so it has to
+// outlive the launch — cleanup is called when the session ENDS, not when it
+// starts.
+async function profileLaunch(hostId: string, profileId: string): Promise<ProfileLaunch> {
+  const none: ProfileLaunch = { env: {}, cleanup: async () => { /* nothing written */ } };
+  if (!profileId || profileId === HOST_DEFAULT_PROFILE) return none;
+
+  const profile = readAiProfiles().profiles.find((p) => p.id === profileId);
+  if (!profile) throw new Error('That AI profile no longer exists.');
+
+  const env: CommandEnv = {
+    [AI_OVERRIDE_ENV.agent]: profile.agent,
+    [AI_OVERRIDE_ENV.model]: profile.model,
+    [AI_OVERRIDE_ENV.apiBase]: profile.apiBase,
+    [AI_OVERRIDE_ENV.apiKey]: ''
+  };
+  const key = decryptSecret(profile.apiKey);
+  if (!key) return { env, cleanup: none.cleanup };
+
+  if (hostId === 'local') {
+    env[AI_OVERRIDE_ENV.apiKey] = key;
+    return { env, cleanup: none.cleanup };
+  }
+
+  const executor = executorFor(hostId) as any;
+  if (typeof executor.writeSecretFile !== 'function') {
+    throw new Error(`Cannot hand an API key to ${hostId}.`);
+  }
+  const file: string = await executor.writeSecretFile(key);
+  env[AI_OVERRIDE_ENV.apiKeyFile] = file;
+  let removed = false;
+  const cleanup = async () => {
+    if (removed) return;
+    removed = true;
+    liveKeyFiles.delete(cleanup);
+    try { await executor.removeFile(file); } catch { /* host gone; the file is 0600 */ }
+  };
+  liveKeyFiles.add(cleanup);
+  return { env, cleanup };
+}
+
+// Key files still on some host. Removed on quit as well as at session end, so a
+// normal exit never leaves one behind.
+const liveKeyFiles = new Set<() => Promise<void>>();
+app.on('before-quit', () => { for (const cleanup of [...liveKeyFiles]) void cleanup(); });
+
+// What a host's CLI can do with profiles and the agent bus.
+//
+// Read-only on a current CLI. On an older one `ai-set --json-output` is not —
+// it rewrote the .env — but that is exactly what get-ai-agent has always run,
+// so asking changes nothing it did not already do.
+ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => {
+  const result = await executorFor(hostId).exec(['ai-set', '--json-output']);
+  const fallback = { overrides: false, installed: null as string[] | null, agent: '', bus: false };
+  if (result.code !== 0) return fallback;
+  try {
+    const parsed = JSON.parse(result.stdout);
+    return {
+      overrides: parsed.session_overrides === true,
+      installed: Array.isArray(parsed.installed_agents) ? parsed.installed_agents : null,
+      agent: parsed.agent || '',
+      bus: Number(parsed.agent_bus) >= 1
+    };
+  } catch {
+    return fallback;
+  }
+});
 
 ipcMain.handle('get-ssh-profiles', async (): Promise<SshProfile[]> => readSshProfiles());
 
@@ -2081,14 +2286,21 @@ ipcMain.handle('get-services-in-use', async (
 
 const ptySessions = new Map<string, any>();
 
-ipcMain.handle('pty-start', async (
-  event: IpcMainInvokeEvent,
-  sessionId: string,
-  cwd: string,
-  command: string,
-  args: string[] = []
-): Promise<{ ok: boolean; error?: string }> => {
+// Per-session teardown beyond killing the process — today, removing the key
+// file a profile launch wrote to a remote host.
+const ptyCleanups = new Map<string, () => Promise<void>>();
+
+function finishPty(sessionId: string): void {
+  ptySessions.delete(sessionId);
+  const cleanup = ptyCleanups.get(sessionId);
+  ptyCleanups.delete(sessionId);
+  if (cleanup) void cleanup();
+}
+
+function startLocalPty(event: IpcMainInvokeEvent, sessionId: string, cwd: string, command: string,
+                       args: string[], env: CommandEnv, cols: number, rows: number): { ok: boolean; error?: string } {
   try {
+    assertEnvNames(env);
     // Required lazily: node-pty is a native module, and a machine where the
     // rebuild did not run should degrade to "open a terminal yourself" rather
     // than taking the whole app down at startup.
@@ -2102,10 +2314,10 @@ ipcMain.handle('pty-start', async (
     const resolved = resolveIfZeltro(command, args);
     const shell = pty.spawn(resolved.command, resolved.args, {
       name: 'xterm-color',
-      cols: 100,
-      rows: 28,
+      cols,
+      rows,
       cwd: fs.existsSync(cwd) ? cwd : os.homedir(),
-      env: { ...process.env, TERM: 'xterm-256color' }
+      env: { ...process.env, TERM: 'xterm-256color', ...env }
     });
 
     shell.onData((data: string) => {
@@ -2115,55 +2327,69 @@ ipcMain.handle('pty-start', async (
     });
 
     shell.onExit(({ exitCode }: { exitCode: number }) => {
-      ptySessions.delete(sessionId);
+      finishPty(sessionId);
       if (!event.sender.isDestroyed()) {
         event.sender.send('pty-exit', { sessionId, exitCode });
       }
     });
 
     ptySessions.set(sessionId, shell);
-    debugLog('Started pty session', { sessionId, command, args, cwd });
+    // Never the env: it can hold an API key.
+    debugLog('Started pty session', { sessionId, command, args, cwd, overrides: Object.keys(env) });
     return { ok: true };
   } catch (error) {
     debugLog('Failed to start pty', { sessionId, error: (error as Error).message });
     return { ok: false, error: (error as Error).message };
   }
-});
+}
 
-// A pty on a remote host, for an agent session on a remote project.
-//
-// Shawn's decision: a remote project runs its agent remotely. That is the only
-// coherent option — `zeltro resume` cds into the project directory and starts
-// the agent there, so the files, the container and the agent all live on the
-// same machine. Running the agent locally would mean an agent editing a
-// directory that does not exist here.
-//
-// It follows that the agent's own install and API key live on that host too.
-// The AI settings panel therefore configures a host, not the app.
-//
-// Registered in the same ptySessions map as local ones, behind a uniform
-// write/resize/kill shape, so the renderer's session registry needs no idea
-// which kind it holds.
+ipcMain.handle('pty-start', async (
+  event: IpcMainInvokeEvent,
+  sessionId: string,
+  cwd: string,
+  command: string,
+  args: string[] = []
+): Promise<{ ok: boolean; error?: string }> => startLocalPty(event, sessionId, cwd, command, args, {}, 100, 28));
+
 ipcMain.handle('pty-start-on', async (
   event: IpcMainInvokeEvent,
   hostId: string,
   sessionId: string,
   cwd: string,
   command: string,
-  args: string[] = []
+  args: string[] = [],
+  profileId: string = '',
+  cols: number = 100,
+  rows: number = 28
 ): Promise<{ ok: boolean; error?: string }> => {
+  // Sized from what the workspace measured, clamped so a bad measurement can
+  // never ask a pty for zero or ten thousand columns.
+  const c = Math.min(500, Math.max(20, Math.floor(cols) || 100));
+  const r = Math.min(200, Math.max(5, Math.floor(rows) || 28));
+
+  let launch: ProfileLaunch;
+  try {
+    launch = await profileLaunch(hostId, profileId);
+  } catch (error) {
+    return { ok: false, error: (error as Error).message };
+  }
+
   if (hostId === 'local') {
-    const local = ipcMain as any;
-    return local._invokeHandlers.get('pty-start')(event, sessionId, cwd, command, args);
+    const started = startLocalPty(event, sessionId, cwd, command, args, launch.env, c, r);
+    if (started.ok) ptyCleanups.set(sessionId, launch.cleanup);
+    else await launch.cleanup();
+    return started;
   }
 
   const executor = executorFor(hostId) as any;
   if (typeof executor.openPty !== 'function') {
+    await launch.cleanup();
     return { ok: false, error: `Host ${hostId} cannot open a terminal.` };
   }
 
   try {
-    const stream = await executor.openPty(cwd, command, args);
+    const stream = await executor.openPty(cwd, command, args, launch.env, c, r);
+    ptyCleanups.set(sessionId, launch.cleanup);
 
     stream.on('data', (d: Buffer) => {
       if (!event.sender.isDestroyed()) {
@@ -2171,7 +2397,7 @@ ipcMain.handle('pty-start-on', async (
       }
     });
     stream.on('close', (code: number) => {
-      ptySessions.delete(sessionId);
+      finishPty(sessionId);
       if (!event.sender.isDestroyed()) {
         event.sender.send('pty-exit', { sessionId, exitCode: code ?? 0 });
       }
@@ -2185,11 +2411,227 @@ ipcMain.handle('pty-start-on', async (
       kill: () => { try { stream.signal('KILL'); } catch { /* best effort */ } stream.end(); }
     });
 
-    debugLog('Started remote pty session', { sessionId, hostId, command, args, cwd });
+    debugLog('Started remote pty session', { sessionId, hostId, command, args, cwd,
+      overrides: Object.keys(launch.env) });
     return { ok: true };
   } catch (error) {
+    await launch.cleanup();
     return { ok: false, error: (error as Error).message };
   }
+});
+
+// --- Agent bus ---------------------------------------------------------------
+//
+// Lets the AI sessions in different projects message each other, one to one or
+// one to many. The CLI side is zeltro-cli#76 (86e6397): agents run
+// `zeltro peers` and `zeltro send`, which read peers.json and drop a file in
+// the outbox under ~/.zeltro/bus on whatever host they are on.
+//
+// This is the transport: publish peers.json to every host with a session, keep
+// it fresh (the CLI calls the app "not running" after 90s), and collect outbox
+// files. Routing and delivery live in the renderer, because it owns the
+// terminals and knows whether a program wants bracketed paste.
+
+interface BusSession {
+  project: string;
+  hostId: string;
+  agent: string;
+  profile: string;
+  started_at: string;
+}
+
+let busSessions: BusSession[] = [];
+// Hosts that have been sent a peers.json, so a host whose last session ended
+// still gets one final write with the current list rather than a stale one.
+const busPublished = new Set<string>();
+const busHostNameCache = new Map<string, string>();
+const busPolling = new Set<string>();
+let busPollTimer: NodeJS.Timeout | null = null;
+let busHeartbeatTimer: NodeJS.Timeout | null = null;
+
+function localBusDir(): string {
+  // ZELTRO_BUS_DIR is the CLI's own test override; honouring it here means the
+  // suite can run both ends against a scratch directory.
+  return process.env.ZELTRO_BUS_DIR || path.join(os.homedir(), '.zeltro', 'bus');
+}
+
+// The name agents use for a host in `project@host`. The CLI falls back to the
+// short hostname when peers.json has no this_host, so using the same thing
+// here means an address an agent reads is an address it can send to.
+async function busHostName(hostId: string): Promise<string> {
+  const cached = busHostNameCache.get(hostId);
+  if (cached) return cached;
+
+  let name = '';
+  if (hostId === 'local') {
+    name = os.hostname().split('.')[0] || '';
+  } else {
+    const executor = executorFor(hostId) as any;
+    if (typeof executor.execRaw === 'function') {
+      const result = await executor.execRaw('hostname -s 2>/dev/null || hostname');
+      name = (result.stdout || '').trim().split('.')[0];
+    }
+  }
+  // Only cache a real answer: an unreachable host should be asked again later.
+  if (!name) return hostId;
+  busHostNameCache.set(hostId, name);
+  return name;
+}
+
+ipcMain.handle('bus-host-names', async (_event: IpcMainInvokeEvent, hostIds: string[] = []) => {
+  const names: Record<string, string> = {};
+  for (const id of hostIds) names[id] = await busHostName(id);
+  return names;
+});
+
+async function writePeers(hostId: string): Promise<void> {
+  const sessions = [];
+  for (const s of busSessions) {
+    sessions.push({ project: s.project, host: await busHostName(s.hostId),
+      agent: s.agent, profile: s.profile, started_at: s.started_at });
+  }
+  const body = JSON.stringify({
+    version: 1,
+    updated_at: new Date().toISOString(),
+    this_host: await busHostName(hostId),
+    sessions
+  }, null, 2);
+
+  if (hostId === 'local') {
+    const dir = localBusDir();
+    fs.mkdirSync(path.join(dir, 'outbox'), { recursive: true, mode: 0o700 });
+    const tmp = path.join(dir, `peers.json.${process.pid}.tmp`);
+    fs.writeFileSync(tmp, body, { mode: 0o600 });
+    // Renamed into place so `zeltro peers` never reads half a file.
+    fs.renameSync(tmp, path.join(dir, 'peers.json'));
+    return;
+  }
+
+  const executor = executorFor(hostId) as any;
+  if (typeof executor.execRawWithInput !== 'function') return;
+  // $$ makes the temporary file this write's own. A shared name let two
+  // overlapping writes interleave into one file, which then renamed into place
+  // as invalid JSON — seen when several sessions closed at once.
+  await executor.execRawWithInput(
+    'd="${ZELTRO_BUS_DIR:-$HOME/.zeltro/bus}" && umask 077 && mkdir -p "$d/outbox" '
+    + '&& cat > "$d/peers.json.$$.tmp" && mv -f "$d/peers.json.$$.tmp" "$d/peers.json"',
+    body);
+}
+
+// Publishes run one at a time, each writing the state as it is when that
+// publish STARTS. Overlapping ones could finish out of order and leave an older
+// session list in place; queued, the last change always lands last.
+let publishChain: Promise<void> = Promise.resolve();
+
+function publishPeers(): Promise<void> {
+  publishChain = publishChain.then(publishPeersNow, publishPeersNow);
+  return publishChain;
+}
+
+async function publishPeersNow(): Promise<void> {
+  const live = new Set(busSessions.map((s) => s.hostId));
+  const targets = new Set([...live, ...busPublished]);
+  for (const hostId of targets) {
+    try {
+      await writePeers(hostId);
+    } catch (error) {
+      debugLog('Could not publish peers', { hostId, error: (error as Error).message });
+    }
+    if (live.has(hostId)) busPublished.add(hostId); else busPublished.delete(hostId);
+  }
+}
+
+interface BusMessage {
+  version: number;
+  id: string;
+  from: { project: string; host: string };
+  to: string[];
+  body: string;
+  sent_at: string;
+}
+
+function parseBusMessage(raw: string): BusMessage | null {
+  try {
+    const m = JSON.parse(raw);
+    if (m?.version !== 1 || typeof m.id !== 'string' || typeof m.body !== 'string') return null;
+    if (typeof m.from?.project !== 'string' || typeof m.from?.host !== 'string') return null;
+    if (!Array.isArray(m.to) || !m.to.every((t: any) => typeof t === 'string')) return null;
+    return m;
+  } catch {
+    return null;
+  }
+}
+
+// Collect and REMOVE everything in a host's outbox. Removal is part of
+// collection, so a message is handed over at most once; if it cannot be
+// delivered the renderer tells the sender rather than it being retried forever.
+async function drainOutbox(hostId: string): Promise<string[]> {
+  if (hostId === 'local') {
+    const outbox = path.join(localBusDir(), 'outbox');
+    let names: string[] = [];
+    try { names = fs.readdirSync(outbox); } catch { return []; }
+    const found: string[] = [];
+    // .tmp files are still being written; the CLI renames them when done.
+    for (const name of names.filter((n) => n.endsWith('.json')).sort()) {
+      const file = path.join(outbox, name);
+      try {
+        found.push(fs.readFileSync(file, 'utf8'));
+        fs.unlinkSync(file);
+      } catch { /* taken by another reader, or gone */ }
+    }
+    return found;
+  }
+
+  const executor = executorFor(hostId) as any;
+  if (typeof executor.execRaw !== 'function') return [];
+  // One round trip for the whole outbox. \036 (record separator) between files,
+  // since a message body can contain any printable text including newlines.
+  const result = await executor.execRaw(
+    'd="${ZELTRO_BUS_DIR:-$HOME/.zeltro/bus}/outbox"; [ -d "$d" ] || exit 0; '
+    + 'for f in "$d"/*.json; do [ -f "$f" ] || continue; cat "$f" && printf \'\\036\' && rm -f "$f"; done');
+  if (result.code !== 0 || !result.stdout) return [];
+  return result.stdout.split('\x1e').map((x: string) => x.trim()).filter(Boolean);
+}
+
+async function pollBus(sender: Electron.WebContents): Promise<void> {
+  for (const hostId of new Set(busSessions.map((s) => s.hostId))) {
+    // A slow host must not have polls pile up behind each other.
+    if (busPolling.has(hostId)) continue;
+    busPolling.add(hostId);
+    try {
+      for (const raw of await drainOutbox(hostId)) {
+        const message = parseBusMessage(raw);
+        if (!message) { debugLog('Discarded an unreadable bus message', { hostId }); continue; }
+        if (!sender.isDestroyed()) sender.send('bus-message', { hostId, message });
+      }
+    } catch (error) {
+      debugLog('Bus poll failed', { hostId, error: (error as Error).message });
+    } finally {
+      busPolling.delete(hostId);
+    }
+  }
+}
+
+// The renderer says which sessions are live whenever that changes. An empty
+// list stops the timers, and one last publish tells every host there is
+// nobody left to talk to.
+ipcMain.handle('bus-set-sessions', async (event: IpcMainInvokeEvent, sessions: BusSession[] = []) => {
+  busSessions = (Array.isArray(sessions) ? sessions : [])
+    .filter((s) => s && typeof s.project === 'string' && typeof s.hostId === 'string');
+  await publishPeers();
+
+  if (busSessions.length === 0) {
+    if (busPollTimer) clearInterval(busPollTimer);
+    if (busHeartbeatTimer) clearInterval(busHeartbeatTimer);
+    busPollTimer = busHeartbeatTimer = null;
+    return { ok: true };
+  }
+  const sender = event.sender;
+  if (!busPollTimer) busPollTimer = setInterval(() => { void pollBus(sender); }, 1500);
+  // Well inside the CLI's 90 seconds, so one slow write never makes the app
+  // look like it has gone away.
+  if (!busHeartbeatTimer) busHeartbeatTimer = setInterval(() => { void publishPeers(); }, 30000);
+  return { ok: true };
 });
 
 ipcMain.handle('pty-input', async (event: IpcMainInvokeEvent, sessionId: string, data: string): Promise<void> => {
@@ -2208,8 +2650,8 @@ ipcMain.handle('pty-kill', async (event: IpcMainInvokeEvent, sessionId: string):
   const session = ptySessions.get(sessionId);
   if (session) {
     try { session.kill(); } catch (error) { /* already gone */ }
-    ptySessions.delete(sessionId);
   }
+  finishPty(sessionId);
 });
 
 interface ClassifyCandidate {
@@ -2222,7 +2664,9 @@ interface ClassifyCandidate {
 }
 
 // Cached after the first successful probe; the CLI does not change mid-session.
-let classifyOnlySupported = false;
+// Per host: each host's CLI is its own version, and one answering yes says
+// nothing about another.
+const classifyOnlyHosts = new Set<string>();
 
 interface Classification {
   status: 'success' | 'error';
@@ -2241,7 +2685,8 @@ interface Classification {
 // Deliberately NOT `zeltro create` in one shot: that presents interactive menus
 // a GUI cannot answer, and its non-interactive path silently takes the top
 // recommendation — which discards the user's choice, the whole point of asking.
-ipcMain.handle('classify-idea', async (event: IpcMainInvokeEvent, idea: string): Promise<Classification> => {
+ipcMain.handle('classify-idea', async (event: IpcMainInvokeEvent, idea: string,
+  hostId: string = 'local', profileId: string = ''): Promise<Classification> => {
   const failure = (message: string): Classification => ({
     status: 'error',
     message,
@@ -2263,8 +2708,9 @@ ipcMain.handle('classify-idea', async (event: IpcMainInvokeEvent, idea: string):
   // Observed on a machine running an older CLI — asking it to classify an idea
   // installed Gitea. The GUI and CLI ship separately, so this drift is normal
   // and has to be caught before the command runs, not after.
-  if (!classifyOnlySupported) {
-    const help = await runZeltro(['create', '--help']);
+  const executor = executorFor(hostId);
+  if (!classifyOnlyHosts.has(hostId)) {
+    const help = await executor.exec(['create', '--help']);
     if (!/--classify-only/.test(help.stdout + help.stderr)) {
       return failure(
         'This Zeltro CLI is too old to classify an idea safely — it has no ' +
@@ -2272,11 +2718,27 @@ ipcMain.handle('classify-idea', async (event: IpcMainInvokeEvent, idea: string):
         'straight away. Update the CLI, then try again.'
       );
     }
-    classifyOnlySupported = true;
+    classifyOnlyHosts.add(hostId);
+  }
+
+  // Classified by the agent the project will be built with: same host, same
+  // profile. Asking a different one would recommend a stack for a model that
+  // is not going to write it.
+  let launch: ProfileLaunch;
+  try {
+    launch = await profileLaunch(hostId, profileId);
+  } catch (error) {
+    return failure((error as Error).message);
   }
 
   // Classification is an AI round-trip — tens of seconds is normal.
-  const result = await runZeltro(['create', '--classify-only', '--json-output', idea.trim()]);
+  let result: CommandResult;
+  try {
+    result = await executor.exec(['create', '--classify-only', '--json-output', idea.trim()], launch.env);
+  } finally {
+    // A classify is one command, so its key file goes as soon as it returns.
+    await launch.cleanup();
+  }
 
   // Judge by exit code, never by whether the output happens to parse.
   if (result.code !== 0) {
@@ -2302,8 +2764,14 @@ ipcMain.handle('classify-idea', async (event: IpcMainInvokeEvent, idea: string):
 // fresh install. ai-set reports it as JSON (its own --help documents this), so
 // there is no need to read the env file.
 // Full ai-set state, for the settings panel.
-ipcMain.handle('get-ai-agent-full', async (): Promise<any> => {
-  const result = await runZeltro(['ai-set', '--json-output']);
+ipcMain.handle('get-ai-agent-full', async (
+  _event: IpcMainInvokeEvent,
+  hostId: string = 'local'
+): Promise<any> => {
+  // From the host being configured. This read locally while the panel saved
+  // to the chosen host, so a remote host showed this machine's settings — and
+  // on Windows, where there is no local CLI, always looked unconfigured.
+  const result = await executorFor(hostId).exec(['ai-set', '--json-output']);
   if (result.code !== 0) return { agent: '', model: '', api_base: '', has_api_key: false };
   try {
     return JSON.parse(result.stdout);
@@ -2730,30 +3198,53 @@ function getProjectsDir(): string {
 // guessing at their shape.
 // ---------------------------------------------------------------------------
 
+/**
+ * Extra environment for one command — how an AI profile reaches the CLI.
+ * Names must be plain shell identifiers: over SSH they become a `NAME='value'`
+ * prefix on the command line, and anything else there is an injection.
+ */
+type CommandEnv = Record<string, string>;
+
+function assertEnvNames(env: CommandEnv): void {
+  for (const name of Object.keys(env)) {
+    if (!/^[A-Z_][A-Z0-9_]*$/.test(name)) throw new Error(`Refusing environment variable name: ${name}`);
+  }
+}
+
+// `NAME='value' …` for a remote shell. Single quotes pass everything through
+// literally, and an embedded quote is closed, escaped and reopened.
+function remoteEnvPrefix(env: CommandEnv = {}): string {
+  assertEnvNames(env);
+  return Object.entries(env)
+    .map(([k, v]) => `${k}='${String(v).replace(/'/g, `'\\''`)}'`)
+    .join(' ');
+}
+
 interface Executor {
   /** Human-readable, for errors and for tagging which host a project is on. */
   readonly label: string;
-  exec(args: string[]): Promise<CommandResult>;
+  exec(args: string[], env?: CommandEnv): Promise<CommandResult>;
   /**
    * Same, but emitting output as it arrives. Creating a project takes tens of
    * seconds — 46s measured on a remote host — and buffering that is a minute of
    * a blank overlay followed by everything at once.
    */
-  execStream(args: string[], onData: (chunk: string) => void): Promise<CommandResult>;
+  execStream(args: string[], onData: (chunk: string) => void, env?: CommandEnv): Promise<CommandResult>;
   dispose(): void;
 }
 
 class LocalExecutor implements Executor {
   readonly label = 'local';
-  exec(args: string[]): Promise<CommandResult> { return runZeltro(args); }
+  exec(args: string[], env: CommandEnv = {}): Promise<CommandResult> { return runZeltro(args, env); }
 
-  execStream(args: string[], onData: (chunk: string) => void): Promise<CommandResult> {
+  execStream(args: string[], onData: (chunk: string) => void, env: CommandEnv = {}): Promise<CommandResult> {
+    assertEnvNames(env);
     return new Promise((resolve) => {
       const zeltro = resolveZeltro();
       const child = spawn(zeltro.command, [...zeltro.prefix, ...args], {
         cwd: os.homedir(),
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, NO_COLOR: '1' }
+        env: { ...process.env, NO_COLOR: '1', ...env }
       });
 
       let stdout = '';
@@ -2789,10 +3280,10 @@ class SshExecutor implements Executor {
   // spawns. Both are required and for different reasons — see
   // REMOTE_ZELTRO_CANDIDATES and REMOTE_PATH_PREFIX. Shared by exec and
   // execStream so the two cannot drift apart on either point.
-  private zeltroCommand(args: string[]): string {
+  private zeltroCommand(args: string[], env: CommandEnv = {}): string {
     const bin = this.profile.zeltroPath || REMOTE_ZELTRO_CANDIDATES[0];
     const quoted = args.map((a) => `'${a.replace(/'/g, `'\\''`)}'`).join(' ');
-    return `${REMOTE_PATH_PREFIX} NO_COLOR=1 ${bin} ${quoted}`;
+    return `${REMOTE_PATH_PREFIX} NO_COLOR=1 ${remoteEnvPrefix(env)} ${bin} ${quoted}`;
   }
 
   private connect(): Promise<any> {
@@ -2829,7 +3320,7 @@ class SshExecutor implements Executor {
     return this.connecting;
   }
 
-  async exec(args: string[]): Promise<CommandResult> {
+  async exec(args: string[], env: CommandEnv = {}): Promise<CommandResult> {
     let conn;
     try {
       conn = await this.connect();
@@ -2838,7 +3329,7 @@ class SshExecutor implements Executor {
     }
 
     return new Promise((resolve) => {
-      conn.exec(this.zeltroCommand(args), (err: any, stream: any) => {
+      conn.exec(this.zeltroCommand(args, env), (err: any, stream: any) => {
         if (err) return resolve({ code: 1, stdout: '', stderr: `${this.label}: ${err.message}` });
 
         let stdout = '';
@@ -2852,7 +3343,7 @@ class SshExecutor implements Executor {
     });
   }
 
-  async execStream(args: string[], onData: (chunk: string) => void): Promise<CommandResult> {
+  async execStream(args: string[], onData: (chunk: string) => void, env: CommandEnv = {}): Promise<CommandResult> {
     let conn;
     try {
       conn = await this.connect();
@@ -2861,7 +3352,7 @@ class SshExecutor implements Executor {
     }
 
     return new Promise((resolve) => {
-      conn.exec(this.zeltroCommand(args), (err: any, stream: any) => {
+      conn.exec(this.zeltroCommand(args, env), (err: any, stream: any) => {
         if (err) return resolve({ code: 1, stdout: '', stderr: `${this.label}: ${err.message}` });
 
         let stdout = '';
@@ -2882,18 +3373,46 @@ class SshExecutor implements Executor {
    * terminal to render into and to read keystrokes from. Without it the agent
    * sees a pipe, and most of them refuse to run interactively at all.
    */
-  async openPty(cwd: string, command: string, args: string[]): Promise<any> {
+  async openPty(cwd: string, command: string, args: string[], env: CommandEnv = {},
+                cols = 100, rows = 28): Promise<any> {
     const conn = await this.connect();
     const bin = command === 'zeltro'
       ? (this.profile.zeltroPath || REMOTE_ZELTRO_CANDIDATES[0])
       : command;
     const quoted = args.map((a) => `'${a.replace(/'/g, `'\\''`)}'`).join(' ');
-    const full = `cd ${JSON.stringify(cwd)} && ${REMOTE_PATH_PREFIX} ${bin} ${quoted}`;
+    const full = `cd ${JSON.stringify(cwd)} && ${REMOTE_PATH_PREFIX} ${remoteEnvPrefix(env)} ${bin} ${quoted}`;
 
+    // Opened at the size the workspace already measured. Starting at 100x28 and
+    // resizing a moment later made the agent draw its first screen at the wrong
+    // width, which some of them never redraw.
     return new Promise((resolve, reject) => {
-      conn.exec(full, { pty: { term: 'xterm-256color', cols: 100, rows: 28 } },
+      conn.exec(full, { pty: { term: 'xterm-256color', cols, rows } },
         (err: any, stream: any) => err ? reject(err) : resolve(stream));
     });
+  }
+
+  /**
+   * Write a secret into a new 0600 file on the host and return its path.
+   *
+   * Over stdin rather than the command line, so the value never appears in the
+   * host's process list — which is the whole reason for a file instead of an
+   * environment variable. umask applies before the file exists, so there is
+   * no moment when it is readable by anyone else.
+   */
+  async writeSecretFile(secret: string): Promise<string> {
+    const name = `gui-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+    const result = await this.execRawWithInput(
+      'umask 077 && mkdir -p "$HOME/.zeltro/keys" && chmod 700 "$HOME/.zeltro" "$HOME/.zeltro/keys" '
+      + `&& f="$HOME/.zeltro/keys/${name}" && cat > "$f" && printf %s "$f"`,
+      secret);
+    if (result.code !== 0 || !result.stdout.trim()) {
+      throw new Error(`Could not write the key file on ${this.label}: ${result.stderr || 'no path returned'}`);
+    }
+    return result.stdout.trim();
+  }
+
+  async removeFile(remotePath: string): Promise<void> {
+    await this.execRaw(`rm -f '${remotePath.replace(/'/g, `'\\''`)}'`);
   }
 
   /**
@@ -3012,13 +3531,14 @@ ipcMain.handle('execute-zeltro-stream-on', async (
   });
 });
 
-function runZeltro(args: string[]): Promise<CommandResult> {
+function runZeltro(args: string[], env: CommandEnv = {}): Promise<CommandResult> {
+  assertEnvNames(env);
   return new Promise((resolve) => {
     const zeltro = resolveZeltro();
     const child = spawn(zeltro.command, [...zeltro.prefix, ...args], {
       cwd: os.homedir(),
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, NO_COLOR: '1' }
+      env: { ...process.env, NO_COLOR: '1', ...env }
     });
 
     let stdout = '';

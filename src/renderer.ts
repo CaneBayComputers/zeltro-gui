@@ -74,7 +74,12 @@ document.addEventListener('DOMContentLoaded', (): void => {
     loadTheme();
     renderThemePicker();
     loadFilterState();
-    loadLayoutState();
+    loadTerminalFontSize();
+    hydrateIcons();
+    // Once, on the container: rows are rebuilt on every poll.
+    document.getElementById('projects-grid')?.addEventListener('click', onProjectListClick);
+    watchWorkspaceSize();
+    renderWorkspace();
 
     // Show initial loading screen
     showInitialLoading();
@@ -145,6 +150,12 @@ function setupEventListeners(): void {
         if (e.key === 'F5') {
             e.preventDefault(); // Prevent browser refresh
             manualRefresh();
+        }
+        // Enter opens the pre-selected profile, so the usual case — the
+        // default — is Modify, Enter.
+        if (e.key === 'Enter' && document.getElementById('profile-chooser-modal')?.classList.contains('show')) {
+            e.preventDefault();
+            void confirmProfileChoice();
         }
     });
 
@@ -581,21 +592,19 @@ function parseProjectStatus(statusOutput: string): void {
 
 
 // ---------------------------------------------------------------------------
-// PROJECT LAYOUT
+// PER-MACHINE PREFERENCES
 //
-// How wide the tiles are, and where "Modify with AI" opens. Both are per-machine
-// preferences rather than project state, so they live in localStorage next to
-// the filters.
+// Things that belong to this machine rather than to a project, so they live in
+// localStorage next to the filters.
 // ---------------------------------------------------------------------------
-type TerminalHost = 'tile' | 'system';
 
 // Stored settings survive the rename.
 //
 // Every key was `podium-*` before, and renaming them straight to `zeltro-*`
-// would have silently reset each existing user's theme, tile layout, filters,
-// dictation model and microphone choice — with nothing on screen explaining
-// why. The old key is read once when the new one is absent, then written
-// forward, so the migration happens on first launch and needs no thought later.
+// would have silently reset each existing user's theme, filters, dictation
+// model and microphone choice — with nothing on screen explaining why. The old
+// key is read once when the new one is absent, then written forward, so the
+// migration happens on first launch and needs no thought later.
 function storedSetting(key: string): string | null {
     const current = localStorage.getItem(key);
     if (current !== null) return current;
@@ -607,72 +616,109 @@ function storedSetting(key: string): string | null {
     return legacy;
 }
 
-const LAYOUT_STORAGE_KEY = 'zeltro-gui-layout';
+// Terminal text size.
+//
+// The terminal now fills the whole workspace, so its text size is the thing
+// people actually want to change. Not Ctrl+=/Ctrl+-: the View menu already
+// binds those to whole-window zoom, and a menu accelerator fires before the
+// page ever sees the key, so a renderer handler for them would never run.
+// The built-in AI profile meaning "no override: the host's own setting". Up
+// here because several initialisers further down read it at load time.
+const HOST_DEFAULT_PROFILE = 'host-default';
 
-let projectsPerRow = 2;
-let terminalHost: TerminalHost = 'tile';
+const TERMINAL_FONT_KEY = 'zeltro-gui-terminal-font';
+const TERMINAL_FONT_MIN = 9;
+const TERMINAL_FONT_MAX = 28;
+const TERMINAL_FONT_DEFAULT = 13;
 
-function loadLayoutState(): void {
+let terminalFontSize = TERMINAL_FONT_DEFAULT;
+
+function loadTerminalFontSize(): void {
     try {
-        const saved = JSON.parse(storedSetting(LAYOUT_STORAGE_KEY) || '{}');
-        const perRow = Number(saved.perRow);
-        // Clamp rather than trust: a hand-edited 12 would render unreadable
-        // slivers with no way back except editing storage again.
-        if (perRow >= 1 && perRow <= 4) projectsPerRow = Math.floor(perRow);
-        if (saved.terminalHost === 'system' || saved.terminalHost === 'tile') {
-            terminalHost = saved.terminalHost;
-        }
+        const n = Number(localStorage.getItem(TERMINAL_FONT_KEY));
+        // Clamp rather than trust: a hand-edited 200 would leave one character
+        // per line with no obvious way back.
+        if (n >= TERMINAL_FONT_MIN && n <= TERMINAL_FONT_MAX) terminalFontSize = Math.round(n);
     } catch {
-        // Unparseable state falls back to the defaults.
+        // Storage unavailable; the default is fine.
     }
-    applyLayout();
+    renderFontSizeControls();
 }
 
-function saveLayoutState(): void {
-    try {
-        localStorage.setItem(LAYOUT_STORAGE_KEY,
-            JSON.stringify({ perRow: projectsPerRow, terminalHost }));
-    } catch {
-        // Storage full or blocked; the setting just will not persist.
+function setTerminalFontSize(value: number | string): void {
+    const n = Math.round(Number(value));
+    if (!(n >= TERMINAL_FONT_MIN && n <= TERMINAL_FONT_MAX)) return;
+    terminalFontSize = n;
+    try { localStorage.setItem(TERMINAL_FONT_KEY, String(n)); } catch { /* not persisted */ }
+
+    // Every session, not just the visible one: switching to another project
+    // should not reveal a terminal still at the old size.
+    for (const session of terminalSessions.values()) {
+        try { session.term.options.fontSize = n; } catch { /* disposed */ }
     }
+    const active = terminalSessions.get(activeTerminalId);
+    if (active) fitTerminal(active);
+    renderFontSizeControls();
 }
 
-// The width lives in a data attribute rather than an inline style so the
-// narrow-window media queries can still override it — an inline style would
-// win over them and leave four unreadable columns on a small screen.
-function applyLayout(): void {
-    document.getElementById('projects-grid')?.setAttribute('data-per-row', String(projectsPerRow));
-
-    const perRow = document.getElementById('layout-per-row') as HTMLSelectElement;
-    if (perRow) perRow.value = String(projectsPerRow);
-
-    const host = document.getElementById('layout-terminal-host') as HTMLSelectElement;
-    if (host) host.value = terminalHost;
-
-    const help = document.getElementById('layout-terminal-host-help');
-    if (help) {
-        help.textContent = terminalHost === 'system'
-            ? 'Zeltro opens your terminal emulator and hands the session to it.'
-            : 'The session appears in the project\'s own tile, and can be collapsed to a sliver.';
-    }
+function nudgeTerminalFontSize(delta: number): void {
+    setTerminalFontSize(Math.min(TERMINAL_FONT_MAX, Math.max(TERMINAL_FONT_MIN, terminalFontSize + delta)));
 }
 
-function setProjectsPerRow(value: string): void {
-    const n = Number(value);
-    if (!(n >= 1 && n <= 4)) return;
-    projectsPerRow = Math.floor(n);
-    saveLayoutState();
-    applyLayout();
-    // Tile terminals are sized in pixels by their container; a width change
-    // means the pty's column count is now wrong.
-    refitTileTerminals();
+function renderFontSizeControls(): void {
+    document.querySelectorAll('.font-size-readout').forEach((el) => {
+        el.textContent = `${terminalFontSize}px`;
+    });
+    const slider = document.getElementById('terminal-font-size') as HTMLInputElement | null;
+    if (slider) slider.value = String(terminalFontSize);
 }
 
-function setTerminalHost(value: string): void {
-    if (value !== 'tile' && value !== 'system') return;
-    terminalHost = value;
-    saveLayoutState();
-    applyLayout();
+// ---------------------------------------------------------------------------
+// ICONS
+//
+// Buttons are icons now, with the words moved to title and aria-label. The
+// project list is a narrow column, and a row of spelled-out buttons wrapped to
+// three lines per project there.
+//
+// Inline SVG rather than emoji: emoji render differently on every platform,
+// and Linux often has no colour emoji font at all, so ⏹ and 🗑️ came out as
+// boxes. These draw in currentColor, so every theme colours them for free.
+// ---------------------------------------------------------------------------
+const ICON_PATHS: Record<string, string> = {
+    play: '<path d="M7 4.5v15l12-7.5z"/>',
+    stop: '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
+    'play-all': '<path d="M3 5.5v13l8-6.5z"/><path d="M12 5.5v13l8-6.5z"/>',
+    'stop-all': '<circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
+    sparkles: '<path d="M11 3l1.8 4.9L17.7 9.7l-4.9 1.8L11 16.4 9.2 11.5 4.3 9.7l4.9-1.8z"/><path d="M18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
+    edit: '<path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7.5 18.5 3 20l1.5-4.5z"/><path d="M14.5 5.5l3 3"/>',
+    archive: '<rect x="3" y="4" width="18" height="4.5" rx="1"/><path d="M5 8.5V19a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8.5"/><path d="M10 12.5h4"/>',
+    unarchive: '<rect x="3" y="4" width="18" height="4.5" rx="1"/><path d="M5 8.5V19a1 1 0 0 0 1 1h3"/><path d="M19 8.5V19a1 1 0 0 1-1 1h-3"/><path d="M9 15l3-3 3 3"/><path d="M12 12v8"/>',
+    trash: '<path d="M4 6.5h16"/><path d="M18 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V6.5"/><path d="M9 6.5V4.5A1 1 0 0 1 10 3.5h4a1 1 0 0 1 1 1v2"/><path d="M10 11v6M14 11v6"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    clone: '<path d="M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5V15"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M12 15V4"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+    heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.2l7.8-7.8 1-1.1a5.5 5.5 0 0 0 0-7.8z"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 3.5 9A14 14 0 0 1 12 21a14 14 0 0 1-3.5-9A14 14 0 0 1 12 3z"/>',
+    close: '<path d="M18 6 6 18M6 6l12 12"/>',
+    terminal: '<path d="m4.5 17 6-5-6-5"/><path d="M12.5 19h7"/>',
+    send: '<path d="M21 3 3 10.5l7 3 3 7z"/><path d="M21 3 10 13.5"/>',
+    server: '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/>'
+};
+
+function icon(name: string): string {
+    const paths = ICON_PATHS[name];
+    if (!paths) return '';
+    return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
+        stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
+}
+
+// Static markup names its icon with data-icon and gets it filled in here, so
+// index.html does not carry a copy of every path.
+function hydrateIcons(root: ParentNode = document): void {
+    root.querySelectorAll<HTMLElement>('[data-icon]').forEach((el) => {
+        if (el.querySelector('svg.icon')) return;
+        el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon || ''));
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -744,10 +790,10 @@ function projectEmoji(p: Project): string {
 function visibleProjects(): Project[] {
     let list = projects.slice();
 
-    // A project running an agent in its tile is never filtered out. Hiding it
-    // would leave a live session with no window and no way to reach it — the
-    // filter would look like it had killed the agent.
-    const pinned = (p: Project) => hasTileTerminal(p.name);
+    // A project with an AI session is never filtered out. Its row is the only
+    // way to bring the session up, so hiding it would look like the filter had
+    // killed the agent.
+    const pinned = (p: Project) => !!sessionForProject((p as any).hostId || 'local', p.name);
 
     // Host first: it narrows the set every other filter then works within, and
     // the counts shown beside them should describe what is actually reachable
@@ -916,10 +962,12 @@ function projectUrls(project: Project): string {
         // from another. Unlabelled, they look like two equivalent links, and
         // sending a colleague the LOCAL one is how you send a link only you can
         // open.
+        // One line each: side by side, the LAN label wrapped onto the end of
+        // the LOCAL line and read as belonging to the wrong address.
         return [
-            project.localUrl ? `<span class="url-scope">LOCAL</span>${link(project.localUrl)}` : '',
+            project.localUrl ? `<div class="url-row"><span class="url-scope">LOCAL</span>${link(project.localUrl)}</div>` : '',
             project.portMapped && project.lanUrl
-                ? `<span class="url-scope">LAN</span>${link(project.lanUrl)}` : ''
+                ? `<div class="url-row"><span class="url-scope">LAN</span>${link(project.lanUrl)}</div>` : ''
         ].join('');
     }
 
@@ -980,11 +1028,10 @@ function renderProjects(): void {
     const grid: HTMLElement | null = document.getElementById('projects-grid');
     if (!grid) return;
 
-    // The grid is rebuilt wholesale on every poll. Any terminal living in a
-    // tile has to be lifted out first or innerHTML destroys a running xterm
-    // and its pty along with the markup around it.
-    captureTileFocus();
-    detachTileTerminals();
+    // The list is rebuilt wholesale on every poll. That used to be dangerous —
+    // terminals lived INSIDE the tiles and had to be lifted out first or
+    // innerHTML destroyed a running xterm. They live in the workspace beside
+    // the list now, so a rebuild here cannot touch a session.
 
     if (projects.length === 0) {
         // On a machine that cannot run Zeltro locally and has no hosts yet,
@@ -1007,11 +1054,11 @@ function renderProjects(): void {
                 <p>Get started by creating a new PHP, Laravel, or WordPress project</p>
                 <button class="btn btn-primary" onclick="showCreateProject()">Create Project</button>
             </div>`;
-        reattachTileTerminals();
+        renderWorkspace();
         return;
     }
 
-    // A host that did not answer contributes no tiles, which is
+    // A host that did not answer contributes no rows, which is
     // indistinguishable from a host with no projects. Say which, and why.
     const hostBanner = Object.keys(hostErrors).length > 0 && warnUnreachableHosts()
         ? `<div class="host-errors" data-testid="host-errors">${
@@ -1033,7 +1080,7 @@ function renderProjects(): void {
                 <button class="btn btn-primary" onclick="resetFilters()">Show all</button>
             </div>
         `;
-        reattachTileTerminals();
+        renderWorkspace();
         return;
     }
 
@@ -1041,30 +1088,21 @@ function renderProjects(): void {
         // Apply cached display metadata here rather than trusting the parsed
         // object — display fields arrive on it directly from status now.
         const project = withMetadata(parsed);
-
-        // Use emoji from metadata or fallback to type-based icon
-        const projectIcon = project.emoji ||
-                           (project.type === 'laravel' ? '🎯' : 
-                            project.type === 'wordpress' ? '📝' : '🐘');
-        
-        // Use display_name or fallback to name
+        const projectIcon = projectEmoji(parsed);
         const displayName = project.display_name || project.name;
-        
-        // Show description if available
-        const descriptionHtml = project.description ? 
-            `<p class="project-description">${project.description}</p>` : '';
+        const name = escapeHtml(project.name);
+        const key = escapeHtml(keyOf(parsed));
 
-        // Get the emoji-based CSS class
-        const emojiClass = getEmojiClass(projectIcon);
-        
-        // Status dot emoji (red for stopped, green for running)
         // Disabled is its own state, not a third kind of stopped: its container
         // does not exist, so docker cannot tell it from stopped and the dot has
         // to come from the metadata.
         const disabled = isDisabled(parsed);
+        const statusClass = disabled ? 'disabled' : project.status === 'running' ? 'running' : 'stopped';
+        const statusLabel = disabled ? 'Disabled — parked, not deleted'
+            : project.status === 'running' ? 'Running' : 'Stopped';
 
         // Which machine, shown only when there is more than one. On a
-        // single-host dashboard the badge would be on every tile and mean
+        // single-host dashboard the badge would be on every row and mean
         // nothing; with several it is the difference between two projects that
         // share a name.
         const pHost = (parsed as any).hostId || 'local';
@@ -1072,61 +1110,75 @@ function renderProjects(): void {
             ? `<span class="host-badge" data-testid="host-badge-${escapeHtml(pHost)}">${
                 escapeHtml(dashboardHosts.find((h) => h.id === pHost)?.label || pHost)}</span>`
             : '';
-        const statusDot = disabled ? '⏸️' : project.status === 'running' ? '🟢' : '🔴';
-        const statusClass = disabled ? 'disabled' : project.status === 'running' ? 'running' : 'stopped';
+
+        const session = sessionForProject(pHost, project.name);
+        const selected = selectedProjectKey === keyOf(parsed);
+        const sessionBadge = session
+            ? `<span class="row-session ${session.exited ? 'exited' : 'live'}" data-testid="row-session-${name}"
+                     title="${session.exited ? 'AI session finished' : 'AI session open'}">${icon('terminal')}</span>`
+            : '';
+
+        // Every action is an icon with its name in title and aria-label, which
+        // is also what the suite and screen readers go by.
+        const act = (iconName: string, label: string, handler: string, cls: string, testid = '') =>
+            `<button class="icon-btn ${cls}" title="${label}" aria-label="${label}"
+                     ${testid ? `data-testid="${testid}"` : ''} onclick="${handler}">${icon(iconName)}</button>`;
+
+        const actions = disabled
+            // Parked. Start, Modify with AI and Edit are gone rather than
+            // greyed: the CLI refuses startup on a disabled project outright,
+            // so offering the button would only produce an error. Trash stays —
+            // parking is often the step before deleting.
+            ? act('unarchive', 'Enable — lifts the block, does not start it', `enableProject('${name}')`, 'icon-ok', `enable-${name}`)
+              + act('trash', 'Trash', `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`)
+            : (project.status !== 'stopped'
+                ? act('stop', 'Stop', `stopProject('${name}')`, 'icon-warn', `stop-${name}`)
+                : act('play', 'Start', `startProject('${name}')`, 'icon-ok', `start-${name}`))
+              + act('sparkles', 'Modify with AI', `modifyWithAI('${name}')`, 'icon-ai', `modify-${name}`)
+              + act('edit', 'Edit', `editProject('${name}')`, '', `edit-${name}`)
+              + act('archive', 'Disable — park it: stops and hides it, keeping files, database and volumes',
+                    `disableProject('${name}')`, '', `disable-${name}`)
+              + act('trash', 'Trash', `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`);
 
         return `
-            <div class="project-card ${emojiClass}${disabled ? ' project-disabled' : ''}"
-                 data-project="${escapeHtml(project.name)}"
-                 ${disabled ? 'data-testid="disabled-card"' : ''}>
-                <div class="project-status-dot ${statusClass}" title="${disabled ? 'Disabled — parked, not deleted' : ''}">${statusDot}</div>
-                <div class="project-header">
-                    <div class="project-icon">${projectIcon}</div>
-                    <h3>${displayName}</h3>
+            <div class="project-card project-row ${getEmojiClass(projectIcon)}${disabled ? ' project-disabled' : ''}${selected ? ' selected' : ''}${session ? ' has-session' : ''}"
+                 data-project="${name}" data-key="${key}"
+                 data-testid="${disabled ? 'disabled-card' : `project-row-${name}`}">
+                <div class="row-top">
+                    <span class="project-status-dot ${statusClass}" title="${statusLabel}"></span>
+                    <span class="row-emoji">${projectIcon}</span>
+                    <h3 class="row-name" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</h3>
                     ${hostBadge}
+                    ${sessionBadge}
                 </div>
-                ${descriptionHtml}
-                <div class="project-details">
-                    <div class="project-urls">${projectUrls(parsed)}</div>
-                    <div class="project-actions">
-                        ${disabled ? `
-                        <!--
-                            Parked. Start, Modify with AI and Edit are gone rather
-                            than greyed: the CLI refuses startup on a disabled
-                            project outright, so offering the button would only
-                            produce an error. Trash stays — parking is often the
-                            step before deleting, and the CLI still allows remove.
-                        -->
-                        <button class="btn btn-success btn-sm" data-testid="enable-${project.name}"
-                                onclick="enableProject('${project.name}')"
-                                title="Lift the block. Does not start it.">Enable</button>
-                        <button class="btn btn-danger btn-sm" onclick="showRemoveProjectModal('${project.name}')">Trash</button>
-                        ` : `
-                        ${project.status !== 'stopped' ?
-                            `<button class="btn btn-warning btn-sm" onclick="stopProject('${project.name}')">Stop</button>` :
-                            `<button class="btn btn-success btn-sm" onclick="startProject('${project.name}')">Start</button>`
-                        }
-                        <button class="btn btn-create btn-sm" onclick="modifyWithAI('${project.name}')" title="Continue the AI session in this project">✨ Modify with AI</button>
-                        <button class="btn btn-secondary btn-sm" onclick="editProject('${project.name}')">Edit</button>
-                        <button class="btn btn-secondary btn-sm" data-testid="disable-${project.name}"
-                                onclick="disableProject('${project.name}')"
-                                title="Park it: stops it and hides it, keeping files, database and volumes">Disable</button>
-                        <button class="btn btn-danger btn-sm" onclick="showRemoveProjectModal('${project.name}')">Trash</button>
-                        `}
-                    </div>
-                    <!-- Where an agent session lands. Empty until one is open;
-                         the pane is moved in rather than rebuilt, because
-                         re-rendering it would kill the terminal. -->
-                    <div class="tile-terminal-host" data-terminal-host="${escapeHtml(project.name)}"></div>
-                </div>
+                ${project.description ? `<p class="project-description">${escapeHtml(project.description)}</p>` : ''}
+                <div class="project-urls">${projectUrls(parsed)}</div>
+                <div class="project-actions">${actions}</div>
+                <!-- A notice about this project lands here, e.g. "no agent is
+                     configured" after pressing Modify. -->
+                <div class="row-notice-host" data-notice-host="${name}"></div>
             </div>
         `;
     }).join('');
 
-    reattachTileTerminals();
+    // Notices and busy overlays are written straight into a row, so the rebuild
+    // just erased them; put them back.
+    paintTileNotices();
+    paintTileBusy();
+    renderWorkspace();
 }
 
-
+// Clicking a row selects it — which shows its session, or what can be done
+// with it, in the workspace. Wired once on the container rather than per row,
+// because the rows are rebuilt on every poll.
+function onProjectListClick(event: MouseEvent): void {
+    const target = event.target as HTMLElement;
+    // Buttons and links inside a row do their own thing; selecting the row as
+    // well would yank the workspace away from whatever was open.
+    if (target.closest('button, a, select, input, textarea')) return;
+    const row = target.closest<HTMLElement>('.project-row');
+    if (row?.dataset.key) selectProject(row.dataset.key);
+}
 
 async function loadServices(): Promise<void> {
     try {
@@ -1234,11 +1286,11 @@ async function setServicesHost(hostId: string): Promise<void> {
     renderServices();
 }
 
+// Optional services live in the Shared Services tab of Settings now, rather
+// than a window of their own opened from the dashboard.
 async function showServiceManager(): Promise<void> {
-    showModal('service-manager-modal');
-    await refreshServiceCatalog();
-    servicesInUse = await ipcRenderer.invoke('get-services-in-use', servicesHost) || {};
-    renderServiceManager();
+    await showSettings('services');
+    showServicesTab('optional');
 }
 
 async function refreshServiceCatalog(): Promise<void> {
@@ -1832,13 +1884,18 @@ function backToProjectKind(): void {
 
 
 // Modal management
+//
+// Modals stack. Settings now opens windows of its own (a service's stats, over
+// the Shared Services tab), and with every modal at one z-index the later one
+// in the DOM always painted on top — so the stats window opened BEHIND Settings
+// and looked like the button did nothing.
+let modalZ = 1000;
+
 function showModal(modalId: string): void {
-    console.log('DEBUG: showModal called with modalId:', modalId);
     const modal: HTMLElement | null = document.getElementById(modalId);
-    console.log('DEBUG: modal element found:', !!modal);
     if (modal) {
+        modal.style.zIndex = String(++modalZ);
         modal.classList.add('show');
-        console.log('DEBUG: modal show class added');
     }
 }
 
@@ -2925,7 +2982,7 @@ async function testSshProfile(index: number): Promise<void> {
     renderSshProfiles();
 }
 
-async function showSettings(tab: 'appearance' | 'layout' | 'hosts' | 'ai' = 'appearance'): Promise<void> {
+async function showSettings(tab: 'general' | 'appearance' | 'services' | 'hosts' | 'ai' | 'github' = 'appearance'): Promise<void> {
     renderThemePicker();
     await loadSshProfiles();
     renderSshCredentials();
@@ -2955,13 +3012,14 @@ async function showSettings(tab: 'appearance' | 'layout' | 'hosts' | 'ai' = 'app
         void listMicrophones();
     }
     renderDictationStatus();
+    const busBox = document.getElementById('agent-bus-enabled') as HTMLInputElement | null;
+    if (busBox) busBox.checked = agentBusEnabled();
+    renderFontSizeControls();
+    // Populate BEFORE showing, for the reason the old AI form learned the hard
+    // way: a panel that finishes loading after it is interactive resets
+    // whatever someone has just picked.
+    await renderAiProfileList();
     switchSettingsTab(tab);
-    // Populate BEFORE showing. Loading afterwards made Appearance open a beat
-    // sooner, but it also meant the form finished loading after the panel was
-    // interactive and reset #ai-agent to the stored value — silently discarding
-    // an agent the user had just picked. A snappier open is not worth a control
-    // that undoes your input.
-    await loadAiSettingsForm();
     showModal('settings-modal');
 }
 
@@ -2969,13 +3027,205 @@ async function showAiSettings(): Promise<void> {
     await showSettings('ai');
 }
 
+let currentSettingsTab = 'appearance';
+
 function switchSettingsTab(tab: string): void {
+    currentSettingsTab = tab;
     document.querySelectorAll<HTMLElement>('[data-settings-tab]').forEach(el => {
         el.classList.toggle('active', el.dataset.settingsTab === tab);
     });
     document.querySelectorAll<HTMLElement>('[data-settings-panel]').forEach(el => {
         el.style.display = el.dataset.settingsPanel === tab ? 'block' : 'none';
     });
+    if (tab === 'services') void refreshServicesPanel();
+    syncSettingsFooter();
+}
+
+// Save and Cancel belong to the one thing in Settings that is a form: editing
+// an AI profile. Everything else applies as it is changed. The footer used to
+// show on every tab and always saved the AI agent — so pressing Save on the
+// Theme tab reinstalled whichever agent the hidden AI form held.
+function syncSettingsFooter(): void {
+    const footer = document.getElementById('settings-footer');
+    if (footer) footer.style.display = currentSettingsTab === 'ai' && editingProfileId !== null ? '' : 'none';
+}
+
+// --- Shared Services, now a Settings tab -------------------------------------
+
+async function refreshServicesPanel(): Promise<void> {
+    renderServicesHostPicker();
+    await loadOptionalServices();
+    await loadServices();
+    await refreshServiceCatalog();
+    servicesInUse = await ipcRenderer.invoke('get-services-in-use', servicesHost) || {};
+    renderServiceManager();
+}
+
+function showServicesTab(which: 'status' | 'optional'): void {
+    document.querySelectorAll<HTMLElement>('[data-services-tab]').forEach((el) => {
+        el.classList.toggle('active', el.dataset.servicesTab === which);
+    });
+    document.querySelectorAll<HTMLElement>('[data-services-panel]').forEach((el) => {
+        el.style.display = el.dataset.servicesPanel === which ? '' : 'none';
+    });
+}
+
+// --- AI profiles in Settings ---------------------------------------------------
+
+// null: the list is showing. Otherwise the profile being edited — '' for a new
+// one, HOST_DEFAULT_PROFILE for the host's own configuration.
+let editingProfileId: string | null = null;
+
+async function renderAiProfileList(): Promise<void> {
+    await loadAiProfiles();
+    const list = document.getElementById('ai-profile-list');
+    if (list) {
+        list.innerHTML = aiProfiles.map((p) => {
+            const id = escapeHtml(p.id);
+            const isHost = p.id === HOST_DEFAULT_PROFILE;
+            return `
+            <div class="ai-profile-card${p.id === defaultAiProfileId ? ' is-default' : ''}" data-testid="ai-profile-${id}">
+                <label class="ai-profile-default" title="Pre-selected when you open a session">
+                    <input type="radio" name="ai-default-profile" data-testid="ai-profile-default-${id}"
+                           ${p.id === defaultAiProfileId ? 'checked' : ''}
+                           onchange="setDefaultAiProfile('${id}')">
+                    Default
+                </label>
+                <div class="ai-profile-main">
+                    <strong>${escapeHtml(aiProfileLabel(p))}</strong>
+                    <span class="form-help">${escapeHtml(isHost
+                        ? 'Uses each host\'s own `zeltro ai-set` configuration. Edit to change what a host uses.'
+                        : aiProfileDetail(p))}</span>
+                </div>
+                <div class="ai-profile-actions">
+                    <button class="icon-btn" title="Edit" aria-label="Edit ${escapeHtml(aiProfileLabel(p))}"
+                            data-testid="ai-profile-edit-${id}" onclick="editAiProfile('${id}')">${icon('edit')}</button>
+                    ${isHost ? '' : `<button class="icon-btn icon-danger" title="Delete" aria-label="Delete ${escapeHtml(p.name)}"
+                            data-testid="ai-profile-delete-${id}" onclick="deleteAiProfile('${id}')">${icon('trash')}</button>`}
+                </div>
+            </div>`;
+        }).join('');
+    }
+    showAiProfileList();
+}
+
+function showAiProfileList(): void {
+    editingProfileId = null;
+    const listView = document.getElementById('ai-profiles-view');
+    const editor = document.getElementById('ai-profile-editor');
+    if (listView) listView.style.display = '';
+    if (editor) editor.style.display = 'none';
+    syncSettingsFooter();
+}
+
+async function editAiProfile(id: string): Promise<void> {
+    editingProfileId = id;
+    clearFieldErrors();
+    const isHost = id === HOST_DEFAULT_PROFILE;
+    const profile = aiProfiles.find((p) => p.id === id);
+
+    const listView = document.getElementById('ai-profiles-view');
+    const editor = document.getElementById('ai-profile-editor');
+    if (listView) listView.style.display = 'none';
+    if (editor) editor.style.display = '';
+
+    const title = document.getElementById('ai-editor-title');
+    if (title) title.textContent = isHost ? 'Host default' : profile ? `Edit “${profile.name}”` : 'New profile';
+    const intro = document.getElementById('ai-editor-intro');
+    if (intro) {
+        intro.textContent = isHost
+            ? 'What each host runs when a session uses Host default — and what `zeltro` uses in a terminal there. '
+              + 'Saved on the host itself; Zeltro installs the agent if it is missing.'
+            : 'Stored in Zeltro and applied to a single session when you pick it. It never changes a host\'s own setting.';
+    }
+
+    const nameGroup = document.getElementById('ai-profile-name-group');
+    if (nameGroup) nameGroup.style.display = isHost ? 'none' : '';
+    // "None" only means something for a host: a profile IS an agent.
+    const noneOption = document.querySelector('#ai-agent option[value=""]') as HTMLOptionElement | null;
+    if (noneOption) { noneOption.hidden = !isHost; noneOption.disabled = !isHost; }
+
+    if (isHost) {
+        // The host form, exactly as before profiles: host picker, unattended,
+        // and a save that runs `zeltro ai-set` on that host.
+        await loadAiSettingsForm();
+    } else {
+        const hostGroup = document.getElementById('ai-host-group');
+        if (hostGroup) hostGroup.style.display = 'none';
+        cliCaps = await ipcRenderer.invoke('get-cli-capabilities');
+        (document.getElementById('ai-profile-name') as HTMLInputElement).value = profile?.name || '';
+        (document.getElementById('ai-agent') as HTMLSelectElement).value = profile?.agent || 'claude';
+        (document.getElementById('ai-model') as HTMLInputElement).value = profile?.model || '';
+        (document.getElementById('ai-api-base') as HTMLInputElement).value = profile?.apiBase || '';
+        (document.getElementById('ai-api-key') as HTMLInputElement).value = '';
+
+        // Autonomy is a property of an agent on a host, not of a profile, so it
+        // is only offered on Host default.
+        const unattendedGroup = document.getElementById('ai-unattended-group');
+        if (unattendedGroup) unattendedGroup.style.display = 'none';
+
+        const note = document.getElementById('ai-key-note');
+        if (note) note.textContent = profile?.hasKey ? 'A key is stored. Leave blank to keep it.' : 'No key stored.';
+        const clearGroup = document.getElementById('ai-clear-key-group');
+        const clearBox = document.getElementById('ai-clear-key') as HTMLInputElement | null;
+        if (clearGroup) clearGroup.style.display = profile?.hasKey ? 'block' : 'none';
+        if (clearBox) clearBox.checked = false;
+
+        const output = document.getElementById('ai-settings-output-wrap');
+        if (output) output.style.display = 'none';
+        apiBaseRevealed = false;
+        await onAiAgentChange();
+    }
+    syncSettingsFooter();
+    if (!isHost) (document.getElementById('ai-profile-name') as HTMLInputElement | null)?.focus();
+}
+
+async function saveAiEditor(): Promise<void> {
+    if (editingProfileId === null) return;
+    if (editingProfileId === HOST_DEFAULT_PROFILE) {
+        await saveAiSettings();
+        return;
+    }
+    clearFieldErrors();
+
+    const name = (document.getElementById('ai-profile-name') as HTMLInputElement)?.value?.trim() || '';
+    const agent = (document.getElementById('ai-agent') as HTMLSelectElement)?.value || '';
+    const model = (document.getElementById('ai-model') as HTMLInputElement)?.value?.trim() || '';
+    const apiKey = (document.getElementById('ai-api-key') as HTMLInputElement)?.value?.trim() || '';
+    const apiBase = (document.getElementById('ai-api-base') as HTMLInputElement)?.value?.trim() || '';
+    const clearKey = !!(document.getElementById('ai-clear-key') as HTMLInputElement)?.checked;
+    const rules = AI_AGENT_RULES[agent];
+
+    if (!name) { showFieldError('ai-profile-name', 'Give the profile a name.'); return; }
+    if (!agent) { showFieldError('ai-agent', 'Pick an agent.'); return; }
+    if (rules?.modelRequired && !model) { showFieldError('ai-model', `${agent} requires a model.`); return; }
+
+    const result = await ipcRenderer.invoke('save-ai-profile', {
+        id: editingProfileId || undefined, name, agent, model,
+        // An endpoint the agent cannot use is not stored, so it cannot leak into
+        // a session later.
+        apiBase: rules?.apiBase ? apiBase : '',
+        apiKey, clearKey
+    });
+    if (!result.ok) {
+        showFieldError('ai-profile-name', result.error || 'Could not save the profile.');
+        return;
+    }
+    await renderAiProfileList();
+}
+
+async function deleteAiProfile(id: string): Promise<void> {
+    const profile = aiProfiles.find((p) => p.id === id);
+    if (!profile || id === HOST_DEFAULT_PROFILE) return;
+    if (!confirm(`Delete the AI profile “${profile.name}”? Sessions already open with it keep running.`)) return;
+    await ipcRenderer.invoke('delete-ai-profile', id);
+    await renderAiProfileList();
+}
+
+async function setDefaultAiProfile(id: string): Promise<void> {
+    const result = await ipcRenderer.invoke('set-default-ai-profile', id);
+    if (result?.ok) defaultAiProfileId = id;
+    await renderAiProfileList();
 }
 
 async function loadAiSettingsForm(): Promise<void> {
@@ -2998,7 +3248,7 @@ async function loadAiSettingsForm(): Promise<void> {
     if (output) output.textContent = '';
     if (wrap) wrap.style.display = 'none';
 
-    const current = await ipcRenderer.invoke('get-ai-agent-full');
+    const current = await ipcRenderer.invoke('get-ai-agent-full', aiHost);
 
     (document.getElementById('ai-agent') as HTMLSelectElement).value = current.agent || '';
     (document.getElementById('ai-model') as HTMLInputElement).value = current.model || '';
@@ -3097,9 +3347,14 @@ async function onAiAgentChange(): Promise<void> {
 
     const status = document.getElementById('ai-agent-status');
     if (status) {
-        status.textContent = agent
-            ? 'Zeltro installs this agent if it is not already present.'
-            : 'Create with AI and Modify with AI stay disabled without an agent.';
+        // A profile installs nothing: it is applied to one session on
+        // whichever host that session runs on, and the chooser offers to
+        // install the agent there if it is missing.
+        status.textContent = editingProfileId !== null && editingProfileId !== HOST_DEFAULT_PROFILE
+            ? 'Needs to be installed on the host a session runs on — Zeltro offers to install it when it is not.'
+            : agent
+                ? 'Zeltro installs this agent if it is not already present.'
+                : 'Create with AI and Modify with AI stay disabled without an agent.';
     }
 
     // Claude Code talks to Anthropic unless told otherwise, so its endpoint sits
@@ -3209,9 +3464,13 @@ async function refreshModelOptions(apiBase: string): Promise<void> {
 
 let aiSettingsStreaming = false;
 
+// Which <pre> an agent install is streaming into, when it is not the settings
+// panel's own.
+let installStreamTarget = '';
+
 ipcRenderer.on('command-stream-data', (_event: any, payload: { type: string; data: string }) => {
-    if (!aiSettingsStreaming) return;
-    const output = document.getElementById('ai-settings-output');
+    if (!aiSettingsStreaming && !installStreamTarget) return;
+    const output = document.getElementById(installStreamTarget || 'ai-settings-output');
     if (!output) return;
     output.textContent += payload.data.replace(/\x1b\[[0-9;]*m/g, '');
     output.scrollTop = output.scrollHeight;
@@ -3286,8 +3545,10 @@ async function saveAiSettings(): Promise<void> {
             // semantics are the fiddly part of this panel — but do not announce
             // it. Closing the panel is the confirmation; reciting the setting
             // back tells someone what they just typed.
-            debugAiState(await ipcRenderer.invoke('get-ai-agent-full'));
-            closeModal();
+            debugAiState(await ipcRenderer.invoke('get-ai-agent-full', aiHost));
+            // What Host default means on that host just changed.
+            hostAiCaps.delete(aiHost);
+            await renderAiProfileList();
         } else {
             showError(`Could not set the AI agent (exit ${result.code}). See the output above.`);
         }
@@ -3328,6 +3589,11 @@ interface Classification {
 let classification: Classification | null = null;
 let chosenCandidate: ClassifyCandidate | null = null;
 let currentIdea = '';
+// Where the project will live and which profile works it out and builds it.
+// The classifier runs on the same host as the build, so its agent is the one
+// the project will actually get.
+let createHost = 'local';
+let createProfileId = HOST_DEFAULT_PROFILE;
 
 async function showCreateWithAI(): Promise<void> {
     refreshMicButtons();
@@ -3342,14 +3608,67 @@ async function showCreateWithAI(): Promise<void> {
     setCreateStage('idea');
     showModal('create-ai-modal');
 
-    // Creating is meaningless without an agent; say so up front rather than
-    // failing a minute later inside the classifier.
-    const { agent } = await ipcRenderer.invoke('get-ai-agent');
+    await loadAiProfiles();
+    // A host that has gone away since last time falls back to the first one.
+    if (!dashboardHosts.some((h) => h.id === createHost)) createHost = dashboardHosts[0]?.id || 'local';
+    createProfileId = defaultAiProfileId;
+    renderCreatePickers();
+    await checkCreateReady();
+}
+
+function renderCreatePickers(): void {
+    const hostSel = document.getElementById('create-host') as HTMLSelectElement | null;
+    const hostGroup = document.getElementById('create-host-group');
+    if (hostSel) {
+        hostSel.innerHTML = dashboardHosts.map((h) =>
+            `<option value="${escapeHtml(h.id)}"${h.id === createHost ? ' selected' : ''}>${escapeHtml(h.label)}</option>`
+        ).join('');
+    }
+    // One host needs no choosing.
+    if (hostGroup) hostGroup.style.display = dashboardHosts.length > 1 ? '' : 'none';
+
+    const profileSel = document.getElementById('create-profile') as HTMLSelectElement | null;
+    if (profileSel) {
+        profileSel.innerHTML = aiProfiles.map((p) =>
+            `<option value="${escapeHtml(p.id)}"${p.id === createProfileId ? ' selected' : ''}>${
+                escapeHtml(aiProfileLabel(p))}${p.id === defaultAiProfileId ? ' (default)' : ''}</option>`
+        ).join('');
+    }
+}
+
+async function setCreateHost(hostId: string): Promise<void> {
+    createHost = hostId;
+    await checkCreateReady();
+}
+
+async function setCreateProfile(profileId: string): Promise<void> {
+    createProfileId = profileId;
+    await checkCreateReady();
+}
+
+// Creating is meaningless without a usable agent; say so up front rather than
+// failing a minute later inside the classifier.
+async function checkCreateReady(): Promise<void> {
     const warning = document.getElementById('create-no-agent');
     const classifyBtn = document.getElementById('create-classify-btn') as HTMLButtonElement;
+    const problem = await profileProblem(createProfileId, createHost);
 
-    if (warning) warning.style.display = agent ? 'none' : 'block';
-    if (classifyBtn) classifyBtn.disabled = !agent;
+    if (warning) {
+        warning.innerHTML = escapeHtml(problem.message) + (problem.install
+            ? ` <button class="btn btn-secondary btn-small" data-testid="create-install"
+                    onclick="installForCreate('${escapeHtml(problem.install)}')">Install it there</button>`
+            : '');
+        warning.style.display = problem.message ? 'block' : 'none';
+    }
+    if (classifyBtn) classifyBtn.disabled = !!problem.message;
+}
+
+async function installForCreate(agent: string): Promise<void> {
+    if (await installAgentOn(createHost, agent, 'create-install-output')) {
+        const output = document.getElementById('create-install-output');
+        if (output) output.style.display = 'none';
+        await checkCreateReady();
+    }
 }
 
 function setCreateStage(stage: 'idea' | 'thinking' | 'choose' | 'building'): void {
@@ -3397,7 +3716,8 @@ async function handleClassifyIdea(): Promise<void> {
     currentIdea = idea;
     setCreateStage('thinking');
 
-    const result: Classification = await ipcRenderer.invoke('classify-idea', idea);
+    const result: Classification = await ipcRenderer.invoke('classify-idea', idea, createHost,
+        createProfileId === HOST_DEFAULT_PROFILE ? '' : createProfileId);
 
     if (result.status !== 'success' || result.candidates.length === 0) {
         setCreateStage('idea');
@@ -3536,10 +3856,15 @@ async function handleCreateFromChoice(): Promise<void> {
         return;
     }
 
-    const sudoOk = await ipcRenderer.invoke('ensure-sudo');
-    if (!sudoOk) {
-        showError('Could not authenticate for the hosts file change. Run it from a terminal instead.');
-        return;
+    // Only this machine's hosts file is this machine's business. A remote
+    // create does its own sudo there, and on Windows there is no local sudo to
+    // ask for at all.
+    if (createHost === 'local') {
+        const sudoOk = await ipcRenderer.invoke('ensure-sudo');
+        if (!sudoOk) {
+            showError('Could not authenticate for the hosts file change. Run it from a terminal instead.');
+            return;
+        }
     }
 
     const candidate = chosenCandidate;
@@ -3563,7 +3888,12 @@ async function handleCreateFromChoice(): Promise<void> {
            '--one-off'];
 
     try {
-        const result = await ipcRenderer.invoke('execute-command-stream', 'zeltro', args);
+        // Routed to the chosen host. This used to spawn `zeltro` on this
+        // machine no matter what — the same bug as the AI settings panel, and
+        // just as fatal on Windows, where there is no local zeltro to spawn.
+        const result = createHost === 'local'
+            ? await ipcRenderer.invoke('execute-command-stream', 'zeltro', args)
+            : await ipcRenderer.invoke('execute-zeltro-stream-on', createHost, args[0], args.slice(1));
         installInProgress = false;
 
         if (result.code !== 0) {
@@ -3582,7 +3912,7 @@ async function handleCreateFromChoice(): Promise<void> {
 
         if (needsBuild) {
             if (title) title.textContent = `"${sanitized}" is ready — now building your idea.`;
-            openBuildTerminal(sanitized, currentIdea);
+            openBuildTerminal(sanitized, currentIdea, createHost, createProfileId);
         } else {
             if (title) title.textContent = `${candidate.display} is installed — http://${sanitized}/`;
             showSuccess(`${candidate.display} installed at http://${sanitized}/`);
@@ -3594,7 +3924,17 @@ async function handleCreateFromChoice(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Phase 3: the AI build session, in a real embedded terminal
+// AI SESSIONS — one terminal per project, filling the workspace
+//
+// The project list on the left is the tab strip. A project with a live session
+// carries a terminal badge, and selecting its row brings that terminal up in
+// the workspace, which it fills top to bottom and edge to edge. One is visible
+// at a time; the rest keep running behind it.
+//
+// This replaced terminals hosted inside project tiles. Those had to be lifted
+// out and put back on every ten-second poll, because the grid was rebuilt with
+// innerHTML — which cost focus mid-sentence and a pile of machinery to prevent
+// it. The workspace is never rebuilt, so none of that exists any more.
 // ---------------------------------------------------------------------------
 
 interface TerminalSession {
@@ -3606,22 +3946,32 @@ interface TerminalSession {
     pane: HTMLElement;
     exited: boolean;
     status: string;
-    // Where this session is shown. Tile sessions live in a project's card and
-    // stay out of the modal's tab bar entirely.
-    host: 'modal' | 'tile';
-    project?: string | undefined;
-    wrapper?: HTMLElement | undefined;
-    collapsed?: boolean | undefined;
+    project: string;
+    hostId: string;
+    /** Which AI profile it was opened with, shown in its bar. */
+    profileLabel: string;
+    /** The agent the profile runs; '' for a host default, read from the host. */
+    agent: string;
+    startedAt: string;
+    view: HTMLElement;
 }
 
-// Sessions outlive the window: hiding the terminal modal leaves them running,
-// and the header's Terminals button brings them back. Only the tab's × (or
-// "End session") kills a pty. The main process already keys ptys by id, so
-// nothing there needed changing.
+// Sessions outlive selection: choosing another project hides a terminal, it
+// does not end it. Only the bar's × kills a pty. The main process already keys
+// ptys by id, so nothing there needed changing.
 const terminalSessions = new Map<string, TerminalSession>();
 let activeTerminalId = '';
-let terminalResizeHandler: (() => void) | null = null;
+// The row the workspace is showing, whether or not it has a session.
+let selectedProjectKey = '';
 
+function sessionForProject(hostId: string, project: string): TerminalSession | undefined {
+    return [...terminalSessions.values()].find((s) => s.hostId === hostId && s.project === project);
+}
+
+function splitProjectKey(key: string): { hostId: string; name: string } {
+    const at = key.indexOf(':');
+    return at < 0 ? { hostId: 'local', name: key } : { hostId: key.slice(0, at), name: key.slice(at + 1) };
+}
 
 function killTerminal(id: string): void {
     const session = terminalSessions.get(id);
@@ -3629,20 +3979,17 @@ function killTerminal(id: string): void {
 
     ipcRenderer.invoke('pty-kill', id);
     try { session.term.dispose(); } catch (error) { /* already gone */ }
-    // Tile sessions own a wrapper around the pane; removing only the pane
-    // would leave an empty bar sitting in the card.
-    (session.wrapper || session.pane).remove();
+    session.view.remove();
     terminalSessions.delete(id);
 
-    if (terminalSessions.size === 0 && terminalResizeHandler) {
-        window.removeEventListener('resize', terminalResizeHandler);
-        terminalResizeHandler = null;
-    }
-
-    // Every terminal lives in a project tile now, so closing one is just
-    // removing it from that card. There is no window to tidy up, no tab bar to
-    // reconcile, and no "which one is active" to track.
+    // The project stays selected, so the workspace falls back to that
+    // project's panel rather than jumping to some other session.
     if (activeTerminalId === id) activeTerminalId = '';
+    void publishBusSessions();
+    // Redrawn now from what is already known, so the row's session badge goes
+    // the moment the session does; the status reload that follows takes
+    // seconds and would leave it showing a session that no longer exists.
+    renderProjects();
     loadProjects();
 }
 
@@ -3650,108 +3997,82 @@ function closeActiveTerminal(): void {
     if (activeTerminalId) killTerminal(activeTerminalId);
 }
 
-// ---------------------------------------------------------------------------
-// Terminals hosted inside a project tile
-//
-// The grid is rebuilt from scratch on every status poll, so a terminal living
-// in it has to survive having its surroundings replaced. The pane is never
-// re-created: it is parked in a detached holder before the rebuild and moved
-// back into the new markup afterwards, which xterm tolerates fine as long as
-// it gets a fit() once it is back on screen.
-// ---------------------------------------------------------------------------
-
-function tileSessionFor(project: string): TerminalSession | undefined {
-    return [...terminalSessions.values()].find((s) => s.host === 'tile' && s.project === project);
+// Kept name-based for the suite and older call sites; the host comes from the
+// project list the way every other action finds it.
+function closeProjectSession(projectName: string): void {
+    const session = sessionForProject(hostOf(projectName), projectName);
+    if (session) killTerminal(session.id);
 }
 
-function hasTileTerminal(project: string): boolean {
-    return tileSessionFor(project) !== undefined;
+function selectProject(key: string): void {
+    selectedProjectKey = key;
+    const { hostId, name } = splitProjectKey(key);
+    const session = sessionForProject(hostId, name);
+    activeTerminalId = session ? session.id : '';
+
+    // Highlight in place. A full re-render would work but would also rebuild
+    // every row's buttons for the sake of one class.
+    document.querySelectorAll<HTMLElement>('.project-row').forEach((row) => {
+        row.classList.toggle('selected', row.dataset.key === key);
+    });
+    renderWorkspace();
+    if (session) setTimeout(() => { fitTerminal(session); session.term.focus(); }, 30);
 }
 
-function tileHolder(): HTMLElement {
-    let holder = document.getElementById('tile-terminal-holder');
-    if (!holder) {
-        holder = document.createElement('div');
-        holder.id = 'tile-terminal-holder';
-        holder.style.display = 'none';
-        document.body.appendChild(holder);
-    }
-    return holder;
-}
+// What the workspace shows when no terminal is up: the selected project and
+// what can be done with it, or a pointer at the list when nothing is selected.
+function renderWorkspace(): void {
+    const workspace = document.getElementById('workspace');
+    if (!workspace) return;
 
-function detachTileTerminals(): void {
-    const holder = tileHolder();
     for (const session of terminalSessions.values()) {
-        if (session.host === 'tile' && session.wrapper) holder.appendChild(session.wrapper);
+        session.view.classList.toggle('active', session.id === activeTerminalId);
     }
-}
 
-// Where the caret was when the grid was last rebuilt.
-//
-// Replacing #projects-grid.innerHTML blurs whatever was focused inside it, and
-// that happens on every ten-second poll — so typing into a compose box lost
-// focus and the caret mid-sentence, roughly twice a minute. This has to be
-// captured BEFORE the rebuild; by the time the panes are reattached,
-// document.activeElement is already <body> and there is nothing left to read.
-let pendingFocus: { el: HTMLTextAreaElement | HTMLInputElement; start: number; end: number } | null = null;
-
-function captureTileFocus(): void {
-    const active = document.activeElement as HTMLTextAreaElement | HTMLInputElement | null;
-    if (!active || !active.closest('.tile-terminal') || !('selectionStart' in active)) {
-        // Deliberately NOT cleared here. renderProjects runs several times in a
-        // single refresh, and the first call is the only one that still sees the
-        // focused element — the rest run after the rebuild has already blurred
-        // it. Clearing on those wiped the one good capture every time.
+    const placeholder = document.getElementById('workspace-placeholder');
+    if (!placeholder) return;
+    if (terminalSessions.has(activeTerminalId)) {
+        placeholder.style.display = 'none';
         return;
     }
-    pendingFocus = { el: active, start: active.selectionStart ?? 0, end: active.selectionEnd ?? 0 };
-}
+    placeholder.style.display = '';
 
-function reattachTileTerminals(): void {
-    for (const session of terminalSessions.values()) {
-        if (session.host !== 'tile' || !session.wrapper || !session.project) continue;
+    const { hostId, name } = splitProjectKey(selectedProjectKey);
+    const parsed = selectedProjectKey
+        ? projects.find((p) => ((p as any).hostId || 'local') === hostId && p.name === name)
+        : undefined;
 
-        const host = document.querySelector(`[data-terminal-host="${CSS.escape(session.project)}"]`);
-        // No tile for it this pass (the project vanished from the list): leave
-        // the pane parked rather than dropping it — the pty is still alive.
-        if (!host) continue;
-
-        // Already in the right place: moving it again would blur for nothing.
-        if (session.wrapper.parentElement === host) continue;
-
-        host.appendChild(session.wrapper);
+    if (!parsed) {
+        placeholder.innerHTML = `
+            <div class="workspace-empty" data-testid="workspace-empty">
+                <img src="../assets/head-96.png" alt="" width="64" height="64">
+                <h2>Pick a project</h2>
+                <p>Choose one on the left, then ${icon('sparkles')} to open its AI session here.</p>
+                <button class="btn btn-create" onclick="showCreateWithAI()">✨ Create with AI</button>
+            </div>`;
+        return;
     }
 
-    // Notices and busy overlays are restored the same way the panes are: the
-    // grid was just rebuilt, so anything written directly into a tile is gone.
-    paintTileNotices();
-    paintTileBusy();
-
-    if (pendingFocus && document.contains(pendingFocus.el)) {
-        pendingFocus.el.focus({ preventScroll: true });
-        // Restoring focus alone drops the caret to the end, which is just as
-        // disruptive halfway through a sentence.
-        try { pendingFocus.el.setSelectionRange(pendingFocus.start, pendingFocus.end); }
-        catch { /* not a text field after all */ }
-    }
-    pendingFocus = null;
-
-    refitTileTerminals();
-}
-
-// Fit after the move, not during: a pane measured while detached reports zero
-// rows, and the pty would be resized to nothing.
-function refitTileTerminals(): void {
-    setTimeout(() => {
-        for (const session of terminalSessions.values()) {
-            if (session.host === 'tile' && !session.collapsed) fitTerminal(session);
-        }
-    }, 30);
+    const project = withMetadata(parsed);
+    const disabled = isDisabled(parsed);
+    placeholder.innerHTML = `
+        <div class="workspace-empty" data-testid="workspace-project-${escapeHtml(project.name)}">
+            <div class="workspace-emoji">${projectEmoji(parsed)}</div>
+            <h2>${escapeHtml(project.display_name || project.name)}</h2>
+            ${project.description ? `<p>${escapeHtml(project.description)}</p>` : ''}
+            <div class="project-urls">${projectUrls(parsed)}</div>
+            ${disabled
+                ? '<p class="form-help">Disabled. Enable it from the list to work on it.</p>'
+                : `<button class="btn btn-create" data-testid="workspace-modify"
+                           onclick="modifyWithAI('${escapeHtml(project.name)}')">✨ Open AI session</button>`}
+        </div>`;
 }
 
 // Tile terminals resize when a tile expands or the window changes, so the pty
 // has to be told the new size or its output wraps at the old width.
 function fitTerminal(session: TerminalSession): void {
+    // A hidden view measures as zero and would resize the pty to nothing.
+    if (!session.view.classList.contains('active')) return;
     try {
         session.fit.fit();
         ipcRenderer.invoke('pty-resize', session.id, session.term.cols, session.term.rows);
@@ -3760,103 +4081,85 @@ function fitTerminal(session: TerminalSession): void {
     }
 }
 
-function tileTerminalStatus(session: TerminalSession): void {
-    const label = session.wrapper?.querySelector('.tile-terminal-status');
+// One observer for the whole workspace. It covers the window resizing, the
+// sidebar changing width, and a view becoming visible — every case in which the
+// terminal's column count goes stale.
+let workspaceObserver: ResizeObserver | null = null;
+let fitPending = false;
+function watchWorkspaceSize(): void {
+    const workspace = document.getElementById('workspace');
+    if (!workspace || workspaceObserver) return;
+    workspaceObserver = new ResizeObserver(() => {
+        if (fitPending) return;
+        fitPending = true;
+        requestAnimationFrame(() => {
+            fitPending = false;
+            const active = terminalSessions.get(activeTerminalId);
+            if (active) fitTerminal(active);
+        });
+    });
+    workspaceObserver.observe(workspace);
+}
+
+function sessionStatus(session: TerminalSession): void {
+    const label = session.view.querySelector('.session-status');
     if (label) label.textContent = session.status;
-    session.wrapper?.classList.toggle('exited', session.exited);
+    session.view.classList.toggle('exited', session.exited);
 }
 
-// Slide the pane so the cursor's row sits at the bottom of the sliver.
+// Type text into a session as if pasted, then press Enter.
 //
-// Clipping to the pane's bottom edge is not the same thing: a session that has
-// printed three lines into a 24-row terminal has 21 blank rows at the bottom,
-// so the sliver came up empty and looked broken. What "recent output" means is
-// the line the agent is writing on, which is where the cursor is.
-function anchorSliver(session: TerminalSession): void {
-    if (!session.wrapper || !session.collapsed) return;
-
-    const rows = session.term.rows || 1;
-    const paneHeight = session.pane.getBoundingClientRect().height;
-    if (!paneHeight) return;
-
-    const rowHeight = paneHeight / rows;
-    const cursorRow = session.term.buffer?.active?.cursorY ?? rows - 1;
-    const sliver = session.wrapper.querySelector('.tile-terminal-viewport')
-        ?.getBoundingClientRect().height || 58;
-
-    // Never positive: the pane only ever moves up, never down past its own top.
-    const offset = Math.min(0, sliver - (cursorRow + 1) * rowHeight - 6);
-    session.pane.style.marginTop = `${offset}px`;
+// Bracketed paste when the program asked for it, which every agent CLI here
+// does: without it, each newline in a multi-line message is an Enter, and the
+// agent receives the first line alone and starts acting on it. The Enter goes
+// separately and a beat later — sent in the same write, some TUIs take it as
+// part of the paste and never submit.
+function typeIntoSession(session: TerminalSession, text: string): void {
+    const bracketed = !!session.term.modes?.bracketedPasteMode;
+    const body = bracketed ? `\x1b[200~${text}\x1b[201~` : text.replace(/\r?\n/g, ' ');
+    ipcRenderer.invoke('pty-input', session.id, body);
+    setTimeout(() => ipcRenderer.invoke('pty-input', session.id, '\r'), 80);
 }
 
-// Output arrives a byte at a time from a pty; re-measuring on each chunk would
-// mean layout work on every keystroke the agent prints.
-let sliverPending = false;
-function scheduleSliverAnchor(): void {
-    if (sliverPending) return;
-    sliverPending = true;
-    setTimeout(() => {
-        sliverPending = false;
-        for (const session of terminalSessions.values()) {
-            if (session.host === 'tile' && session.collapsed) anchorSliver(session);
-        }
-    }, 120);
-}
-
-function toggleTileTerminal(project: string): void {
-    const session = tileSessionFor(project);
-    if (!session || !session.wrapper) return;
-
-    session.collapsed = !session.collapsed;
-    session.wrapper.classList.toggle('collapsed', session.collapsed);
-
-    const chevron = session.wrapper.querySelector('.tile-terminal-toggle');
-    if (chevron) {
-        chevron.textContent = session.collapsed ? '▸' : '▾';
-        chevron.setAttribute('title', session.collapsed ? 'Expand this session' : 'Collapse to a sliver');
-    }
-
-    // Collapsing deliberately does NOT refit. The pane keeps its pixel height
-    // and is clipped, so the pty's rows never change — refitting to the sliver
-    // would resize the agent's display to two lines and wreck its output.
-    if (session.collapsed) {
-        anchorSliver(session);
-    } else {
-        session.pane.style.marginTop = '';
-        setTimeout(() => fitTerminal(session), 30);
-    }
-}
-
-function closeTileTerminal(project: string): void {
-    const session = tileSessionFor(project);
-    if (session) killTerminal(session.id);
-}
-
-// Build the chrome around a tile-hosted pane: a bar that names the session,
-// shows its status, collapses it, and ends it.
-function buildTileWrapper(session: TerminalSession, project: string): HTMLElement {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'tile-terminal';
-    wrapper.dataset.testid = `tile-terminal-${project}`;
+// The chrome around a session: a bar that names it and its profile, shows its
+// status, sizes its text, and ends it; the terminal; and the compose box.
+function buildSessionView(session: TerminalSession): HTMLElement {
+    const project = escapeHtml(session.project);
+    const view = document.createElement('div');
+    view.className = 'session-view';
+    view.dataset.sessionId = session.id;
+    view.dataset.testid = `session-${session.project}`;
 
     const bar = document.createElement('div');
-    bar.className = 'tile-terminal-bar';
+    bar.className = 'session-bar';
     bar.innerHTML = `
-        <span class="tile-terminal-label">${escapeHtml(session.label)}</span>
-        <span class="tile-terminal-status">${escapeHtml(session.status)}</span>
-        <button class="tile-terminal-toggle" title="Collapse to a sliver"
-                data-testid="tile-terminal-toggle-${escapeHtml(project)}"
-                onclick="toggleTileTerminal('${escapeHtml(project)}')">▾</button>
-        <button class="tile-terminal-close" title="End this session"
-                data-testid="tile-terminal-close-${escapeHtml(project)}"
-                onclick="closeTileTerminal('${escapeHtml(project)}')">&times;</button>
+        <span class="session-label">${escapeHtml(session.label)}</span>
+        ${session.profileLabel ? `<span class="session-profile" data-testid="session-profile-${project}"
+            title="AI profile">${escapeHtml(session.profileLabel)}</span>` : ''}
+        <span class="session-status">${escapeHtml(session.status)}</span>
+        <div class="font-size-control" title="Text size — or Ctrl+scroll over the terminal">
+            <button class="icon-btn font-smaller" data-testid="font-smaller" aria-label="Smaller text">A−</button>
+            <span class="font-size-readout">${terminalFontSize}px</span>
+            <button class="icon-btn font-larger" data-testid="font-larger" aria-label="Larger text">A+</button>
+        </div>
+        <button class="icon-btn icon-danger session-close" title="End this session" aria-label="End this session"
+                data-testid="session-close-${project}">${icon('close')}</button>
     `;
+    bar.querySelector('.font-smaller')!.addEventListener('click', () => nudgeTerminalFontSize(-1));
+    bar.querySelector('.font-larger')!.addEventListener('click', () => nudgeTerminalFontSize(1));
+    bar.querySelector('.session-close')!.addEventListener('click', () => killTerminal(session.id));
 
-    // The pane sits inside its own clipping viewport so collapsing can pull it
-    // up without painting over the bar above it.
     const viewport = document.createElement('div');
-    viewport.className = 'tile-terminal-viewport';
+    viewport.className = 'session-viewport';
     viewport.appendChild(session.pane);
+    // Capture phase, so xterm's own wheel handler never sees a Ctrl+scroll and
+    // scrolls the buffer at the same time as the text changes size.
+    viewport.addEventListener('wheel', (e: WheelEvent) => {
+        if (!e.ctrlKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        nudgeTerminalFontSize(e.deltaY < 0 ? 1 : -1);
+    }, { passive: false, capture: true });
 
     // A compose box ALONGSIDE the terminal, not instead of it.
     //
@@ -3868,20 +4171,20 @@ function buildTileWrapper(session: TerminalSession, project: string): HTMLElemen
     const compose = document.createElement('div');
     compose.className = 'tile-compose';
     compose.innerHTML = `
-        <textarea class="tile-compose-input" rows="5"
-                  data-testid="compose-input-${escapeHtml(project)}"
+        <textarea class="tile-compose-input" rows="3"
+                  data-testid="compose-input-${project}"
                   placeholder="Tell the agent what to change…  (Ctrl+Enter to send)"></textarea>
         <div class="tile-compose-actions">
             <button class="btn btn-secondary btn-small"
-                    data-testid="compose-attach-${escapeHtml(project)}"
+                    data-testid="compose-attach-${project}"
                     title="Attach files for the agent to read"
-                    onclick="attachFiles('${escapeHtml(project)}')">📎</button>
+                    onclick="attachFiles('${project}')">📎</button>
             <button class="btn btn-secondary btn-small mic-button"
-                    data-testid="compose-mic-${escapeHtml(project)}"
+                    data-testid="compose-mic-${project}"
                     title="Dictate" onclick="toggleDictation(this)">🎤</button>
-            <button class="btn btn-primary btn-small"
-                    data-testid="compose-send-${escapeHtml(project)}"
-                    onclick="sendCompose('${escapeHtml(project)}')">Send</button>
+            <button class="icon-btn icon-ai compose-send" title="Send (Ctrl+Enter)" aria-label="Send"
+                    data-testid="compose-send-${project}"
+                    onclick="sendCompose('${project}')">${icon('send')}</button>
         </div>`;
 
     // Ctrl+Enter sends; plain Enter is a newline.
@@ -3895,16 +4198,16 @@ function buildTileWrapper(session: TerminalSession, project: string): HTMLElemen
     input.addEventListener('keydown', (e: KeyboardEvent) => {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
             e.preventDefault();
-            sendCompose(project);
+            sendCompose(session.project);
         }
     });
 
-    wrapper.appendChild(bar);
-    wrapper.appendChild(viewport);
-    wrapper.appendChild(compose);
-    // A newly built tile has to agree with the current setting, not the markup.
+    view.appendChild(bar);
+    view.appendChild(viewport);
+    view.appendChild(compose);
+    // A new view has to agree with the current dictation setting, not the markup.
     setTimeout(refreshMicButtons, 0);
-    return wrapper;
+    return view;
 }
 
 // --- GitHub ----------------------------------------------------------------
@@ -4565,11 +4868,11 @@ function dismissTileNotice(project: string): void {
 
 function paintTileNotices(): void {
     for (const [project, message] of tileNotices) {
-        const host = document.querySelector(`[data-terminal-host="${CSS.escape(project)}"]`);
+        const host = document.querySelector(`[data-notice-host="${CSS.escape(project)}"]`);
         if (!host) continue;
-        // A terminal that has since opened is the better answer to the same
+        // A session that has since opened is the better answer to the same
         // question, so the notice steps aside rather than sitting above it.
-        if (host.querySelector('.tile-terminal')) { tileNotices.delete(project); continue; }
+        if (sessionForProject(hostOf(project), project)) { tileNotices.delete(project); continue; }
         if (host.querySelector('.tile-notice')) continue;
 
         const notice = document.createElement('div');
@@ -4619,17 +4922,14 @@ async function attachFiles(project: string): Promise<void> {
 }
 
 function sendCompose(project: string): void {
-    const wrapper = document.querySelector(`[data-testid="tile-terminal-${CSS.escape(project)}"]`);
-    const input = wrapper?.querySelector('.tile-compose-input') as HTMLTextAreaElement | null;
-    if (!input) return;
+    const session = sessionForProject(hostOf(project), project);
+    const input = session?.view.querySelector('.tile-compose-input') as HTMLTextAreaElement | null;
+    if (!session || !input) { showError('That session has ended.'); return; }
 
     const text = input.value;
     if (!text.trim()) return;
 
-    const session = [...terminalSessions.values()].find((s) => s.project === project);
-    if (!session) { showError('That session has ended.'); return; }
-
-    ipcRenderer.invoke('pty-input', session.id, text + '\r');
+    typeIntoSession(session, text);
     input.value = '';
     input.focus();
 }
@@ -4643,10 +4943,14 @@ interface AgentTerminalOptions {
     sessionKey: string;
     /** Shown if the pty cannot start, so the user can run it themselves. */
     fallbackHint?: string;
-    /** Which project's tile hosts this session. Omitted means the modal. */
+    /** The project this session belongs to. */
+    project?: string;
+    /** Old name for `project`, still accepted. */
     tileProject?: string;
     /** Which machine the command runs on. Defaults to this one. */
     hostId?: string;
+    /** The AI profile to run it with; absent means the host's own default. */
+    profileId?: string;
 }
 
 // One embedded-terminal implementation for both agent entry points: the build
@@ -4655,110 +4959,77 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     const { Terminal } = require('@xterm/xterm');
     const { FitAddon } = require('@xterm/addon-fit');
 
-    const inTile = !!options.tileProject;
-    const panes = document.getElementById('terminal-panes');
-    if (!panes && !inTile) return;
+    const project = options.project || options.tileProject || '';
+    const hostId = options.hostId || 'local';
+    const workspace = document.getElementById('workspace');
+    if (!workspace || !project) {
+        showError(`Nowhere to open this session. Run it yourself: ${options.fallbackHint || ''}`);
+        return;
+    }
 
     closeModal();
 
-    // Re-opening the same target focuses the live session rather than starting a
-    // second agent in the same directory.
-    const existing = [...terminalSessions.values()].find((s) => s.key === options.sessionKey && !s.exited);
-    if (existing) {
-        if (existing.host === 'tile') {
-            // Already in its tile. Expand it if it was collapsed and scroll to
-            // it, rather than silently doing nothing to a button press.
-            if (existing.collapsed) toggleTileTerminal(existing.project!);
-            existing.wrapper?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            existing.term.focus();
-            return;
-        }
-        // Its tile is gone — the project was removed or filtered out of view.
-        existing.term.focus();
+    // Re-opening the same target brings the live session up rather than
+    // starting a second agent in the same directory.
+    const existing = [...terminalSessions.values()].find((s) => s.key === options.sessionKey && !s.exited)
+        || sessionForProject(hostId, project);
+    if (existing && !existing.exited) {
+        selectProject(projectKey(existing.hostId, existing.project));
         return;
     }
+    // A finished session for this project is replaced, not stacked beside it.
+    if (existing) killTerminal(existing.id);
+
+    // The chooser has always loaded profiles by now, but nothing guarantees
+    // every caller came through it, and an unnamed session is a session whose
+    // bar cannot say which agent is driving it.
+    if (options.profileId && !aiProfiles.some((p) => p.id === options.profileId)) await loadAiProfiles();
+    const profile = options.profileId ? aiProfiles.find((p) => p.id === options.profileId) : undefined;
 
     const id = `${options.sessionKey}-${performance.now()}`;
     const pane = document.createElement('div');
     pane.className = 'terminal-pane';
     pane.dataset.sessionId = id;
-    if (!inTile) panes!.appendChild(pane);
 
     const term = new Terminal({
-        fontSize: 13,
+        fontSize: terminalFontSize,
         fontFamily: "'JetBrains Mono', ui-monospace, monospace",
-        // The terminal stays fully typable — keystrokes go straight to the pty,
-        // so the cursor is shown. The compose box is an easier way to write a
-        // paragraph, not a replacement for the terminal: an agent that asks a
-        // yes/no question is faster to answer in place.
+        // Fully typable — keystrokes go straight to the pty, so the cursor is
+        // shown. An agent asking yes/no is faster to answer in place.
         cursorBlink: true,
         theme: terminalThemeFor(currentTheme)
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
 
-    // Keystrokes go to the compose box, not the pty.
-    //
-    // Returning false stops xterm handling the key at all. Copy shortcuts and
-    // Ctrl-C for SIGINT still pass, because both are things people legitimately
-    // need at a running agent — Ctrl-C especially, since a compose box gives no
-    // other way to interrupt one that has gone wrong.
-    if (inTile) {
-        term.attachCustomKeyEventHandler((e: KeyboardEvent) => {
-            if (e.type !== 'keydown') return true;
-            const copyOrInterrupt = (e.ctrlKey || e.metaKey)
-                && ['c', 'C', 'v', 'V', 'a', 'A'].includes(e.key);
-            if (copyOrInterrupt) return true;
-            // Everything else goes to the pty. The compose box is the easier
-            // way to write a paragraph, but redirecting keystrokes out of the
-            // terminal made it feel broken — and a one-key answer to
-            // "proceed? (y/n)" belongs where the question was asked.
-            return true;
-        });
-    }
-
     const session: TerminalSession = {
         id, key: options.sessionKey, label: options.title,
         term, fit, pane, exited: false, status: options.status,
-        host: inTile ? 'tile' : 'modal',
-        project: options.tileProject,
-        collapsed: false
+        project, hostId,
+        profileLabel: profile ? profile.name : '',
+        agent: profile ? profile.agent : '',
+        startedAt: new Date().toISOString(),
+        view: document.createElement('div')
     };
+    session.view = buildSessionView(session);
     terminalSessions.set(id, session);
+    workspace.appendChild(session.view);
 
-    // The pane has to be in the document before xterm measures it, or the first
-    // fit reports zero rows and the pty starts sized for nothing.
-    if (inTile) {
-        session.wrapper = buildTileWrapper(session, options.tileProject!);
-        const host = document.querySelector(`[data-terminal-host="${CSS.escape(options.tileProject!)}"]`);
-        // No tile on screen for it — a filter, or a status poll mid-flight.
-        // Park it and let the next render place it, so the pty still starts.
-        (host || tileHolder()).appendChild(session.wrapper);
-    }
+    // The view has to be visible before xterm measures it, or the first fit
+    // reports zero rows and the pty starts sized for nothing.
+    selectedProjectKey = projectKey(hostId, project);
+    activeTerminalId = id;
+    renderWorkspace();
     term.open(pane);
-
     term.onData((data: string) => ipcRenderer.invoke('pty-input', id, data));
+    watchWorkspaceSize();
+    renderProjects();
+    fitTerminal(session);
+    term.focus();
 
-    if (!terminalResizeHandler) {
-        terminalResizeHandler = () => {
-            const active = terminalSessions.get(activeTerminalId);
-            if (active) fitTerminal(active);
-        };
-        window.addEventListener('resize', terminalResizeHandler);
-    }
-
-    if (inTile) {
-        session.wrapper!.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        setTimeout(() => { fitTerminal(session); term.focus(); }, 30);
-    } else {
-        // Terminals live in project tiles now. Without one there is nowhere to
-        // put it, so say what to run instead of starting something invisible.
-        showError(`No tile for ${options.tileProject || 'this project'}. `
-            + `Run it yourself: ${options.fallbackHint}`);
-    }
-
-    const started = await ipcRenderer.invoke('pty-start-on', options.hostId || 'local',
-        id, options.cwd, options.command, options.args);
+    const started = await ipcRenderer.invoke('pty-start-on', hostId,
+        id, options.cwd, options.command, options.args, options.profileId || '',
+        term.cols, term.rows);
 
     if (!started.ok) {
         term.writeln('\r\n\x1b[31mCould not start an embedded terminal.\x1b[0m');
@@ -4768,7 +5039,221 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
         term.writeln(`\x1b[36m  ${options.fallbackHint || `cd ${options.cwd} && ${options.command} ${options.args.join(' ')}`}\x1b[0m`);
         session.status = 'Embedded terminal unavailable — run the command above.';
         session.exited = true;
-        tileTerminalStatus(session);
+        sessionStatus(session);
+        return;
+    }
+    void publishBusSessions();
+}
+
+// ---------------------------------------------------------------------------
+// AI PROFILES
+//
+// Named agent setups — agent, model, endpoint, key — kept by the GUI. Every
+// session picks one: Modify asks which, Create with AI has a dropdown, and
+// whichever is marked default is pre-selected in both.
+//
+// "Host default" is built in and always present. It means "no override: use
+// whatever `zeltro ai-set` says on the project's host", which is exactly what
+// Zeltro did before profiles existed, so it keeps working on a CLI too old to
+// run a profile per session.
+//
+// A profile's key never reaches this process. The main process holds it
+// encrypted and turns the chosen profile into environment variables on the
+// host at the moment a session starts.
+// ---------------------------------------------------------------------------
+
+interface AiProfile {
+    id: string;
+    name: string;
+    agent: string;
+    model: string;
+    apiBase: string;
+    hasKey: boolean;
+}
+
+let aiProfiles: AiProfile[] = [];
+let defaultAiProfileId = HOST_DEFAULT_PROFILE;
+
+function builtInHostDefault(): AiProfile {
+    return { id: HOST_DEFAULT_PROFILE, name: 'Host default', agent: '', model: '', apiBase: '', hasKey: false };
+}
+
+async function loadAiProfiles(): Promise<void> {
+    const store = await ipcRenderer.invoke('get-ai-profiles');
+    aiProfiles = [builtInHostDefault(), ...(store?.profiles || [])];
+    defaultAiProfileId = aiProfiles.some((p) => p.id === store?.defaultId)
+        ? store.defaultId : HOST_DEFAULT_PROFILE;
+}
+
+function aiProfileLabel(p: AiProfile): string {
+    return p.id === HOST_DEFAULT_PROFILE ? 'Host default' : p.name;
+}
+
+// One line saying what a profile will actually run.
+function aiProfileDetail(p: AiProfile, hostAgent?: string): string {
+    if (p.id === HOST_DEFAULT_PROFILE) {
+        return hostAgent
+            ? `Whatever the project's host is set to — ${hostAgent} there.`
+            : `Whatever \`zeltro ai-set\` says on the project's host.`;
+    }
+    const where = p.apiBase ? ` via ${p.apiBase.replace(/^https?:\/\//, '').replace(/\/.*$/, '')}` : '';
+    return `${AI_AGENT_NAMES[p.agent] || p.agent}${p.model ? ` · ${p.model}` : ''}${where}${p.hasKey ? ' · own key' : ''}`;
+}
+
+const AI_AGENT_NAMES: Record<string, string> = {
+    claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', qwen: 'Qwen Code', aider: 'Aider'
+};
+
+// What a host's CLI can do with profiles, asked once per host and cached.
+//
+// A CLI older than per-session overrides does not reject them: it ignores the
+// environment and runs its own global agent. That is the wrong agent with no
+// error — the same shape as --classify-only, where an old CLI built a project
+// when asked to classify. So a profile is only ever sent to a host whose CLI
+// says it understands one.
+interface HostAiCaps { overrides: boolean; installed: string[] | null; agent: string; }
+const hostAiCaps = new Map<string, HostAiCaps>();
+
+async function aiCapsFor(hostId: string, fresh = false): Promise<HostAiCaps> {
+    const cached = hostAiCaps.get(hostId);
+    if (cached && !fresh) return cached;
+    const caps: HostAiCaps = await ipcRenderer.invoke('get-ai-caps', hostId);
+    hostAiCaps.set(hostId, caps);
+    return caps;
+}
+
+// Can this profile run on this host? An empty message means yes; anything else
+// is the sentence to show instead of starting a session. `install` names an
+// agent that is only missing, which the chooser can offer to put there.
+interface ProfileProblem { message: string; install?: string; }
+
+async function profileProblem(profileId: string, hostId: string): Promise<ProfileProblem> {
+    const hostLabel = dashboardHosts.find((h) => h.id === hostId)?.label || hostId;
+    const caps = await aiCapsFor(hostId);
+
+    if (profileId === HOST_DEFAULT_PROFILE) {
+        if (caps.agent) return { message: '' };
+        return { message: hostId === 'local'
+            ? 'No AI agent is configured here. Set one under Settings → AI, or pick a profile.'
+            : `No AI agent is configured on ${hostLabel}. Set one under Settings → AI for that host, or pick a profile.` };
+    }
+
+    const profile = aiProfiles.find((p) => p.id === profileId);
+    if (!profile) return { message: 'That profile no longer exists.' };
+    if (!caps.overrides) {
+        return { message: `The Zeltro CLI on ${hostLabel} is too old to run a profile per session — it would `
+            + `silently use its own agent instead. Update it (Updates, in the footer), or use Host default.` };
+    }
+    if (caps.installed && !caps.installed.includes(profile.agent)) {
+        return {
+            message: `${AI_AGENT_NAMES[profile.agent] || profile.agent} is not installed on ${hostLabel}.`,
+            install: profile.agent
+        };
+    }
+    return { message: '' };
+}
+
+// Put a missing agent on a host WITHOUT making it that host's default —
+// `ai-set --install-only`. Before that existed, installing meant switching.
+async function installAgentOn(hostId: string, agent: string, outputId: string): Promise<boolean> {
+    const output = document.getElementById(outputId);
+    if (output) { output.textContent = ''; output.style.display = 'block'; }
+    aiSettingsStreaming = false;
+    installStreamTarget = outputId;
+    try {
+        const result = await ipcRenderer.invoke('execute-zeltro-stream-on', hostId,
+            'ai-set', ['--install-only', '--agent', agent]);
+        hostAiCaps.delete(hostId);
+        if (result.code !== 0) {
+            showError(`Could not install ${agent} (exit ${result.code}). See the output.`);
+            return false;
+        }
+        return true;
+    } finally {
+        installStreamTarget = '';
+    }
+}
+
+// --- The chooser Modify opens -------------------------------------------------
+
+let pendingModify: { project: string; host: string } | null = null;
+let chosenProfileId = HOST_DEFAULT_PROFILE;
+
+async function showProfileChooser(projectName: string, host: string): Promise<void> {
+    await loadAiProfiles();
+    pendingModify = { project: projectName, host };
+    chosenProfileId = defaultAiProfileId;
+
+    const title = document.getElementById('profile-chooser-title');
+    if (title) title.textContent = `Open an AI session — ${projectName}`;
+    const warning = document.getElementById('profile-chooser-warning');
+    if (warning) warning.style.display = 'none';
+
+    // What Host default means here depends on the host, so say it.
+    const caps = await aiCapsFor(host);
+    renderProfileChooser(caps.agent ? (AI_AGENT_NAMES[caps.agent] || caps.agent) : '');
+    showModal('profile-chooser-modal');
+    (document.getElementById('profile-chooser-open') as HTMLButtonElement | null)?.focus();
+}
+
+function renderProfileChooser(hostAgent: string): void {
+    const list = document.getElementById('profile-chooser-list');
+    if (!list) return;
+    list.innerHTML = aiProfiles.map((p) => `
+        <label class="profile-choice${p.id === chosenProfileId ? ' selected' : ''}"
+               data-testid="profile-choice-${escapeHtml(p.id)}"
+               ondblclick="chooseProfile('${escapeHtml(p.id)}'); confirmProfileChoice()">
+            <input type="radio" name="profile-choice" value="${escapeHtml(p.id)}"
+                   ${p.id === chosenProfileId ? 'checked' : ''}
+                   onchange="chooseProfile('${escapeHtml(p.id)}')">
+            <span class="profile-choice-main">
+                <span class="profile-choice-name">
+                    <strong>${escapeHtml(aiProfileLabel(p))}</strong>
+                    ${p.id === defaultAiProfileId ? '<span class="rec-badge">Default</span>' : ''}
+                </span>
+                <span class="form-help">${escapeHtml(aiProfileDetail(p, hostAgent))}</span>
+            </span>
+        </label>`).join('');
+}
+
+function chooseProfile(id: string): void {
+    chosenProfileId = id;
+    document.querySelectorAll<HTMLElement>('.profile-choice').forEach((el) => {
+        el.classList.toggle('selected', el.dataset.testid === `profile-choice-${id}`);
+    });
+}
+
+async function confirmProfileChoice(): Promise<void> {
+    if (!pendingModify) return;
+    const { project, host } = pendingModify;
+
+    // Checked BEFORE the window closes, so a problem is explained where the
+    // choice was made and a different profile is one click away.
+    const problem = await profileProblem(chosenProfileId, host);
+    if (problem.message) {
+        const warning = document.getElementById('profile-chooser-warning');
+        if (warning) {
+            warning.innerHTML = escapeHtml(problem.message) + (problem.install
+                ? ` <button class="btn btn-secondary btn-small" data-testid="profile-install"
+                        onclick="installFromChooser('${escapeHtml(problem.install)}')">Install it there</button>`
+                : '');
+            warning.style.display = 'block';
+        }
+        return;
+    }
+    pendingModify = null;
+    closeModal();
+    await startResumeSession(project, host, chosenProfileId);
+}
+
+async function installFromChooser(agent: string): Promise<void> {
+    if (!pendingModify) return;
+    const ok = await installAgentOn(pendingModify.host, agent, 'profile-chooser-output');
+    if (ok) {
+        const warning = document.getElementById('profile-chooser-warning');
+        if (warning) warning.style.display = 'none';
+        showSuccess(`${AI_AGENT_NAMES[agent] || agent} installed. Opening the session.`);
+        await confirmProfileChoice();
     }
 }
 
@@ -4779,39 +5264,25 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
 // codex resume --last, gemini --resume latest, aider --restore-chat-history).
 async function modifyWithAI(projectName: string): Promise<void> {
     // A remote project's agent runs on that host, so everything here is asked
-    // of that host: whether an agent is configured, where its projects live,
-    // and which machine the terminal opens on.
+    // of that host: which agent, where its projects live, and which machine
+    // the terminal opens on.
     const host = hostOf(projectName);
-    const hostLabel = dashboardHosts.find((h) => h.id === host)?.label || host;
 
-    const { agent } = await ipcRenderer.invoke('get-ai-agent', host);
-    if (!agent) {
-        const message = host === 'local'
-            ? 'No AI agent is configured. Run `zeltro ai-set` in a terminal first.'
-            : `No AI agent is configured on ${hostLabel}. The agent runs there, `
-              + `so run \`zeltro ai-set\` on that machine.`;
-        // On the tile as well as in a toast. Someone pressed a button on this
-        // card and expects something to happen on this card — a notification
-        // that fades after a few seconds reads as the button doing nothing,
-        // which is exactly how this was reported.
-        showTileNotice(projectName, message);
-        showError(message);
+    // A live session is brought up rather than second-guessed: asking which
+    // profile to use for an agent that is already running would be a question
+    // with no effect.
+    const live = sessionForProject(host, projectName);
+    if (live && !live.exited) {
+        selectProject(projectKey(host, projectName));
         return;
     }
+    await showProfileChooser(projectName, host);
+}
 
+async function startResumeSession(projectName: string, host: string, profileId: string): Promise<void> {
     // resume takes the project name and cds itself, so run it from the projects
     // directory rather than inside the project.
     const projectsDir = await ipcRenderer.invoke('get-projects-dir-on', host);
-
-    if (terminalHost === 'system') {
-        const opened = await ipcRenderer.invoke('open-system-terminal',
-            projectsDir, 'zeltro', ['resume', projectName]);
-        if (!opened.ok) {
-            showError(`Could not open a terminal (${opened.error}). `
-                + `Run this yourself: cd ${projectsDir} && zeltro resume ${projectName}`);
-        }
-        return;
-    }
 
     await openAgentTerminal({
         title: `✨ ${projectName}`,
@@ -4823,18 +5294,18 @@ async function modifyWithAI(projectName: string): Promise<void> {
         // shared key would focus the wrong machine's session.
         sessionKey: `resume-${host}-${projectName}`,
         fallbackHint: `cd ${projectsDir} && zeltro resume ${projectName}`,
-        tileProject: projectName,
-        hostId: host
+        project: projectName,
+        hostId: host,
+        profileId: profileId === HOST_DEFAULT_PROFILE ? '' : profileId
     });
 }
 
 // Phase 3 of create: hand the original idea to the agent inside the finished
 // project, which picks up the AGENTS.md handoff file written there.
-async function openBuildTerminal(projectName: string, idea: string): Promise<void> {
-    const host = newProjectHost || 'local';
+async function openBuildTerminal(projectName: string, idea: string, host: string, profileId: string): Promise<void> {
     const projectsDir = await ipcRenderer.invoke('get-projects-dir-on', host);
 
-    // The grid has to hold the new project before its tile can host a terminal.
+    // The list has to hold the new project before the session can belong to it.
     await loadProjects();
 
     await openAgentTerminal({
@@ -4845,19 +5316,15 @@ async function openBuildTerminal(projectName: string, idea: string): Promise<voi
         args: ['ai', idea],
         sessionKey: `build-${host}-${projectName}`,
         fallbackHint: `cd ${projectsDir}/${projectName} && zeltro ai`,
-        tileProject: projectName,
-        hostId: host
+        project: projectName,
+        hostId: host,
+        profileId: profileId === HOST_DEFAULT_PROFILE ? '' : profileId
     });
 }
 
 ipcRenderer.on('pty-data', (_event: any, payload: { sessionId: string; data: string }) => {
     const session = terminalSessions.get(payload.sessionId);
-    if (!session) return;
-
-    session.term.write(payload.data);
-    // A collapsed sliver has to follow the output, or it freezes on whatever
-    // was on screen when it was collapsed.
-    if (session.host === 'tile' && session.collapsed) scheduleSliverAnchor();
+    if (session) session.term.write(payload.data);
 });
 
 ipcRenderer.on('pty-exit', (_event: any, payload: { sessionId: string; exitCode: number }) => {
@@ -4869,20 +5336,160 @@ ipcRenderer.on('pty-exit', (_event: any, payload: { sessionId: string; exitCode:
         ? 'Session finished.'
         : `Session exited with code ${payload.exitCode}.`;
     session.term.writeln(`\r\n\x1b[2m[session ended: ${payload.exitCode}]\x1b[0m`);
-
-    if (session.host === 'tile') {
-        // The bar is the only place a collapsed session can report anything,
-        // so it has to say the agent is done even when the pane is a sliver.
-        tileTerminalStatus(session);
-        loadProjects();
-        return;
-    }
-
-    if (session.id === activeTerminalId) {
-        const status = document.getElementById('build-terminal-status');
-        if (status) status.textContent = session.status;
-    }
+    // The bar is where a background session reports it is done; the row badge
+    // follows on the refresh.
+    sessionStatus(session);
+    void publishBusSessions();
+    renderProjects();
     loadProjects();
+});
+
+// ---------------------------------------------------------------------------
+// AGENT BUS — project-to-project messages
+//
+// An agent in one project runs `zeltro send blog -- "…"` (or several targets,
+// or --all); the CLI drops a file in its host's outbox; the main process
+// collects it; this routes it into each recipient's terminal as if typed. The
+// line leads with who sent it and ends with the exact command to reply, so an
+// agent that has never heard of the bus still knows what to do with it.
+// ---------------------------------------------------------------------------
+
+interface BusMessage {
+    id: string;
+    from: { project: string; host: string };
+    to: string[];
+    body: string;
+    sent_at: string;
+}
+
+const AGENT_BUS_KEY = 'zeltro-gui-agent-bus';
+
+function agentBusEnabled(): boolean {
+    try { return localStorage.getItem(AGENT_BUS_KEY) !== 'off'; } catch { return true; }
+}
+
+function setAgentBusEnabled(on: boolean): void {
+    try { localStorage.setItem(AGENT_BUS_KEY, on ? 'on' : 'off'); } catch { /* not persisted */ }
+    // Off publishes an empty list: `zeltro peers` shows nobody and `zeltro send`
+    // fails at the sender with a reason, rather than messages vanishing here.
+    void publishBusSessions();
+}
+
+// hostId → the name agents use in `project@host`, which the main process
+// reads from each host so it matches what the CLI itself would say.
+const busNames = new Map<string, string>();
+
+async function busNameFor(hostId: string): Promise<string> {
+    const cached = busNames.get(hostId);
+    if (cached) return cached;
+    const names = await ipcRenderer.invoke('bus-host-names', [hostId]);
+    const name = names?.[hostId] || hostId;
+    busNames.set(hostId, name);
+    return name;
+}
+
+function busAddressOf(session: TerminalSession): string {
+    return `${session.project}@${busNames.get(session.hostId) || session.hostId}`;
+}
+
+// One at a time, like the main process's writes. This awaits host names and
+// capabilities before sending, so two publishes started a moment apart could
+// arrive in the wrong order — closing several sessions at once left the last
+// word with an older list, and peers.json kept naming a session that had gone.
+let busPublishChain: Promise<void> = Promise.resolve();
+
+function publishBusSessions(): Promise<void> {
+    busPublishChain = busPublishChain.then(publishBusSessionsNow, publishBusSessionsNow);
+    return busPublishChain;
+}
+
+async function publishBusSessionsNow(): Promise<void> {
+    const live = [...terminalSessions.values()].filter((s) => !s.exited);
+    // Names first, so an address in an incoming message can always be matched.
+    await Promise.all([...new Set(live.map((s) => s.hostId))].map(busNameFor));
+
+    const sessions = agentBusEnabled()
+        ? await Promise.all(live.map(async (s) => ({
+            project: s.project,
+            hostId: s.hostId,
+            agent: s.agent || (await aiCapsFor(s.hostId)).agent || '',
+            profile: s.profileLabel || 'Host default',
+            started_at: s.startedAt
+        })))
+        : [];
+    try {
+        await ipcRenderer.invoke('bus-set-sessions', sessions);
+    } catch (error) {
+        console.error('Could not publish sessions to the agent bus:', error);
+    }
+}
+
+function sessionForAddress(address: string): TerminalSession | undefined {
+    const at = address.lastIndexOf('@');
+    if (at < 0) return undefined;
+    const project = address.slice(0, at);
+    const host = address.slice(at + 1);
+    return [...terminalSessions.values()].find((s) =>
+        !s.exited && s.project === project && (busNames.get(s.hostId) || s.hostId) === host);
+}
+
+// What the recipient's agent sees. A one-to-many message names the whole group
+// and gives a reply-all command, so a conversation among several projects can
+// stay among all of them.
+function formatBusMessage(message: BusMessage, recipient: string): string {
+    const from = `${message.from.project}@${message.from.host}`;
+    const others = message.to.filter((t) => t !== recipient);
+    if (others.length === 0) {
+        return `[Zeltro message from ${from}] ${message.body}\n\n`
+            + `(Reply with: zeltro send ${from} -- "…")`;
+    }
+    return `[Zeltro message from ${from} to ${message.to.join(', ')}] ${message.body}\n\n`
+        + `(Reply to ${from}: zeltro send ${from} -- "…"  ·  `
+        + `reply to all: zeltro send ${[from, ...others].join(' ')} -- "…")`;
+}
+
+function deliverBusMessage(message: BusMessage): { delivered: string[]; missing: string[] } {
+    const delivered: string[] = [];
+    const missing: string[] = [];
+    // A message already in flight when the bus was switched off is not
+    // delivered — off means off — and the sender is told.
+    for (const address of message.to) {
+        const session = agentBusEnabled() ? sessionForAddress(address) : undefined;
+        if (!session) { missing.push(address); continue; }
+        typeIntoSession(session, formatBusMessage(message, address));
+        delivered.push(address);
+        flashSessionRow(session);
+    }
+
+    const from = `${message.from.project}@${message.from.host}`;
+    if (missing.length) {
+        const sender = sessionForAddress(from);
+        if (sender) {
+            typeIntoSession(sender, `[Zeltro] Your message was not delivered to ${missing.join(', ')} — `
+                + (agentBusEnabled()
+                    ? `${missing.length === 1 ? 'that session has' : 'those sessions have'} ended. `
+                      + 'Run `zeltro peers` to see who is still here.'
+                    : 'project-to-project messages are switched off in Zeltro.'));
+        }
+    }
+    if (delivered.length) {
+        showSuccess(`✉ ${message.from.project} → ${delivered.map((a) => a.slice(0, a.lastIndexOf('@'))).join(', ')}`);
+    }
+    return { delivered, missing };
+}
+
+function flashSessionRow(session: TerminalSession): void {
+    const row = document.querySelector(`.project-row[data-key="${CSS.escape(projectKey(session.hostId, session.project))}"]`);
+    if (!row) return;
+    row.classList.remove('bus-flash');
+    // Restart the animation even if the previous one is still running.
+    void (row as HTMLElement).offsetWidth;
+    row.classList.add('bus-flash');
+    setTimeout(() => row.classList.remove('bus-flash'), 2600);
+}
+
+ipcRenderer.on('bus-message', (_event: any, payload: { hostId: string; message: BusMessage }) => {
+    deliverBusMessage(payload.message);
 });
 
 // ---------------------------------------------------------------------------
@@ -5257,12 +5864,17 @@ async function submitCloneProject(): Promise<void> {
     }
 }
 
+// Closes the TOP modal only. Closing all of them meant the stats window's own
+// Close button also shut the Settings window it was opened from.
 function closeModal(): void {
-    // Close all modals
-    const modals = document.querySelectorAll('.modal');
-    modals.forEach(modal => {
-        (modal as HTMLElement).classList.remove('show');
-    });
+    const open = [...document.querySelectorAll<HTMLElement>('.modal.show')];
+    if (open.length === 0) return;
+    const z = (el: HTMLElement) => Number(el.style.zIndex) || 1000;
+    open.reduce((top, el) => (z(el) >= z(top) ? el : top)).classList.remove('show');
+}
+
+function closeAllModals(): void {
+    document.querySelectorAll('.modal.show').forEach((m) => m.classList.remove('show'));
 }
 
 // Function to validate project name: only allow alpha, numbers, underscore, space, dash
@@ -5829,11 +6441,37 @@ async function submitEditProject(): Promise<void> {
 (window as any).toggleEmojiFilter = toggleEmojiFilter;
 (window as any).clearEmojiFilter = clearEmojiFilter;
 (window as any).resetFilters = resetFilters;
-(window as any).setProjectsPerRow = setProjectsPerRow;
-(window as any).setTerminalHost = setTerminalHost;
-(window as any).toggleTileTerminal = toggleTileTerminal;
-(window as any).closeTileTerminal = closeTileTerminal;
-(window as any).hasTileTerminal = hasTileTerminal;
+(window as any).closeProjectSession = closeProjectSession;
+(window as any).selectProject = selectProject;
+(window as any).__selectedProject = () => selectedProjectKey;
+(window as any).__activeSession = () => {
+    const s = terminalSessions.get(activeTerminalId);
+    return s ? { project: s.project, hostId: s.hostId, profile: s.profileLabel, exited: s.exited } : null;
+};
+(window as any).setTerminalFontSize = setTerminalFontSize;
+(window as any).nudgeTerminalFontSize = nudgeTerminalFontSize;
+(window as any).__terminalFontSize = () => terminalFontSize;
+(window as any).__terminalFontSizes = () => [...terminalSessions.values()].map((s) => s.term.options.fontSize);
+(window as any).modifyWithAI = modifyWithAI;
+(window as any).showProfileChooser = showProfileChooser;
+(window as any).chooseProfile = chooseProfile;
+(window as any).confirmProfileChoice = confirmProfileChoice;
+(window as any).installFromChooser = installFromChooser;
+(window as any).installForCreate = installForCreate;
+(window as any).setCreateHost = setCreateHost;
+(window as any).setCreateProfile = setCreateProfile;
+(window as any).loadAiProfiles = loadAiProfiles;
+(window as any).__aiProfiles = () => aiProfiles.map((p) => ({ ...p }));
+(window as any).__defaultAiProfile = () => defaultAiProfileId;
+(window as any).__createTarget = () => ({ host: createHost, profile: createProfileId });
+// NOT named typeIntoSession. This file is a classic script, so every top-level
+// function IS a window property — assigning a wrapper under the same name
+// replaced the real function for every caller, and bus delivery silently
+// typed nothing.
+(window as any).__typeIntoProject = (project: string, text: string) => {
+    const s = sessionForProject(hostOf(project), project);
+    if (s) typeIntoSession(s, text);
+};
 (window as any).selectTheme = selectTheme;
 (window as any).switchSettingsTab = switchSettingsTab;
 (window as any).onAiAgentChange = onAiAgentChange;
@@ -5889,6 +6527,39 @@ async function submitEditProject(): Promise<void> {
 (window as any).enableProject = enableProject;
 (window as any).isDisabled = isDisabled;
 (window as any).showServiceManager = showServiceManager;
+(window as any).showServicesTab = showServicesTab;
+(window as any).closeAllModals = closeAllModals;
+(window as any).refreshServicesPanel = refreshServicesPanel;
+(window as any).editAiProfile = editAiProfile;
+(window as any).showAiProfileList = showAiProfileList;
+(window as any).saveAiEditor = saveAiEditor;
+(window as any).deleteAiProfile = deleteAiProfile;
+(window as any).setDefaultAiProfile = setDefaultAiProfile;
+(window as any).setAgentBusEnabled = setAgentBusEnabled;
+(window as any).__agentBusEnabled = agentBusEnabled;
+(window as any).__deliverBusMessage = (m: BusMessage) => deliverBusMessage(m);
+(window as any).__formatBusMessage = (m: BusMessage, r: string) => formatBusMessage(m, r);
+(window as any).__busAddress = (project: string) => {
+    const s = sessionForProject(hostOf(project), project);
+    return s ? busAddressOf(s) : '';
+};
+(window as any).publishBusSessions = publishBusSessions;
+// Everything a session's terminal holds, scrollback included, as plain text —
+// how the suite checks what actually arrived rather than what was sent.
+(window as any).__terminalText = (project: string, hostId?: string) => {
+    const s = sessionForProject(hostId || hostOf(project), project);
+    if (!s) return null;
+    const buf = s.term.buffer.active;
+    const lines: string[] = [];
+    for (let i = 0; i < buf.length; i++) {
+        const line = buf.getLine(i);
+        const text = line?.translateToString(true) ?? '';
+        // A soft-wrapped row continues the one above; only real newlines split.
+        if (line?.isWrapped && lines.length) lines[lines.length - 1] += text;
+        else lines.push(text);
+    }
+    return lines.join('\n');
+};
 (window as any).toggleOptionalService = toggleOptionalService;
 (window as any).setServicesHost = setServicesHost;
 (window as any).__servicesHost = () => servicesHost;
