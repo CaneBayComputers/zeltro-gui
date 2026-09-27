@@ -4275,7 +4275,9 @@ function renderGithubStatus(): void {
             <p class="settings-note">Install <code>gh</code> there, then check again.
                Projects can still be created without it — only the "create a repository"
                option needs it.</p>
-            <button class="btn btn-secondary btn-small" onclick="loadGithubStatus()">Check again</button>`;
+            <div class="github-actions">
+                <button class="btn btn-secondary btn-small" onclick="loadGithubStatus()">Check again</button>
+            </div>`;
         return;
     }
 
@@ -4294,11 +4296,13 @@ function renderGithubStatus(): void {
                     you create repositories under an organisation.
                 </span>
             </div>
-            <button class="btn btn-primary btn-small" data-testid="github-signin"
-                    onclick="githubSignIn()">Sign in</button>
-            <button class="btn btn-secondary btn-small"
-                    onclick="openUrl('https://github.com/settings/tokens/new?scopes=repo&description=Zeltro')">
-                Create a token</button>
+            <div class="github-actions">
+                <button class="btn btn-primary btn-small" data-testid="github-signin"
+                        onclick="githubSignIn()">Sign in</button>
+                <button class="btn btn-secondary btn-small"
+                        onclick="openUrl('https://github.com/settings/tokens/new?scopes=repo&description=Zeltro')">
+                    Create a token</button>
+            </div>
             <p class="settings-note">The token is handed to <code>gh</code> on that host and stored by it.
                Zeltro does not keep a copy.</p>`;
         return;
@@ -4314,9 +4318,11 @@ function renderGithubStatus(): void {
                  repository will fail until it is replaced.</p>`
             : ''}
         <p class="settings-note gh-version">${escapeHtml(st.version || '')}</p>
-        <button class="btn btn-secondary btn-small" onclick="loadGithubStatus()">Check again</button>
-        <button class="btn btn-danger btn-small" data-testid="github-signout"
-                onclick="githubSignOut()">Sign out</button>`;
+        <div class="github-actions">
+            <button class="btn btn-secondary btn-small" onclick="loadGithubStatus()">Check again</button>
+            <button class="btn btn-danger btn-small" data-testid="github-signout"
+                    onclick="githubSignOut()">Sign out</button>
+        </div>`;
 }
 
 async function githubSignIn(): Promise<void> {

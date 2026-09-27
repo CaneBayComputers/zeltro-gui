@@ -3069,3 +3069,6 @@ body { overflow: hidden; }
     .project-sidebar { flex-basis: 270px; }
     .session-profile { display: none; }
 }
+
+/* GitHub settings: the buttons sat hard against the status text above them. */
+.github-actions { display: flex; gap: 0.5rem; margin-top: 1rem; }
