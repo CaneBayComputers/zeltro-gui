@@ -2717,6 +2717,18 @@ async function run() {
       const termRatio = contrast(readable.termBg, readable.termFg);
       check(`${theme}: terminal text clears 4.5:1 (${termRatio.toFixed(1)}:1)`, termRatio >= 4.5);
 
+      // A status light is a traffic light, not a theme accent. The Zeltro
+      // theme's --accent-green is blue, and every running project's light
+      // turned blue with it.
+      const dot = await win.evaluate(() => {
+        const running = document.querySelector('.project-status-dot.running');
+        const stopped = document.querySelector('.project-status-dot.stopped');
+        return { running: running && getComputedStyle(running).backgroundColor,
+                 stopped: stopped && getComputedStyle(stopped).backgroundColor };
+      });
+      if (dot.running) check(`${theme}: a running project's light is green`, dot.running === 'rgb(16, 185, 129)', dot.running);
+      if (dot.stopped) check(`${theme}: a stopped project's light is red`, dot.stopped === 'rgb(239, 68, 68)', dot.stopped);
+
       await screenshot(win, `08-theme-${theme}`);
     }
 
