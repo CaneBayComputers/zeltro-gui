@@ -2998,6 +2998,44 @@ async function run() {
       }
     }
 
+    // --- Interface size ---------------------------------------------------
+    //
+    // Everything, not just the terminal: Electron's zoom factor, owned by the
+    // page so it is remembered and shown in Appearance, with the View menu,
+    // Ctrl+=/−/0 and Ctrl+scroll all going through it.
+    console.log('\ninterface size');
+    {
+      await win.evaluate(() => window.setUiZoom(1));
+      await win.evaluate(() => window.showSettings('appearance'));
+      await win.click(t('ui-zoom-in'));
+      await win.waitForTimeout(250);
+      const z1 = await win.evaluate(() => ({ ...window.__uiZoom(), stored: localStorage.getItem('zeltro-gui-ui-zoom') }));
+      check('A+ in Appearance scales the whole interface',
+        z1.setting === 1.1 && Math.abs(z1.actual - 1.1) < 0.01, JSON.stringify(z1));
+      check('the interface size is remembered', z1.stored === '1.1', JSON.stringify(z1));
+      check('the readout shows it', (await win.textContent('#ui-zoom-readout')) === '110%');
+
+      // What the View menu and Ctrl+= send.
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('ui-zoom', 1));
+      await win.waitForTimeout(250);
+      check('the menu / keyboard steps it through the same setting',
+        (await win.evaluate(() => window.__uiZoom().setting)) === 1.25);
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('ui-zoom', 0));
+      await win.waitForTimeout(250);
+      check('Ctrl+0 resets it', Math.abs((await win.evaluate(() => window.__uiZoom().actual)) - 1) < 0.01);
+
+      const zoomMenu = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items
+        .find((i) => i.label === 'View').submenu.items.map((i) => `${i.label}:${i.accelerator || ''}:${i.role || ''}`));
+      check('the View menu drives the setting, not Chromium\'s own zoom',
+        zoomMenu.includes('Zoom In:CmdOrCtrl+=:') && zoomMenu.includes('Zoom Out:CmdOrCtrl+-:')
+        && zoomMenu.includes('Actual Size:CmdOrCtrl+0:') && !zoomMenu.some((m) => /zoomin|zoomout|resetzoom/i.test(m)),
+        zoomMenu.join(' | '));
+      const headHtml = require('fs').readFileSync(require('path').join(require('./helpers').ROOT, 'src/index.html'), 'utf8');
+      check('the stored size is applied before first paint',
+        /<head>[\s\S]*zeltro-gui-ui-zoom[\s\S]*setZoomFactor[\s\S]*<\/head>/.test(headHtml));
+      await win.evaluate(() => { window.setUiZoom(1); window.closeAllModals(); });
+    }
+
     // --- The terminals window and tile terminals are gone ---------------------
     {
       const rendererSrcT = require('fs').readFileSync(
