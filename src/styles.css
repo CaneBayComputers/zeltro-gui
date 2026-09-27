@@ -17,38 +17,40 @@
    subtle glow on near-black reads as dirt on white, so light themes damp it.
    --------------------------------------------------------------------------- */
 
-/* RETRO — the original synthwave look. Deliberately byte-identical to what it
-   was before theming existed; this is the default and must not drift. */
+/* RETRO — synthwave, turned up: hot magenta, electric cyan and violet on a
+   purple-black night, with an outrun sunset animated behind it. It is the
+   default. (It was the original, unchanged look until Shawn asked for it to
+   pop — the muted slate cards and teal-ish green went with that.) */
 :root,
 :root[data-theme="retro"] {
-    --neon-pink: #ff0080;
-    --neon-cyan: #00d4ff;
-    --neon-purple: #8b5cf6;
-    --neon-orange: #ff6b35;
-    --accent-blue: #0ea5e9;
-    --accent-green: #10b981;
+    --neon-pink: #ff2bd6;
+    --neon-cyan: #00f0ff;
+    --neon-purple: #b15cff;
+    --neon-orange: #ff9f1c;
+    --accent-blue: #3da9ff;
+    --accent-green: #2bff88;
 
-    --bg-primary: #0f0f23;
-    --bg-secondary: #1a1a2e;
-    --bg-tertiary: #16213e;
-    --card-bg: #1e293b;
-    --card-hover: #334155;
+    --bg-primary: #0b0620;
+    --bg-secondary: #150b33;
+    --bg-tertiary: #1d0f45;
+    --card-bg: #1a1038;
+    --card-hover: #2a1a55;
 
-    --text-primary: #f8fafc;
-    --text-secondary: #cbd5e1;
-    --text-muted: #94a3b8;
+    --text-primary: #fdf6ff;
+    --text-secondary: #d9cdf5;
+    --text-muted: #a99bd1;
 
-    --border-subtle: #334155;
-    --border-accent: #475569;
+    --border-subtle: #3a2a6b;
+    --border-accent: #5a3fa0;
 
-    --glow-rgb: 139, 92, 246;
+    --glow-rgb: 190, 80, 255;
     --overlay-rgb: 255, 255, 255;
     --shadow-rgb: 0, 0, 0;
     --tint-strength: 1;
-    --term-bg: #0f0f23;
-    --term-fg: #f8fafc;
+    --term-bg: #0b0620;
+    --term-fg: #fdf6ff;
 
-    --header-bg: rgba(0, 0, 0, 0.8);
+    --header-bg: rgba(8, 4, 24, 0.82);
     --modal-header-fg: #ffffff;
 }
 
@@ -2646,10 +2648,10 @@ label > .form-help {
 .theme-swatch-preview .tsp-bar:nth-child(2) { width: 55%; }
 .theme-swatch-preview .tsp-bar:nth-child(3) { width: 68%; }
 
-.theme-preview-retro  { background: #0f0f23; border: 1px solid #334155; }
-.theme-preview-retro  .tsp-bar:nth-child(1) { background: #ff0080; }
-.theme-preview-retro  .tsp-bar:nth-child(2) { background: #00d4ff; }
-.theme-preview-retro  .tsp-bar:nth-child(3) { background: #8b5cf6; }
+.theme-preview-retro  { background: #0b0620; border: 1px solid #3a2a6b; }
+.theme-preview-retro  .tsp-bar:nth-child(1) { background: #ff2bd6; }
+.theme-preview-retro  .tsp-bar:nth-child(2) { background: #00f0ff; }
+.theme-preview-retro  .tsp-bar:nth-child(3) { background: #b15cff; }
 
 .theme-preview-dark   { background: #0d1117; border: 1px solid #30363d; }
 .theme-preview-dark   .tsp-bar:nth-child(1) { background: #58a6ff; }
@@ -3154,11 +3156,14 @@ body { overflow: hidden; }
    (#theme-bg) the renderer draws behind everything.
    =========================================================================== */
 
-/* The mountains, grid and glows belong to Retro. */
+/* Every theme draws its own backdrop now; the CSS mountains, grid and glows
+   remain only for the first paint, before a theme is applied. */
+:root[data-theme="retro"] body,
 :root[data-theme="dark"] body,
 :root[data-theme="light"] body,
 :root[data-theme="matrix"] body,
 :root[data-theme="zeltro"] body { background-image: none; }
+:root[data-theme="retro"] body::before, :root[data-theme="retro"] body::after,
 :root[data-theme="dark"] body::before, :root[data-theme="dark"] body::after,
 :root[data-theme="light"] body::before, :root[data-theme="light"] body::after,
 :root[data-theme="matrix"] body::before, :root[data-theme="matrix"] body::after,
@@ -3189,3 +3194,18 @@ body { overflow: hidden; }
 /* Cards need to be solid enough that the pattern stays behind them. */
 :root[data-theme="light"] .project-list .project-card { background: rgba(255, 255, 255, 0.9) !important; }
 :root[data-theme="light"] .project-sidebar { background: rgba(255, 255, 255, 0.55); }
+
+/* Retro pops: outlined buttons glow in their own colour, and the wordmark
+   burns like a sign. */
+:root[data-theme="retro"] .btn:not(.btn-create),
+:root[data-theme="retro"] .icon-btn { box-shadow: 0 0 10px -4px currentColor, inset 0 0 8px -6px currentColor; }
+:root[data-theme="retro"] .btn:not(.btn-create):hover,
+:root[data-theme="retro"] .icon-btn:hover { box-shadow: 0 0 16px -2px currentColor; border-color: currentColor; }
+:root[data-theme="retro"] .btn-create { box-shadow: 0 0 18px -4px var(--neon-pink); }
+:root[data-theme="retro"] .logo h1 { filter: drop-shadow(0 0 10px rgba(255, 43, 214, 0.55)); }
+/* Solid enough that the grid floor stays behind the project names. */
+:root[data-theme="retro"] .project-list .project-card { background: rgba(11, 6, 32, 0.82) !important; }
+:root[data-theme="retro"] .project-sidebar { background: rgba(8, 4, 24, 0.55); }
+:root[data-theme="retro"] .project-row.selected {
+    box-shadow: inset 3px 0 0 var(--neon-cyan), 0 0 18px rgba(0, 240, 255, 0.35) !important;
+}

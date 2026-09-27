@@ -2741,10 +2741,10 @@ async function run() {
         image: getComputedStyle(document.body).backgroundImage.slice(0, 40),
         repeat: getComputedStyle(document.body).backgroundRepeat
       }));
-      const animated = ['matrix', 'zeltro', 'dark'].includes(theme);
+      // Retro's outrun sunset, Matrix's rain, Zeltro's glitch blocks and Dark's
+      // night sky are animated; Light's Trapper Keeper pattern is static CSS.
       check(`${theme}: has its own background`,
-        theme === 'retro' ? bg.mountains && !bg.canvas
-        : theme === 'light' ? !bg.canvas && !bg.mountains && /svg/.test(bg.image) && /^repeat/.test(bg.repeat)
+        theme === 'light' ? !bg.canvas && !bg.mountains && /svg/.test(bg.image) && /^repeat/.test(bg.repeat)
         : bg.canvas && bg.running && bg.theme === theme && !bg.mountains,
         JSON.stringify(bg));
 
