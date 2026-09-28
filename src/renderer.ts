@@ -5448,6 +5448,10 @@ async function loadWhisper(onProgress?: (msg: string) => void): Promise<any> {
         // this it probes a path that will never exist and the failure reads as a
         // missing file rather than a download.
         env.allowLocalModels = false;
+        // Downloaded models go in Zeltro's own settings folder. The library's
+        // default is a .cache beside its own files — inside app.asar in a
+        // packaged build, which is read-only, so the model could never be kept.
+        env.cacheDir = await ipcRenderer.invoke('get-models-dir');
 
         const pipe = await pipeline('automatic-speech-recognition', dictationModelId(), {
             progress_callback: (p: any) => {

@@ -747,6 +747,14 @@ ipcMain.handle('i18n-set-language', async (_event, code: string) => {
   return { ok: true, language: code };
 });
 
+// Where dictation's speech models are kept: writable, per person, and
+// surviving updates and reinstalls (the installer keeps the settings folder).
+ipcMain.handle('get-models-dir', async () => {
+  const dir = path.join(app.getPath('userData'), 'models');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+});
+
 ipcMain.handle('i18n-set-agent-language', async (_event, on: boolean) => {
   writeUiSettings({ agentLanguage: !!on });
   return { ok: true };

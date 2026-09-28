@@ -85,7 +85,15 @@
       "desktop": {
         "Name": "Zeltro",
         "StartupWMClass": "Zeltro"
-      }
+      },
+      "files": [
+        "!node_modules/onnxruntime-node/bin/napi-v6/win32/**",
+        "!node_modules/onnxruntime-node/bin/napi-v6/darwin/**",
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux/arm64/**",
+        "!node_modules/node-pty/prebuilds/**",
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime_providers_cuda.so",
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime_providers_tensorrt.so"
+      ]
     },
     "deb": {
       "depends": [
@@ -120,7 +128,14 @@
         }
       ],
       "icon": "assets/icon.ico",
-      "legalTrademarks": "Zeltro"
+      "legalTrademarks": "Zeltro",
+      "files": [
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux/**",
+        "!node_modules/onnxruntime-node/bin/napi-v6/darwin/**",
+        "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**",
+        "!node_modules/node-pty/prebuilds/darwin-*/**",
+        "!node_modules/node-pty/prebuilds/win32-arm64/**"
+      ]
     },
     "nsis": {
       "oneClick": false,
@@ -154,6 +169,11 @@
         "owner": "CaneBayComputers",
         "repo": "zeltro-gui"
       }
+    ],
+    "asarUnpack": [
+      "node_modules/sharp/**",
+      "node_modules/@img/**",
+      "node_modules/onnxruntime-node/**"
     ]
   },
   "private": true
