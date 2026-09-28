@@ -32,7 +32,7 @@
     "gui"
   ],
   "author": "Cane Bay Computers",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "SEE LICENSE IN LICENSE",
   "devDependencies": {
     "@types/node": "^20.19.11",
     "electron": "^28.0.0",
@@ -234,7 +234,7 @@
       {
         "provider": "github",
         "owner": "CaneBayComputers",
-        "repo": "zeltro-gui"
+        "repo": "zeltro-releases"
       }
     ],
     "asarUnpack": [

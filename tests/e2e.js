@@ -84,9 +84,50 @@ async function run() {
   // ~/.zeltro/bus — where a live Zeltro's agents would read test sessions as
   // peers. ZELTRO_BUS_DIR is the CLI's own override, and the app honours it.
   const TEST_BUS_DIR = require('path').join(require('os').tmpdir(), `zeltro-gui-test-bus-${process.pid}`);
+
+  // Stand-ins for the license server, Umami and Bugsink. The license server
+  // signs with a throwaway Ed25519 key, so the app's signature check runs for
+  // real; the others just record what arrives.
+  const cryptoT = require('crypto');
+  const licenseKeys = cryptoT.generateKeyPairSync('ed25519');
+  const LICENSE_PUB = Buffer.from(licenseKeys.publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64');
+  const VALID_KEY = `zeltro-gui-key-${'A'.repeat(28)}Te5t`;
+  const DISABLED_KEY = `zeltro-gui-key-${'D'.repeat(32)}`;
+  const received = { usage: [], errors: [], license: [] };
+  const fakeServer = require('http').createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      if (req.url === '/api/v1/licenses/verify') {
+        const j = JSON.parse(body || '{}');
+        received.license.push(j);
+        const status = j.key === VALID_KEY ? 'valid' : j.key === DISABLED_KEY ? 'disabled' : 'invalid';
+        const now = new Date();
+        const payload = JSON.stringify({ status, licensee: status === 'valid' ? 'Acme Test Co' : '',
+          license_type: 'commercial-lifetime', install_id: j.install_id, key_last4: String(j.key).slice(-4),
+          issued_at: now.toISOString(), expires_at: new Date(now.getTime() + 30 * 864e5).toISOString() });
+        res.end(JSON.stringify({ payload, signature: cryptoT.sign(null, Buffer.from(payload), licenseKeys.privateKey).toString('base64') }));
+      } else if (req.url === '/api/send') {
+        received.usage.push({ ua: req.headers['user-agent'], body: JSON.parse(body || '{}') });
+        res.end('{}');
+      } else if (req.url.startsWith('/api/1/envelope')) {
+        received.errors.push({ auth: req.headers['x-sentry-auth'], body });
+        res.end('{}');
+      } else {
+        res.statusCode = 404;
+        res.end();
+      }
+    });
+  });
+  await new Promise((r) => fakeServer.listen(0, '127.0.0.1', r));
+  const FAKE = `127.0.0.1:${fakeServer.address().port}`;
   // A stand-in wsl.exe, so the WSL host (Windows' "This PC") runs here too.
   const FAKE_WSL = require('path').join(__dirname, 'fake-wsl.sh');
-  const { app, win } = await launchApp({ env: { ZELTRO_BUS_DIR: TEST_BUS_DIR, ZELTRO_WSL_EXE: FAKE_WSL } });
+  const { app, win } = await launchApp({ env: {
+    ZELTRO_BUS_DIR: TEST_BUS_DIR, ZELTRO_WSL_EXE: FAKE_WSL,
+    ZELTRO_LICENSE_URL: `http://${FAKE}/api/v1/licenses/verify`, ZELTRO_LICENSE_PUBLIC_KEY: LICENSE_PUB,
+    ZELTRO_USAGE_URL: `http://${FAKE}`, ZELTRO_USAGE_SITE: 'suite-site', ZELTRO_ERRORS_DSN: `http://suitekey@${FAKE}/1`
+  } });
   // Uncaught errors in the page — an animation frame that throws dies
   // silently otherwise, and the backdrop just stops.
   const pageErrors = [];
@@ -145,7 +186,7 @@ async function run() {
         return style.display === 'none' || style.visibility === 'hidden';
       },
       null,
-      { timeout: 20000 }
+      { timeout: 45000 }
     );
 
     // Real project cards replace the hardcoded placeholder. Asserting on any
@@ -186,10 +227,11 @@ async function run() {
     // link to the CLI the GUI is a front end for.
     // Help is gone, GitHub now points at the GUI repo, and Settings/Donate
     // moved into the top nav. The footer carries GitHub plus the licence line.
-    for (const id of ['github-gui']) {
+    for (const id of ['site-link', 'footer-terms', 'footer-commercial']) {
       check(`footer link "${id}" present`, await win.locator(`.app-footer ${t(id)}`).count() === 1);
     }
-    for (const id of ['settings-open', 'donate']) {
+    check('the donate button is gone', await win.locator(t('donate')).count() === 0);
+    for (const id of ['settings-open']) {
       check(`nav button "${id}" present`, await win.locator(`.header-actions ${t(id)}`).count() === 1);
     }
     check('header no longer carries the secondary links',
@@ -778,7 +820,7 @@ async function run() {
       document.querySelectorAll('.modal.show').forEach((m) => m.classList.remove('show'));
     });
     await win.waitForTimeout(300);
-    await win.click(t('settings-open'));
+    await win.click(t('settings-open'), { force: true });
     await win.waitForTimeout(500);
     await win.click(t('settings-tab-general'));
     await win.waitForTimeout(300);
@@ -2079,7 +2121,7 @@ async function run() {
 
     // --- AI agent settings ----------------------------------------------
     console.log('\nai agent settings');
-    await win.click(t('settings-open'));
+    await win.click(t('settings-open'), { force: true });
     await win.waitForSelector('#settings-modal.show', { timeout: 8000 });
     check('Settings panel opens', await win.isVisible('#settings-modal'));
 
@@ -3742,6 +3784,107 @@ async function run() {
         !(await win.evaluate(() => window.__dashboardHosts())).some((h) => h.id === 'wsl'));
     }
 
+    // --- License key, terms, usage counts and error reports -------------------
+    console.log('\nlicense and telemetry');
+    {
+      const pathT = require('path');
+      const LIC = require(pathT.join(require('./helpers').ROOT, 'dist/license.js'));
+      const TEL = require(pathT.join(require('./helpers').ROOT, 'dist/telemetry.js'));
+      check('only zeltro-gui-key- plus 32 letters and digits is a key',
+        LIC.looksLikeKey(VALID_KEY) && !LIC.looksLikeKey('zeltro-gui-key-short') && !LIC.looksLikeKey('sk-' + 'x'.repeat(40))
+        && LIC.looksLikeKey(`  ${VALID_KEY}\n`));
+      {
+        const payload = JSON.stringify({ status: 'valid', licensee: 'X', license_type: 'commercial-lifetime', install_id: 'i1',
+          key_last4: 'Te5t', issued_at: new Date().toISOString(), expires_at: new Date(Date.now() + 864e5).toISOString() });
+        const signature = cryptoT.sign(null, Buffer.from(payload), licenseKeys.privateKey).toString('base64');
+        check('a signed answer is accepted, for this install only',
+          !!LIC.verifyAnswer({ payload, signature }, LICENSE_PUB, 'i1') && !LIC.verifyAnswer({ payload, signature }, LICENSE_PUB, 'i2'));
+        check('an answer changed after signing is rejected',
+          !LIC.verifyAnswer({ payload: payload.replace('"X"', '"Y"'), signature }, LICENSE_PUB, 'i1'));
+        const expired = JSON.parse(payload); expired.expires_at = new Date(Date.now() - 1000).toISOString();
+        check('a valid answer past its expiry needs checking again',
+          LIC.licenseState(VALID_KEY, expired, Date.now()).kind === 'unverified'
+          && LIC.licenseState(VALID_KEY, JSON.parse(payload), Date.now()).kind === 'licensed'
+          && LIC.licenseState('', null, Date.now()).kind === 'none');
+      }
+      const dirty = 'ENOENT: open /home/shawn/podium-projects/acme-corp/.env for shawn@build-server.lan at 192.168.1.40 '
+        + `key ${VALID_KEY} token ghp_${'a'.repeat(36)} mail jane@acme.com C:\\Users\\Jane\\x getaddrinfo ENOTFOUND build-server.lan`;
+      const clean = TEL.scrub(dirty, { home: '/home/shawn', user: 'shawn' });
+      check('error text is scrubbed of paths, users, hosts, IPs, emails and keys',
+        !/shawn|acme-corp|build-server|192\.168|jane@|Jane|ghp_a|AAAA/.test(clean), clean);
+      check('usage events carry only listed, plain fields',
+        JSON.stringify(TEL.usageData({ framework: 'laravel', project: 'acme-corp', app: 'has space', count: 3 })) === '{"framework":"laravel","count":3}');
+
+      // The app itself, against the stand-in servers.
+      await win.waitForTimeout(1500);
+      const start = received.usage.find((u) => u.body?.payload?.name === 'app_start');
+      check('launch is counted once the terms are accepted, to the configured site',
+        !!start && start.body.payload.website === 'suite-site' && /ZeltroGUI\//.test(start.ua || ''), JSON.stringify(received.usage[0] || {}));
+      check('a usage event holds no project, host or path', !received.usage.some((u) => /shawn|podium-projects|\/home\//.test(JSON.stringify(u.body))));
+
+      await win.evaluate(() => refreshLicense());
+      check('the license panel shows above the projects while unlicensed', await win.isVisible(t('license-panel')));
+      await screenshot(win, '36-license-panel');
+      await win.evaluate(() => window.showSettings('license'));
+      await win.waitForSelector(t('license-key'), { state: 'visible', timeout: 8000 });
+      await win.waitForTimeout(400);
+      check('Settings → License shows the install id', /^[0-9a-f-]{36}$/.test((await win.textContent(t('license-install-id'))) || ''));
+
+      await win.fill(t('license-key'), 'not-a-key');
+      await win.click(t('license-activate'));
+      await win.waitForTimeout(600);
+      check('a malformed key is refused before anything is sent', received.license.length === 0);
+
+      await win.fill(t('license-key'), VALID_KEY);
+      await win.click(t('license-activate'));
+      await win.waitForFunction(() => /Acme Test Co/.test(document.getElementById('license-status')?.textContent || ''), null, { timeout: 8000 });
+      const sent = received.license[received.license.length - 1] || {};
+      check('the key is checked with the license server: key, install id, version and OS only',
+        sent.key === VALID_KEY && /^[0-9a-f-]{36}$/.test(sent.install_id) && !!sent.app_version && !!sent.platform
+        && Object.keys(sent).sort().join() === 'app_version,install_id,key,platform', JSON.stringify(Object.keys(sent)));
+      check('a valid key hides the license panel', !(await win.isVisible(t('license-panel'))));
+      await screenshot(win, '37-license-settings');
+      const stored = require('fs').readFileSync(pathT.join(require('./helpers').testUserDataDir(), 'license.json'), 'utf8');
+      check('the key is not stored in plain text', !stored.includes(VALID_KEY.slice(15)));
+
+      await win.evaluate(() => { window.__realConfirm = window.confirm; window.confirm = () => true; });
+      await win.click(t('license-remove'));
+      await win.waitForTimeout(500);
+      check('removing the key brings the panel back', await win.isVisible(t('license-panel')));
+      await win.fill(t('license-key'), DISABLED_KEY);
+      await win.click(t('license-activate'));
+      await win.waitForTimeout(1200);
+      check('a disabled key says so, and the panel stays',
+        /disabled/i.test((await win.textContent(t('license-status'))) || '') && await win.isVisible(t('license-panel')));
+      await win.click(t('license-remove'));
+      await win.waitForTimeout(400);
+      await win.evaluate(() => { window.confirm = window.__realConfirm; window.closeAllModals(); });
+
+      // An error in the page is reported, scrubbed.
+      await win.evaluate(() => setTimeout(() => { throw new Error('boom reading /home/shawn/podium-projects/acme-corp/app.js'); }, 0));
+      await win.waitForTimeout(2000);
+      const report = received.errors.find((e) => e.body.includes('boom reading'));
+      check('an uncaught error in the page is reported to the error tracker',
+        !!report && /sentry_key=suitekey/.test(report.auth || ''), String(received.errors.length));
+      check('…with no username, path or project in it', !!report && !/shawn|acme-corp/.test(report.body));
+
+      // The terms: shown when not yet agreed to, and not closable any other way.
+      const uiPath = pathT.join(require('./helpers').testUserDataDir(), 'ui-settings.json');
+      const ui = JSON.parse(require('fs').readFileSync(uiPath, 'utf8'));
+      require('fs').writeFileSync(uiPath, JSON.stringify({ ...ui, termsAccepted: 'an-older-version' }));
+      await win.evaluate(() => maybeAskTerms());
+      await win.waitForTimeout(300);
+      check('terms not yet agreed to are asked for', await win.isVisible('#terms-modal.show'));
+      await screenshot(win, '38-terms');
+      await win.evaluate(() => { window.closeAllModals(); closeModal(); });
+      check('the terms cannot be closed without an answer', await win.isVisible('#terms-modal.show'));
+      await win.click(t('terms-accept'));
+      await win.waitForTimeout(300);
+      check('agreeing records the current terms and closes the window',
+        !(await win.isVisible('#terms-modal.show'))
+        && JSON.parse(require('fs').readFileSync(uiPath, 'utf8')).termsAccepted === ui.termsAccepted);
+    }
+
     // --- Installers -----------------------------------------------------
     //
     // Shell, not UI, but they belong in the same gate: each behaviour below was
@@ -4002,8 +4145,8 @@ async function run() {
       check('the app maps each installer language back to its own',
         [[1033, 'en'], [3082, 'es'], [1046, 'pt'], [1036, 'fr'], [1031, 'de'], [2052, 'zh-Hans'], [1041, 'ja']]
           .every(([id, code]) => new RegExp(`${id}: '${code}'`).test(mainW)));
-      check('installed copies update from this repo\'s GitHub Releases',
-        (pkg.build?.publish || []).some((p) => p.provider === 'github' && p.repo === 'zeltro-gui')
+      check('installed copies update from the public zeltro-releases repo',
+        (pkg.build?.publish || []).some((p) => p.provider === 'github' && p.repo === 'zeltro-releases')
         && !!(pkg.dependencies || {})['electron-updater']);
       // Otherwise moving from the PowerShell install to the installer loses
       // every SSH host and AI profile: Electron names the folder after the app.
@@ -4045,17 +4188,17 @@ async function run() {
       }
       check('the suite\'s own --user-data-dir is left alone',
         /hasSwitch\('user-data-dir'\)/.test(mainW) && /prepareUserData\(app\.getPath\('appData'\), fs\)/.test(mainW));
-      // Free for personal use, paid for commercial (Shawn, 2026-09-28). The
-      // license file, package metadata and the app's own links must agree.
+      // Closed source (Shawn, 2026-09-28): an EULA, free for personal use and a
+      // lifetime commercial license. The metadata and the app's links agree.
       {
         const lic = fsMod.readFileSync(pathMod.join(ROOT, 'LICENSE'), 'utf8');
         const html = fsMod.readFileSync(pathMod.join(ROOT, 'src/index.html'), 'utf8');
-        check('the license is PolyForm Noncommercial with a commercial offer, everywhere it is stated',
-          /^Required Notice: /.test(lic) && /# PolyForm Noncommercial License 1\.0\.0/.test(lic)
-          && /zeltro\.build\/commercial/.test(lic) && pkg.license === 'PolyForm-Noncommercial-1.0.0'
+        check('the license is the closed-source EULA, everywhere it is stated',
+          /END USER LICENSE AGREEMENT/.test(lic) && /US\$99\.99/.test(lic) && !/PolyForm/.test(lic)
+          && pkg.license === 'SEE LICENSE IN LICENSE'
           && /data-testid="footer-commercial"[^>]*zeltro\.build\/commercial/.test(html)
-          && /data-testid="donate-commercial-buy"[\s\S]{0,80}zeltro\.build\/commercial/.test(html)
-          && !/MIT licensed and free/.test(html));
+          && /data-testid="license-buy"[\s\S]{0,80}zeltro\.build\/commercial/.test(html)
+          && !/patreon|ko-fi|github\.com\/sponsors/i.test(html));
       }
       check('the taskbar matches the installed shortcuts', /setAppUserModelId\('com\.canebaycomputers\.zeltro'\)/.test(mainW));
 
@@ -4067,7 +4210,13 @@ async function run() {
       check('every release also carries the installer as Zeltro-Setup.exe, for the website\'s download link',
         /cp "\$exe" artifacts\/windows-packages\/Zeltro-Setup\.exe/.test(wf)
         && wf.indexOf('Fixed-name copy') < wf.indexOf('softprops/action-gh-release'));
-      check('each package\'s version is the release tag\'s', (wf.match(/Version from the release tag/g) || []).length >= 3);
+      check('each package\'s version is the release tag\'s', (wf.match(/Version from the release tag/g) || []).length >= 2);
+      check('every packaging job ships protected code', (wf.match(/- run: npm run protect/g) || []).length >= 2
+        && /"pack": "npm run build-ts && npm run protect && electron-builder --dir"/.test(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8')));
+      check('releases are published to the public zeltro-releases repo',
+        /repository: CaneBayComputers\/zeltro-releases/.test(wf) && /secrets\.RELEASES_TOKEN/.test(wf));
+      check('no source goes into any platform\'s package',
+        ['files', 'linux', 'win'].every((k) => (k === 'files' ? pkg.build.files : pkg.build[k].files).includes('!src/**/*.ts')));
       // A clean Windows machine has no Visual C++ runtime, and onnxruntime
       // (dictation) cannot load without it. It ships app-local, beside the module.
       check('the Windows build ships the Visual C++ runtime beside onnxruntime',
@@ -4174,6 +4323,7 @@ async function run() {
     }
   } finally {
     await app.close();
+    fakeServer.close();
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

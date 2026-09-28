@@ -1,6 +1,11 @@
 import { CLI_BIN, PRODUCT, CLI_CONFIG_DIR } from './branding';
 import { t, setLanguage, getLanguage, isLanguage, matchLanguage, intlLocale, LANGUAGES } from './i18n';
 import { prepareUserData } from './userdata';
+import { loadServices, Services } from './services';
+import {
+  looksLikeKey, normaliseKey, verifyAnswer, licenseState, dueForCheck, SignedAnswer, LicenseState
+} from './license';
+import { scrub, errorEnvelope, parseDsn, usageEvent, ErrorInfo, ReportContext } from './telemetry';
 import {
   WSL_HOST_ID, DEFAULT_DISTRO, CLI_INSTALLER_URL, WslHostRecord, WslFiles, WslStreamDecoder,
   wslExe, wslArgs, shq, stripAnsi, decodeWslOutput, distroListed, linuxUserName, windowsBuild,
@@ -636,8 +641,11 @@ function buildAppMenu(): void {
       submenu: [
         { label: L('about'), click: () => { mainWindow?.webContents.executeJavaScript('openAboutModal()'); } },
         { type: 'separator' },
-        { label: 'Patreon', click: () => { shell.openExternal('https://patreon.com/canebaycomputers'); } },
-        { label: L('donate'), click: () => { shell.openExternal('https://zeltro.build/donate'); } }
+        { label: L('buyLicense'), click: () => { shell.openExternal(COMMERCIAL_URL); } },
+        { label: L('enterKey'), click: () => { mainWindow?.webContents.executeJavaScript("showSettings('license')"); } },
+        { type: 'separator' },
+        { label: L('terms'), click: () => { shell.openExternal(TERMS_URL); } },
+        { label: L('privacy'), click: () => { shell.openExternal(PRIVACY_URL); } }
       ]
     }
   ];
@@ -679,7 +687,11 @@ function buildAppMenu(): void {
 // has to be known before either page paints. `chosen` records that someone
 // actually picked it, so the first-run question is asked exactly once.
 
-interface UiSettings { language?: string; languageChosen?: boolean; agentLanguage?: boolean; }
+interface UiSettings {
+  language?: string; languageChosen?: boolean; agentLanguage?: boolean;
+  /** Which version of the terms was accepted; asked again when TERMS_VERSION moves. */
+  termsAccepted?: string;
+}
 
 function uiSettingsPath(): string {
   return path.join(app.getPath('userData'), 'ui-settings.json');
@@ -2325,7 +2337,7 @@ ipcMain.handle('get-cli-version', async (): Promise<string> => {
 // Electron returns *its* version instead, so the lock-step check compared
 // "1.0.0-beta.1" against "28.3.3" and showed a mismatch banner permanently.
 // package.json is the single source of truth for the version, so read it.
-ipcMain.handle('get-gui-version', async (): Promise<string> => {
+function appVersion(): string {
   try {
     const pkgPath = path.join(__dirname, '..', 'package.json');
     const version = JSON.parse(fs.readFileSync(pkgPath, 'utf8')).version;
@@ -2334,7 +2346,9 @@ ipcMain.handle('get-gui-version', async (): Promise<string> => {
     // Packaged builds resolve it fine through Electron.
   }
   return app.getVersion();
-});
+}
+
+ipcMain.handle('get-gui-version', async (): Promise<string> => appVersion());
 
 ipcMain.handle('get-projects-dir', async (): Promise<string> => getProjectsDir());
 
@@ -4056,6 +4070,217 @@ function disposeExecutors(): void {
   executors.forEach((e) => e.dispose());
   executors.clear();
 }
+
+// ---------------------------------------------------------------------------
+// Terms, license key, usage counts and error reports
+//
+// Zeltro GUI is closed source (Shawn, 2026-09-28): free for personal use, and a
+// lifetime commercial license (US$99.99, per business) for commercial use. The
+// terms are accepted on first run and include sending anonymous usage counts
+// and scrubbed error reports — required, not a setting. Declining quits.
+// Nothing is sent before they are accepted.
+// ---------------------------------------------------------------------------
+
+const TERMS_VERSION = '2026-09-28';
+const COMMERCIAL_URL = 'https://zeltro.build/commercial';
+const TERMS_URL = 'https://zeltro.build/terms';
+const PRIVACY_URL = 'https://zeltro.build/privacy';
+
+function services(): Services {
+  return loadServices(app.getPath('userData'));
+}
+
+// A random id for this install, made once. It ties usage counts and error
+// reports from one install together, and lets the license server see how many
+// installs a key is on. It says nothing about who or where.
+function installId(): string {
+  const file = path.join(app.getPath('userData'), 'install-id');
+  try {
+    const id = fs.readFileSync(file, 'utf8').trim();
+    if (/^[0-9a-f-]{36}$/.test(id)) return id;
+  } catch { /* first run */ }
+  const id = crypto.randomUUID();
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, id); } catch { /* read-only */ }
+  return id;
+}
+
+function termsAccepted(): boolean {
+  return readUiSettings().termsAccepted === TERMS_VERSION;
+}
+
+ipcMain.handle('terms-state', async () => ({
+  accepted: termsAccepted(), version: TERMS_VERSION, termsUrl: TERMS_URL, privacyUrl: PRIVACY_URL
+}));
+
+ipcMain.handle('terms-accept', async () => {
+  writeUiSettings({ termsAccepted: TERMS_VERSION });
+  return { accepted: true };
+});
+
+ipcMain.handle('terms-decline', async () => {
+  app.quit();
+});
+
+// --- Sending -------------------------------------------------------------------
+
+function postJson(url: string, body: string, headers: Record<string, string> = {}, timeoutMs = 10000):
+    Promise<{ status: number; body: string }> {
+  return new Promise((resolve) => {
+    let u: URL;
+    try { u = new URL(url); } catch { resolve({ status: 0, body: '' }); return; }
+    const mod = u.protocol === 'https:' ? https : http;
+    const req = mod.request(u, {
+      method: 'POST', timeout: timeoutMs,
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), ...headers }
+    }, (res) => {
+      let data = '';
+      res.on('data', (d) => { data += d; });
+      res.on('end', () => resolve({ status: res.statusCode || 0, body: data }));
+    });
+    req.on('error', () => resolve({ status: 0, body: '' }));
+    req.on('timeout', () => { req.destroy(); resolve({ status: 0, body: '' }); });
+    req.end(body);
+  });
+}
+
+function reportContext(): ReportContext {
+  return {
+    installId: installId(),
+    release: appVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    osVersion: os.release(),
+    language: getLanguage()
+  };
+}
+
+const scrubOpts = () => ({ home: os.homedir(), user: os.userInfo().username });
+
+// Errors are deduplicated per session: one broken poll must not send a report
+// every ten seconds.
+const reportedErrors = new Set<string>();
+
+async function reportError(err: ErrorInfo): Promise<void> {
+  if (!termsAccepted()) return;
+  const dsn = parseDsn(services().errorsDsn);
+  if (!dsn) return;
+  const key = `${err.process}:${err.type}:${String(err.message).slice(0, 200)}`;
+  if (reportedErrors.has(key) || reportedErrors.size > 200) return;
+  reportedErrors.add(key);
+  await postJson(dsn.endpoint, errorEnvelope(err, reportContext(), scrubOpts()), {
+    'Content-Type': 'application/x-sentry-envelope',
+    'X-Sentry-Auth': `Sentry sentry_version=7, sentry_key=${dsn.key}, sentry_client=zeltro-gui/${appVersion()}`
+  });
+}
+
+async function reportUsage(name: string, data: Record<string, unknown> = {}): Promise<void> {
+  if (!termsAccepted()) return;
+  const s = services();
+  if (!s.usageUrl || !s.usageSite) return;
+  const body = usageEvent(name, data, s.usageSite, reportContext());
+  if (!body) return;
+  // Umami reads the OS from the user agent; nothing else about the machine.
+  const ua = `Mozilla/5.0 (${process.platform === 'win32' ? 'Windows NT 10.0; Win64; x64'
+    : process.platform === 'darwin' ? 'Macintosh; Intel Mac OS X 10_15_7' : 'X11; Linux x86_64'}) ZeltroGUI/${appVersion()}`;
+  await postJson(`${s.usageUrl.replace(/\/$/, '')}/api/send`, JSON.stringify(body), { 'User-Agent': ua });
+}
+
+process.on('uncaughtException', (error) => {
+  debugLog('Uncaught exception', { error: scrub(String(error?.stack || error), scrubOpts()) });
+  void reportError({ type: error?.name || 'Error', message: error?.message || String(error), stack: error?.stack, process: 'main' });
+});
+process.on('unhandledRejection', (reason: any) => {
+  void reportError({ type: reason?.name || 'UnhandledRejection', message: reason?.message || String(reason),
+    stack: reason?.stack, process: 'main' });
+});
+
+ipcMain.on('telemetry-error', (_event, err: Partial<ErrorInfo>) => {
+  void reportError({ type: String(err?.type || 'Error'), message: String(err?.message || ''),
+    stack: typeof err?.stack === 'string' ? err.stack : undefined, process: 'renderer' });
+});
+
+ipcMain.on('telemetry-event', (_event, name: string, data: Record<string, unknown>) => {
+  void reportUsage(String(name), data && typeof data === 'object' ? data : {});
+});
+
+// --- License key -----------------------------------------------------------------
+
+interface LicenseStore { key?: string; answer?: SignedAnswer; checkedAt?: number; }
+
+function licensePath(): string {
+  return path.join(app.getPath('userData'), 'license.json');
+}
+
+function readLicenseStore(): LicenseStore {
+  try { return JSON.parse(fs.readFileSync(licensePath(), 'utf8')) || {}; } catch { return {}; }
+}
+
+function writeLicenseStore(store: LicenseStore | null): void {
+  if (!store) { fs.rmSync(licensePath(), { force: true }); return; }
+  fs.mkdirSync(path.dirname(licensePath()), { recursive: true });
+  fs.writeFileSync(licensePath(), JSON.stringify(store, null, 2), { mode: 0o600 });
+}
+
+function storedKey(store: LicenseStore): string {
+  return store.key ? decryptSecret(store.key) : '';
+}
+
+function currentLicense(): LicenseState {
+  const store = readLicenseStore();
+  const payload = verifyAnswer(store.answer, services().licensePublicKey, installId());
+  return licenseState(storedKey(store), payload, Date.now());
+}
+
+// Ask the server about a key. Only a signed answer is kept: an unreachable
+// server, or one that answers without the right signature, changes nothing.
+async function checkLicense(key: string): Promise<{ ok: boolean; reason?: 'offline' | 'unconfigured' | 'unsigned' }> {
+  const s = services();
+  if (!s.licenseUrl || !s.licensePublicKey) return { ok: false, reason: 'unconfigured' };
+  const res = await postJson(s.licenseUrl, JSON.stringify({
+    key, install_id: installId(), app_version: appVersion(), platform: process.platform
+  }), { Accept: 'application/json' });
+  if (res.status !== 200) return { ok: false, reason: 'offline' };
+  let answer: SignedAnswer | null = null;
+  try { answer = JSON.parse(res.body); } catch { /* not JSON */ }
+  if (!verifyAnswer(answer, s.licensePublicKey, installId())) return { ok: false, reason: 'unsigned' };
+  writeLicenseStore({ ...readLicenseStore(), key: encryptSecret(key), answer: answer!, checkedAt: Date.now() });
+  return { ok: true };
+}
+
+ipcMain.handle('license-state', async () => ({ ...currentLicense(), buyUrl: COMMERCIAL_URL, installId: installId() }));
+
+ipcMain.handle('license-activate', async (_event, input: string) => {
+  const key = normaliseKey(input);
+  if (!looksLikeKey(key)) return { ok: false, error: t('sys.license.badFormat') };
+  const checked = await checkLicense(key);
+  if (!checked.ok) {
+    return { ok: false, error: checked.reason === 'unconfigured' ? t('sys.license.unconfigured')
+      : checked.reason === 'unsigned' ? t('sys.license.unsigned') : t('sys.license.offline') };
+  }
+  const state = currentLicense();
+  if (state.kind === 'licensed') void reportUsage('license_activated', { licensed: true });
+  return { ok: state.kind === 'licensed', state,
+    error: state.kind === 'disabled' ? t('sys.license.disabled') : state.kind === 'invalid' ? t('sys.license.invalid') : '' };
+});
+
+ipcMain.handle('license-remove', async () => {
+  writeLicenseStore(null);
+  return currentLicense();
+});
+
+// About weekly, and at launch when due. A disabled key stops working at its
+// next check; an offline machine keeps its last answer until that expires.
+async function recheckLicense(): Promise<void> {
+  const store = readLicenseStore();
+  const key = storedKey(store);
+  if (!key || !dueForCheck(store.checkedAt || 0, Date.now())) return;
+  await checkLicense(key);
+}
+
+app.whenReady().then(() => {
+  setTimeout(() => { void recheckLicense(); }, 15000);
+  setInterval(() => { void recheckLicense(); }, 6 * 60 * 60 * 1000);
+});
 
 // Run a zeltro command on a named host. `local` is the local install.
 ipcMain.handle('execute-zeltro-on', async (

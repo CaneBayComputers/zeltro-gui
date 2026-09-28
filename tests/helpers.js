@@ -42,7 +42,11 @@ async function launchApp(options = {}) {
   // that window removes this file itself.
   const uiSettings = path.join(TEST_USER_DATA, 'ui-settings.json');
   if (!fs.existsSync(uiSettings) && !options.firstRun) {
-    fs.writeFileSync(uiSettings, JSON.stringify({ language: 'en', languageChosen: true }));
+    // The terms too: they open over everything until agreed to. The version is
+    // read from main.ts so a new terms version cannot silently block the suite.
+    const terms = (fs.readFileSync(path.join(ROOT, 'src', 'main.ts'), 'utf8')
+      .match(/const TERMS_VERSION = '([^']+)'/) || [])[1];
+    fs.writeFileSync(uiSettings, JSON.stringify({ language: 'en', languageChosen: true, termsAccepted: terms }));
   }
   const app = await electron.launch({
     // --no-focus so a test run does not steal the keyboard from whoever is at

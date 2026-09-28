@@ -412,13 +412,31 @@ changed and why it is safe — the commit list is already on the PR page.
 - **`gh api .../branches/master/protection` returns 404 here.** That endpoint is
   for *classic* protection; this repo uses a **ruleset**. A 404 there does not
   mean unprotected.
-- **This repo is PolyForm Noncommercial 1.0.0, with a paid commercial license**
-  (decided by Shawn 2026-09-28): free for personal and noncommercial use, and
-  US$49 per business per year for commercial use, sold at
-  zeltro.build/commercial. It was MIT from 2026-08-03 until then, and releases
-  up to 1.0.0-beta.2 stay MIT. zeltro-cli is still MIT. `LICENSE` opens with the
-  `Required Notice:` line and the commercial terms; `package.json` says
-  `PolyForm-Noncommercial-1.0.0`. It is honor-system: nothing in the app checks
-  for a license, and nothing should. `private: true` stays in package.json:
-  that blocks an accidental `npm publish` of a desktop app and has nothing to
-  do with the licence.
+- **Closed source (Shawn, 2026-09-28).** This repo is private, and `LICENSE` is
+  a proprietary EULA: free for personal use, and a Lifetime Commercial License
+  (US$99.99 once, per business) for commercial use. `package.json` says
+  `SEE LICENSE IN LICENSE`. Releases up to 1.0.0-beta.2 were MIT; zeltro-cli
+  stays MIT.
+  - **Public downloads** live in `CaneBayComputers/zeltro-releases` (binaries,
+    release notes and user installers only). CI publishes there, and
+    electron-updater reads from there.
+  - **Never ship source.** `npm run protect` runs in every packaging script:
+    obfuscation for all code, plus V8 bytecode (bytenode) for the main process.
+    Each platform's `files` list repeats the source exclusions, because a
+    platform list replaces the top-level one. Add a new main-process module
+    to `MAIN_PROCESS` in `scripts/protect.js`.
+  - **License keys** (`src/license.ts`): `zeltro-gui-key-` + 32 characters,
+    checked against the license server (CaneBayComputers/zeltro-license) and
+    trusted offline through its Ed25519-signed answer. Honor system: an
+    unlicensed copy loses nothing except the license panel above the projects,
+    which Shawn wants always visible until licensed.
+  - **Terms, telemetry and error reports** (`src/telemetry.ts`, main.ts): the
+    terms are agreed on first run and include usage counts and error reports,
+    required and not a setting. Nothing is sent before agreement. Everything
+    passes `scrub()`, and usage fields are an allowlist. Addresses come from
+    `src/services.ts` (empty until production, overridable by env or
+    `services.json` in the settings folder).
+  - **Production requirement:** nginx in front of Umami, Bugsink and the
+    license server must not log client IPs. /privacy promises it.
+  - `private: true` stays in package.json. It blocks an accidental
+    `npm publish` and has nothing to do with the licence.

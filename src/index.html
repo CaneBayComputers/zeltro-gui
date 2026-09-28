@@ -38,7 +38,7 @@
                     </div>
                     <span id="debug-indicator" class="debug-indicator" data-i18n="page.debugIndicator" style="display: none;">DEBUG MODE - F5 to refresh</span>
                 </div>
-                <!-- Actions only. Help/Patreon/Donate live in the footer so the
+                <!-- Actions only. Help and the license links live in the footer so the
                      header carries just the things you actually do. -->
                 <!-- Icons, with the words in title and aria-label. Create with
                      AI keeps its label: it is the flagship, and the one thing
@@ -50,7 +50,6 @@
                     <button class="icon-btn icon-lg icon-primary" data-icon="plus" onclick="createNewProject()" data-testid="new-project" title="New project" aria-label="New project" data-i18n-title="page.header.newProject" data-i18n-aria-label="page.header.newProject"></button>
                     <button class="icon-btn icon-lg icon-primary" data-icon="clone" onclick="cloneProject()" data-testid="clone-project" title="Clone a repository" aria-label="Clone a repository" data-i18n-title="page.header.cloneRepo" data-i18n-aria-label="page.header.cloneRepo"></button>
                     <button class="icon-btn icon-lg" data-icon="settings" onclick="showSettings('appearance')" data-testid="settings-open" title="Settings" aria-label="Settings" data-i18n-title="common.settings" data-i18n-aria-label="common.settings"></button>
-                    <button class="icon-btn icon-lg icon-danger" data-icon="heart" onclick="showDonateModal()" data-testid="donate" title="Support Zeltro" aria-label="Support Zeltro" data-i18n-title="page.header.support" data-i18n-aria-label="page.header.support"></button>
                 </div>
             </div>
         </header>
@@ -65,6 +64,17 @@
         -->
         <main class="main-content workspace-layout">
             <aside class="project-sidebar" data-testid="project-sidebar">
+                <!-- Free for personal use; shown until a valid commercial key is in
+                     (Shawn: always visible until licensed, no dismiss). -->
+                <div id="license-panel" class="license-panel" data-testid="license-panel" style="display: none;">
+                    <p data-i18n="license.panel.text">Free for personal use. Using Zeltro for work? A lifetime commercial license is US$99.99.</p>
+                    <div class="license-panel-actions">
+                        <button class="btn btn-primary btn-small" data-testid="license-buy"
+                                onclick="openUrl('https://zeltro.build/commercial')" data-i18n="license.panel.buy">Buy a license</button>
+                        <button class="btn btn-secondary btn-small" data-testid="license-enter"
+                                onclick="showSettings('license')" data-i18n="license.panel.enterKey">Enter key</button>
+                    </div>
+                </div>
                 <div id="project-filters" class="project-filters" data-testid="project-filters"></div>
 
                 <div id="projects-grid" data-testid="projects-grid" class="project-list">
@@ -74,15 +84,15 @@
                 <!-- Secondary links -->
                 <footer class="app-footer">
                     <div class="footer-links">
-                        <button class="icon-btn" onclick="openUrl('https://github.com/CaneBayComputers/zeltro-gui')" data-testid="github-gui" title="Zeltro GUI on GitHub" aria-label="Zeltro GUI on GitHub" data-i18n-title="page.footer.githubGui" data-i18n-aria-label="page.footer.githubGui"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></button>
+                        <button class="icon-btn" onclick="openUrl('https://zeltro.build')" data-testid="site-link" title="zeltro.build" aria-label="zeltro.build"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.3"/><path d="M1.7 8h12.6M8 1.7c1.8 1.9 2.7 4 2.7 6.3S9.8 12.4 8 14.3M8 1.7C6.2 3.6 5.3 5.7 5.3 8s.9 4.4 2.7 6.3"/></svg></button>
                         <button class="icon-btn" onclick="showUpdates()"
                                 data-testid="updates-open" title="Check for updates" aria-label="Check for updates" data-i18n-title="page.footer.checkUpdates" data-i18n-aria-label="page.footer.checkUpdates"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M8 1.5 3.5 6h2.6v4.2h3.8V6h2.6L8 1.5Z"/><path d="M3 12.5h10v1.6H3v-1.6Z"/></svg><span
                                 id="update-badge" class="update-badge" data-testid="update-badge"
                                 style="display: none;"></span></button>
                         <p class="footer-note">
-                            <a href="#" data-testid="footer-license" data-i18n="page.footer.license" onclick="event.preventDefault(); openUrl('https://github.com/CaneBayComputers/zeltro-gui/blob/master/LICENSE')">License</a>
+                            <a href="#" data-testid="footer-terms" data-i18n="page.footer.terms" onclick="event.preventDefault(); openUrl('https://zeltro.build/terms')">Terms</a>
                             &nbsp;·&nbsp;
-                            <a href="#" data-testid="footer-commercial" data-i18n="page.footer.commercial" onclick="event.preventDefault(); openUrl('https://zeltro.build/commercial')">Commercial use</a>
+                            <a href="#" data-testid="footer-commercial" data-i18n="page.footer.commercial" onclick="event.preventDefault(); openUrl('https://zeltro.build/commercial')">Commercial license</a>
                             &nbsp;·&nbsp; © Shawn Welch
                         </p>
                     </div>
@@ -340,34 +350,6 @@
             (ensure_ai_agent_installed: npm -g for codex/gemini, curl installers
             for claude/aider), so saving here can take a while and streams.
         -->
-        <div id="donate-modal" class="modal">
-            <div class="modal-content" style="max-width: 460px;">
-                <div class="modal-header">
-                    <h3 data-i18n="page.donate.title">💳 Support Zeltro</h3>
-                    <button class="modal-close" onclick="closeModal()">&times;</button>
-                </div>
-                <div class="modal-body">
-                    <p class="stage-intro" data-i18n="page.donate.intro">Zeltro is free for personal use. If it saves you time, any of these help.</p>
-                    <div class="donate-links">
-                        <button class="btn btn-secondary" data-testid="donate-patreon"
-                                onclick="openUrl('https://patreon.com/canebaycomputers')">❤️ Patreon</button>
-                        <button class="btn btn-secondary" data-testid="donate-kofi"
-                                onclick="openUrl('https://ko-fi.com/canebaycomputers')">☕ Ko-fi</button>
-                        <button class="btn btn-secondary" data-testid="donate-sponsors"
-                                onclick="openUrl('https://github.com/sponsors/shrimpwagon')">🐙 GitHub Sponsors</button>
-                        <button class="btn btn-secondary" data-testid="donate-valorpay" data-i18n="page.donate.creditCard"
-                                onclick="openUrl('https://donate.zeltro.build')">💳 Credit card</button>
-                    </div>
-                    <!-- The license's commercial terms (LICENSE): businesses, and paid work, buy one. -->
-                    <div class="donate-commercial" data-testid="donate-commercial">
-                        <p data-i18n="page.donate.commercial">Using Zeltro in a business, or for paid work? That needs a commercial license: US$49 per business per year.</p>
-                        <button class="btn btn-primary" data-testid="donate-commercial-buy"
-                                onclick="openUrl('https://zeltro.build/commercial')" data-i18n="page.donate.commercialBuy">Get a commercial license</button>
-                    </div>
-                </div>
-            </div>
-        </div>
-
         <div id="settings-modal" class="modal">
             <div class="modal-content">
                 <div class="modal-header">
@@ -391,6 +373,9 @@
                     <button class="settings-tab" data-settings-tab="ai"
                             data-testid="settings-tab-ai"
                             onclick="switchSettingsTab('ai')" data-i18n="page.settings.tabs.ai">🤖 AI Profiles</button>
+                    <button class="settings-tab" data-settings-tab="license"
+                            data-testid="settings-tab-license"
+                            onclick="switchSettingsTab('license')" data-i18n="page.settings.tabs.license">🔑 License</button>
                     <button class="settings-tab" data-settings-tab="github"
                             data-testid="settings-tab-github"
                             onclick="showSettings('github')"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg> GitHub</button>
@@ -635,6 +620,35 @@
                 </div>
 
                 
+
+                <div class="modal-body" data-settings-panel="license" style="display: none;">
+                    <p class="stage-intro" data-i18n="license.settings.intro">Zeltro is free for personal use. Using it for a business, or for paid work, needs a lifetime commercial license: US$99.99 once, one per business, covering everyone in it and every future version.</p>
+                    <p id="license-status" class="license-status" data-testid="license-status"></p>
+                    <div class="form-group">
+                        <label for="license-key" data-i18n="license.settings.keyLabel">License key</label>
+                        <input type="text" id="license-key" data-testid="license-key" autocomplete="off" spellcheck="false"
+                               placeholder="zeltro-gui-key-…" data-no-i18n>
+                    </div>
+                    <div class="ssh-actions">
+                        <button class="btn btn-primary btn-small" id="license-activate" data-testid="license-activate"
+                                onclick="activateLicense()" data-i18n="license.settings.activate">Activate</button>
+                        <button class="btn btn-danger btn-small" id="license-remove" data-testid="license-remove" style="display: none;"
+                                onclick="removeLicense()" data-i18n="license.settings.remove">Remove key</button>
+                        <button class="btn btn-secondary btn-small" data-testid="license-buy-settings"
+                                onclick="openUrl('https://zeltro.build/commercial')" data-i18n="license.panel.buy">Buy a license</button>
+                    </div>
+                    <div class="license-meta">
+                        <span data-i18n="license.settings.installId">Install ID</span>
+                        <code id="license-install-id" data-testid="license-install-id" data-no-i18n></code>
+                        <button class="btn btn-secondary btn-small" data-testid="license-copy-id"
+                                onclick="copyInstallId()" data-i18n="license.settings.copy">Copy</button>
+                    </div>
+                    <p class="settings-note">
+                        <a href="#" onclick="event.preventDefault(); openUrl('https://zeltro.build/terms')" data-i18n="license.settings.terms">Terms</a>
+                        &nbsp;·&nbsp;
+                        <a href="#" onclick="event.preventDefault(); openUrl('https://zeltro.build/privacy')" data-i18n="license.settings.privacy">Privacy</a>
+                    </p>
+                </div>
 
                 <div class="modal-body" data-settings-panel="ai" style="display: none;">
                     <div id="ai-profiles-view">
@@ -942,6 +956,33 @@
                     </div>
                 </div>
                 <div class="form-actions" id="gui-dialog-buttons"></div>
+            </div>
+        </div>
+
+        <!-- First run, and whenever the terms change: agree or quit. Usage
+             counts and error reports are part of the terms, not a setting. -->
+        <div id="terms-modal" class="modal" data-testid="terms-modal">
+            <div class="modal-content" style="max-width: 600px;">
+                <div class="modal-header">
+                    <h3 data-i18n="terms.title">Before you start</h3>
+                </div>
+                <div class="modal-body">
+                    <ul class="terms-points">
+                        <li data-i18n="terms.personal">Zeltro is free for personal use.</li>
+                        <li data-i18n="terms.commercial">Using it for a business, or for paid work, needs a lifetime commercial license: US$99.99 once, one per business.</li>
+                        <li data-i18n="terms.telemetry">The app sends anonymous usage counts (which features are used) and error reports, so problems get found and fixed. This is required and can't be switched off.</li>
+                        <li data-i18n="terms.never">Your code, prompts, files, project names and keys never go to Zeltro. Error reports have paths, usernames, computer names and tokens removed before they leave your computer.</li>
+                    </ul>
+                    <p class="settings-note">
+                        <a href="#" data-testid="terms-read" onclick="event.preventDefault(); openUrl('https://zeltro.build/terms')" data-i18n="terms.readTerms">Read the full terms</a>
+                        &nbsp;·&nbsp;
+                        <a href="#" onclick="event.preventDefault(); openUrl('https://zeltro.build/privacy')" data-i18n="terms.readPrivacy">Read the privacy policy</a>
+                    </p>
+                </div>
+                <div class="form-actions">
+                    <button class="btn btn-secondary" data-testid="terms-decline" onclick="declineTerms()" data-i18n="terms.quit">Quit</button>
+                    <button class="btn btn-primary" data-testid="terms-accept" onclick="acceptTerms()" data-i18n="terms.agree">I agree</button>
+                </div>
             </div>
         </div>
 
