@@ -958,17 +958,28 @@ app.on('before-quit', () => { for (const cleanup of [...liveKeyFiles]) void clea
 // Read-only on a current CLI. On an older one `ai-set --json-output` is not —
 // it rewrote the .env — but that is exactly what get-ai-agent has always run,
 // so asking changes nothing it did not already do.
+// Which hosts' CLIs understand `zeltro gui` (gui_actions). Remembered here so a
+// session is only given ZELTRO_GUI_SESSION where something will read it.
+const hostGuiActions = new Map<string, boolean>();
+
 ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => {
   const result = await executorFor(hostId).exec(['ai-set', '--json-output']);
-  const fallback = { overrides: false, installed: null as string[] | null, agent: '', bus: false };
+  const fallback = { overrides: false, installed: null as string[] | null, agent: '', bus: false,
+    gui: false, guiEventAgents: [] as string[] };
   if (result.code !== 0) return fallback;
   try {
     const parsed = JSON.parse(result.stdout);
+    const gui = Number(parsed.gui_actions) >= 1;
+    hostGuiActions.set(hostId, gui);
     return {
       overrides: parsed.session_overrides === true,
       installed: Array.isArray(parsed.installed_agents) ? parsed.installed_agents : null,
       agent: parsed.agent || '',
-      bus: Number(parsed.agent_bus) >= 1
+      bus: Number(parsed.agent_bus) >= 1,
+      gui,
+      // The agents whose own hooks report turn-done and needs-input. For the
+      // rest, the app watches the terminal instead.
+      guiEventAgents: Array.isArray(parsed.gui_event_agents) ? parsed.gui_event_agents : []
     };
   } catch {
     return fallback;
@@ -2592,6 +2603,9 @@ ipcMain.handle('pty-start-on', async (
   } catch (error) {
     return { ok: false, error: (error as Error).message };
   }
+  // How `zeltro gui` says which session asked, so a reply or a notification
+  // lands on the right terminal. Only where the CLI knows the command.
+  if (hostGuiActions.get(hostId)) launch.env.ZELTRO_GUI_SESSION = sessionId;
 
   if (hostId === 'local') {
     const started = startLocalPty(event, sessionId, cwd, command, args, launch.env, c, r);
@@ -2660,6 +2674,12 @@ interface BusSession {
 }
 
 let busSessions: BusSession[] = [];
+// Hosts with a live session. Not the same as the hosts in busSessions: with
+// project messaging off, peers.json still has to be kept fresh on them (it is
+// how `zeltro gui` knows the app is running) while listing nobody.
+let busLiveHosts: string[] = [];
+let busMessaging = true;
+let guiActionsOn = true;
 // Hosts that have been sent a peers.json, so a host whose last session ended
 // still gets one final write with the current list rather than a stale one.
 const busPublished = new Set<string>();
@@ -2748,7 +2768,7 @@ function publishPeers(): Promise<void> {
 }
 
 async function publishPeersNow(): Promise<void> {
-  const live = new Set(busSessions.map((s) => s.hostId));
+  const live = new Set([...busLiveHosts, ...busSessions.map((s) => s.hostId)]);
   const targets = new Set([...live, ...busPublished]);
   for (const hostId of targets) {
     try {
@@ -2813,15 +2833,30 @@ async function drainOutbox(hostId: string): Promise<string[]> {
 }
 
 async function pollBus(sender: Electron.WebContents): Promise<void> {
-  for (const hostId of new Set(busSessions.map((s) => s.hostId))) {
+  for (const hostId of new Set(busLiveHosts)) {
     // A slow host must not have polls pile up behind each other.
     if (busPolling.has(hostId)) continue;
     busPolling.add(hostId);
     try {
-      for (const raw of await drainOutbox(hostId)) {
-        const message = parseBusMessage(raw);
-        if (!message) { debugLog('Discarded an unreadable bus message', { hostId }); continue; }
-        if (!sender.isDestroyed()) sender.send('bus-message', { hostId, message });
+      if (busMessaging) {
+        for (const raw of await drainOutbox(hostId)) {
+          const message = parseBusMessage(raw);
+          if (!message) { debugLog('Discarded an unreadable bus message', { hostId }); continue; }
+          if (!sender.isDestroyed()) sender.send('bus-message', { hostId, message });
+        }
+      }
+      for (const raw of await drainGuiRequests(hostId)) {
+        const request = parseGuiRequest(raw);
+        if (!request) { debugLog('Discarded an unreadable gui request', { hostId }); continue; }
+        // Switched off: refused straight away, so the agent is not left waiting
+        // out its timeout for an answer nobody will give.
+        if (!guiActionsOn) {
+          // English: the agent reads it, the way it reads bus messages.
+          await writeGuiReply(hostId, { version: 1, id: request.id, status: 'refused',
+            error: 'The Zeltro app has agent requests turned off (Settings → General).' });
+          continue;
+        }
+        if (!sender.isDestroyed()) sender.send('gui-request', { hostId, request });
       }
     } catch (error) {
       debugLog('Bus poll failed', { hostId, error: (error as Error).message });
@@ -2831,15 +2866,145 @@ async function pollBus(sender: Electron.WebContents): Promise<void> {
   }
 }
 
+// --- Agents asking the app (`zeltro gui`) ---------------------------------------
+//
+// The CLI side is `zeltro gui <action>`: it drops a request in <bus>/gui/requests
+// and, for the actions that answer, waits for <bus>/gui/replies/<id>.json. The
+// same bus, on the same hosts and the same timer as project messaging, so it
+// works wherever a session runs: here, over SSH, or in WSL. What each action
+// does is up to the renderer, which owns the windows it opens.
+
+interface GuiRequest {
+  version: number;
+  id: string;
+  action: string;
+  args: Record<string, any>;
+  from: { project: string; host: string; session?: string };
+  sent_at: string;
+}
+
+function parseGuiRequest(raw: string): GuiRequest | null {
+  try {
+    const r = JSON.parse(raw);
+    if (r?.version !== 1 || typeof r.id !== 'string' || typeof r.action !== 'string') return null;
+    // The id names the reply file, so it must be a plain file name.
+    if (!/^[A-Za-z0-9._-]{1,100}$/.test(r.id)) return null;
+    if (typeof r.from?.project !== 'string') return null;
+    return { ...r, args: r.args && typeof r.args === 'object' ? r.args : {} };
+  } catch {
+    return null;
+  }
+}
+
+let guiSweepAt = 0;
+
+async function drainGuiRequests(hostId: string): Promise<string[]> {
+  // Anything left over ten minutes is from a CLI that gave up waiting, or a
+  // reply nobody collected. Swept at most once a minute per poll round.
+  const sweep = Date.now() - guiSweepAt > 60_000;
+  if (sweep) guiSweepAt = Date.now();
+
+  if (hostId === 'local') {
+    const dir = path.join(localBusDir(), 'gui');
+    if (sweep) {
+      for (const sub of ['requests', 'replies']) {
+        let names: string[] = [];
+        try { names = fs.readdirSync(path.join(dir, sub)); } catch { continue; }
+        for (const n of names) {
+          const f = path.join(dir, sub, n);
+          try { if (Date.now() - fs.statSync(f).mtimeMs > 600_000) fs.unlinkSync(f); } catch { /* gone */ }
+        }
+      }
+    }
+    let names: string[] = [];
+    try { names = fs.readdirSync(path.join(dir, 'requests')); } catch { return []; }
+    const found: string[] = [];
+    for (const name of names.filter((n) => n.endsWith('.json')).sort()) {
+      const file = path.join(dir, 'requests', name);
+      try {
+        found.push(fs.readFileSync(file, 'utf8'));
+        fs.unlinkSync(file);
+      } catch { /* taken, or gone */ }
+    }
+    return found;
+  }
+
+  const executor = executorFor(hostId) as any;
+  if (typeof executor.execRaw !== 'function') return [];
+  const result = await executor.execRaw(
+    'd="${ZELTRO_BUS_DIR:-$HOME/.zeltro/bus}/gui"; [ -d "$d/requests" ] || exit 0; '
+    + (sweep ? 'find "$d/requests" "$d/replies" -type f -mmin +10 -delete 2>/dev/null; ' : '')
+    + 'for f in "$d/requests"/*.json; do [ -f "$f" ] || continue; cat "$f" && printf \'\\036\' && rm -f "$f"; done');
+  if (result.code !== 0 || !result.stdout) return [];
+  return result.stdout.split('\x1e').map((x: string) => x.trim()).filter(Boolean);
+}
+
+interface GuiReply {
+  version: 1;
+  id: string;
+  status: 'ok' | 'declined' | 'refused' | 'error';
+  result?: Record<string, any>;
+  error?: string;
+}
+
+// Written whole and renamed into place, private from the start: a reply can
+// carry a secret the user just typed.
+async function writeGuiReply(hostId: string, reply: GuiReply): Promise<void> {
+  if (!/^[A-Za-z0-9._-]{1,100}$/.test(reply.id)) return;
+  const body = JSON.stringify(reply);
+  if (hostId === 'local') {
+    const dir = path.join(localBusDir(), 'gui', 'replies');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = path.join(dir, `.${reply.id}.${process.pid}.tmp`);
+    fs.writeFileSync(tmp, body, { mode: 0o600 });
+    fs.renameSync(tmp, path.join(dir, `${reply.id}.json`));
+    return;
+  }
+  const executor = executorFor(hostId) as any;
+  if (typeof executor.execRawWithInput !== 'function') return;
+  await executor.execRawWithInput(
+    'd="${ZELTRO_BUS_DIR:-$HOME/.zeltro/bus}/gui/replies" && umask 077 && mkdir -p "$d" '
+    + `&& cat > "$d/.${reply.id}.$$.tmp" && mv -f "$d/.${reply.id}.$$.tmp" "$d/${reply.id}.json"`,
+    body);
+}
+
+// A notification clicked while the window was in the background.
+ipcMain.handle('focus-window', async () => {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+});
+
+ipcMain.handle('gui-reply', async (_event: IpcMainInvokeEvent, hostId: string, reply: GuiReply) => {
+  try {
+    await writeGuiReply(hostId, reply);
+    return { ok: true };
+  } catch (error) {
+    debugLog('Could not write a gui reply', { hostId, error: (error as Error).message });
+    return { ok: false };
+  }
+});
+
 // The renderer says which sessions are live whenever that changes. An empty
 // list stops the timers, and one last publish tells every host there is
 // nobody left to talk to.
-ipcMain.handle('bus-set-sessions', async (event: IpcMainInvokeEvent, sessions: BusSession[] = []) => {
+//
+// `hosts` is every host with a live session; `sessions` is who is listed as a
+// peer, empty when project messaging is off. `gui` is whether agents may ask
+// the app for things.
+ipcMain.handle('bus-set-sessions', async (event: IpcMainInvokeEvent, sessions: BusSession[] = [],
+                                          options: { hosts?: string[]; messaging?: boolean; gui?: boolean } = {}) => {
   busSessions = (Array.isArray(sessions) ? sessions : [])
     .filter((s) => s && typeof s.project === 'string' && typeof s.hostId === 'string');
+  busLiveHosts = Array.isArray(options.hosts)
+    ? options.hosts.filter((h) => typeof h === 'string')
+    : [...new Set(busSessions.map((s) => s.hostId))];
+  busMessaging = options.messaging !== false;
+  guiActionsOn = options.gui !== false;
   await publishPeers();
 
-  if (busSessions.length === 0) {
+  if (busLiveHosts.length === 0) {
     if (busPollTimer) clearInterval(busPollTimer);
     if (busHeartbeatTimer) clearInterval(busHeartbeatTimer);
     busPollTimer = busHeartbeatTimer = null;
