@@ -89,7 +89,11 @@ Zeltro can also drive other machines over SSH: a Linux box, a Mac, a Raspberry P
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Same as [Zeltro CLI](https://github.com/CaneBayComputers/zeltro-cli). Free to use, modify and distribute.
+**Free for personal use**, hobby projects, learning, and noncommercial organizations such as schools and charities, under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+
+**Commercial use needs a commercial license: US$49 per business per year.** That covers using Zeltro in or for a business, and doing paid work with it, such as building client projects. [Get one at zeltro.build/commercial](https://zeltro.build/commercial).
+
+Versions up to and including 1.0.0-beta.2 were released under the MIT License and remain available under it. [Zeltro CLI](https://github.com/CaneBayComputers/zeltro-cli) is a separate project and stays MIT licensed.
 
 ## Support
 
@@ -99,4 +103,4 @@ MIT — see [LICENSE](LICENSE). Same as [Zeltro CLI](https://github.com/CaneBayC
 
 ---
 
-© 2024 Cane Bay Computers. Released under the MIT License.
+© 2024–2026 Shawn Welch, Cane Bay Computers. Free for personal use; commercial use needs a [commercial license](https://zeltro.build/commercial).

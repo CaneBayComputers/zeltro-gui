@@ -3248,3 +3248,11 @@ body { overflow: hidden; }
 .wsl-log { margin-top: 0.8rem; }
 .wsl-log summary { cursor: pointer; color: var(--text-muted); font-size: 0.85rem; }
 .wsl-log .install-output { margin-top: 0.5rem; max-height: 30vh; }
+
+/* The donate window's commercial-license note, set apart from the tips above it. */
+.donate-commercial {
+    margin-top: 1.1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border-subtle);
+}
+.donate-commercial p { margin: 0 0 0.7rem; color: var(--text-secondary); }

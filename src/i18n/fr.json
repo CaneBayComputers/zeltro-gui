@@ -382,7 +382,7 @@
   "page.createAi.thinkingHelp": "L'agent IA est interrogé ; cela prend généralement moins d'une minute.",
   "page.debugIndicator": "MODE DEBUG - F5 pour actualiser",
   "page.donate.creditCard": "💳 Carte bancaire",
-  "page.donate.intro": "Zeltro est sous licence MIT et gratuit. S'il vous fait gagner du temps, chacune de ces options aide.",
+  "page.donate.intro": "Zeltro est gratuit pour un usage personnel. S'il vous fait gagner du temps, chacune de ces options aide.",
   "page.donate.title": "💳 Soutenir Zeltro",
   "page.editProject.description": "Description",
   "page.editProject.descriptionPlaceholder": "Description facultative",
@@ -407,7 +407,6 @@
   "page.emoji.wrench": "🔧 Clé à molette",
   "page.footer.checkUpdates": "Rechercher des mises à jour",
   "page.footer.githubGui": "Zeltro GUI sur GitHub",
-  "page.footer.mitLicense": "Licence MIT",
   "page.header.cloneRepo": "Cloner un dépôt",
   "page.header.newProject": "Nouveau projet",
   "page.header.startAll": "Démarrer tous les projets",
@@ -819,5 +818,9 @@
   "wsl.error.notConfigured": "zeltro configure a terminé, mais Zeltro se dit toujours non configuré.",
   "wsl.error.notSupported": "La configuration de WSL n'est possible que sous Windows.",
   "wsl.error.busy": "La configuration est déjà en cours.",
-  "wsl.error.notSetUp": "Zeltro n'est pas configuré dans WSL sur ce PC."
+  "wsl.error.notSetUp": "Zeltro n'est pas configuré dans WSL sur ce PC.",
+  "page.donate.commercial": "Vous utilisez Zeltro dans une entreprise ou pour un travail rémunéré ? Il faut alors une licence commerciale : 49 $ US par entreprise et par an.",
+  "page.donate.commercialBuy": "Obtenir une licence commerciale",
+  "page.footer.license": "Licence",
+  "page.footer.commercial": "Usage commercial"
 }

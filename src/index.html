@@ -80,7 +80,9 @@
                                 id="update-badge" class="update-badge" data-testid="update-badge"
                                 style="display: none;"></span></button>
                         <p class="footer-note">
-                            <a href="#" data-testid="mit-license" data-i18n="page.footer.mitLicense" onclick="event.preventDefault(); openUrl('https://github.com/CaneBayComputers/zeltro-gui/blob/master/LICENSE')">MIT License</a>
+                            <a href="#" data-testid="footer-license" data-i18n="page.footer.license" onclick="event.preventDefault(); openUrl('https://github.com/CaneBayComputers/zeltro-gui/blob/master/LICENSE')">License</a>
+                            &nbsp;·&nbsp;
+                            <a href="#" data-testid="footer-commercial" data-i18n="page.footer.commercial" onclick="event.preventDefault(); openUrl('https://zeltro.build/commercial')">Commercial use</a>
                             &nbsp;·&nbsp; © Shawn Welch
                         </p>
                     </div>
@@ -345,7 +347,7 @@
                     <button class="modal-close" onclick="closeModal()">&times;</button>
                 </div>
                 <div class="modal-body">
-                    <p class="stage-intro" data-i18n="page.donate.intro">Zeltro is MIT licensed and free. If it saves you time, any of these help.</p>
+                    <p class="stage-intro" data-i18n="page.donate.intro">Zeltro is free for personal use. If it saves you time, any of these help.</p>
                     <div class="donate-links">
                         <button class="btn btn-secondary" data-testid="donate-patreon"
                                 onclick="openUrl('https://patreon.com/canebaycomputers')">❤️ Patreon</button>
@@ -355,6 +357,12 @@
                                 onclick="openUrl('https://github.com/sponsors/shrimpwagon')">🐙 GitHub Sponsors</button>
                         <button class="btn btn-secondary" data-testid="donate-valorpay" data-i18n="page.donate.creditCard"
                                 onclick="openUrl('https://donate.zeltro.build')">💳 Credit card</button>
+                    </div>
+                    <!-- The license's commercial terms (LICENSE): businesses, and paid work, buy one. -->
+                    <div class="donate-commercial" data-testid="donate-commercial">
+                        <p data-i18n="page.donate.commercial">Using Zeltro in a business, or for paid work? That needs a commercial license: US$49 per business per year.</p>
+                        <button class="btn btn-primary" data-testid="donate-commercial-buy"
+                                onclick="openUrl('https://zeltro.build/commercial')" data-i18n="page.donate.commercialBuy">Get a commercial license</button>
                     </div>
                 </div>
             </div>

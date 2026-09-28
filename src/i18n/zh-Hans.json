@@ -356,7 +356,7 @@
   "page.createAi.thinkingHelp": "这一步会询问 AI 智能体，通常不到一分钟。",
   "page.debugIndicator": "调试模式 - 按 F5 刷新",
   "page.donate.creditCard": "💳 信用卡",
-  "page.donate.intro": "Zeltro 采用 MIT 许可证，免费使用。如果它帮你节省了时间，以下任何方式都是支持。",
+  "page.donate.intro": "Zeltro 个人使用免费。如果它帮你节省了时间，以下任何方式都是支持。",
   "page.donate.title": "💳 支持 Zeltro",
   "page.editProject.description": "描述",
   "page.editProject.descriptionPlaceholder": "可选描述",
@@ -381,7 +381,6 @@
   "page.emoji.wrench": "🔧 扳手",
   "page.footer.checkUpdates": "检查更新",
   "page.footer.githubGui": "GitHub 上的 Zeltro GUI",
-  "page.footer.mitLicense": "MIT 许可证",
   "page.header.cloneRepo": "克隆仓库",
   "page.header.newProject": "新建项目",
   "page.header.startAll": "启动所有项目",
@@ -787,5 +786,9 @@
   "wsl.error.notConfigured": "zeltro configure 已完成，但 Zeltro 仍显示未配置。",
   "wsl.error.notSupported": "只能在 Windows 上设置 WSL。",
   "wsl.error.busy": "设置已在进行中。",
-  "wsl.error.notSetUp": "此电脑的 WSL 中尚未设置 Zeltro。"
+  "wsl.error.notSetUp": "此电脑的 WSL 中尚未设置 Zeltro。",
+  "page.donate.commercial": "在企业中或为有偿工作使用 Zeltro？这需要商业许可：每家企业每年 49 美元。",
+  "page.donate.commercialBuy": "获取商业许可",
+  "page.footer.license": "许可证",
+  "page.footer.commercial": "商业使用"
 }

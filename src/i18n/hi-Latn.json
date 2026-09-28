@@ -369,7 +369,7 @@
   "page.createAi.thinkingHelp": "Yeh AI agent se poochta hai aur aam taur par ek minute se kam leta hai.",
   "page.debugIndicator": "DEBUG MODE - refresh ke liye F5",
   "page.donate.creditCard": "💳 Credit card",
-  "page.donate.intro": "Zeltro MIT licensed aur free hai. Agar yeh aapka time bachata hai, to inmein se koi bhi madad karega.",
+  "page.donate.intro": "Zeltro personal use ke liye free hai. Agar yeh aapka time bachata hai, to inmein se koi bhi madad karega.",
   "page.donate.title": "💳 Zeltro ko support karein",
   "page.editProject.description": "Description",
   "page.editProject.descriptionPlaceholder": "Optional description",
@@ -394,7 +394,6 @@
   "page.emoji.wrench": "🔧 Paana",
   "page.footer.checkUpdates": "Updates check karein",
   "page.footer.githubGui": "GitHub par Zeltro GUI",
-  "page.footer.mitLicense": "MIT License",
   "page.header.cloneRepo": "Repository clone karein",
   "page.header.newProject": "Naya project",
   "page.header.startAll": "Saare projects start karein",
@@ -803,5 +802,9 @@
   "wsl.error.notConfigured": "zeltro configure khatam ho gaya, lekin Zeltro abhi bhi khud ko not configured bata raha hai.",
   "wsl.error.notSupported": "WSL setup sirf Windows par ho sakta hai.",
   "wsl.error.busy": "Setup pehle se chal raha hai.",
-  "wsl.error.notSetUp": "Is PC par WSL mein Zeltro set up nahi hai."
+  "wsl.error.notSetUp": "Is PC par WSL mein Zeltro set up nahi hai.",
+  "page.donate.commercial": "Zeltro kisi business mein ya paid kaam ke liye use kar rahe hain? Uske liye commercial license chahiye: US$49 per business per saal.",
+  "page.donate.commercialBuy": "Commercial license lein",
+  "page.footer.license": "License",
+  "page.footer.commercial": "Commercial use"
 }

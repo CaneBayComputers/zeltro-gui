@@ -3868,6 +3868,18 @@ async function run() {
       }
       check('the suite\'s own --user-data-dir is left alone',
         /hasSwitch\('user-data-dir'\)/.test(mainW) && /prepareUserData\(app\.getPath\('appData'\), fs\)/.test(mainW));
+      // Free for personal use, paid for commercial (Shawn, 2026-09-28). The
+      // license file, package metadata and the app's own links must agree.
+      {
+        const lic = fsMod.readFileSync(pathMod.join(ROOT, 'LICENSE'), 'utf8');
+        const html = fsMod.readFileSync(pathMod.join(ROOT, 'src/index.html'), 'utf8');
+        check('the license is PolyForm Noncommercial with a commercial offer, everywhere it is stated',
+          /^Required Notice: /.test(lic) && /# PolyForm Noncommercial License 1\.0\.0/.test(lic)
+          && /zeltro\.build\/commercial/.test(lic) && pkg.license === 'PolyForm-Noncommercial-1.0.0'
+          && /data-testid="footer-commercial"[^>]*zeltro\.build\/commercial/.test(html)
+          && /data-testid="donate-commercial-buy"[\s\S]{0,80}zeltro\.build\/commercial/.test(html)
+          && !/MIT licensed and free/.test(html));
+      }
       check('the taskbar matches the installed shortcuts', /setAppUserModelId\('com\.canebaycomputers\.zeltro'\)/.test(mainW));
 
       const wf = fsMod.readFileSync(pathMod.join(ROOT, '.github/workflows/build-packages.yml'), 'utf8');

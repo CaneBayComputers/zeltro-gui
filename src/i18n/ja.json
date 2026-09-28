@@ -356,7 +356,7 @@
   "page.createAi.thinkingHelp": "AI エージェントに問い合わせます。通常は 1 分以内に終わります。",
   "page.debugIndicator": "デバッグモード - F5 で再読み込み",
   "page.donate.creditCard": "💳 クレジットカード",
-  "page.donate.intro": "Zeltro は MIT ライセンスの無料ソフトウェアです。時間の節約に役立っているなら、どれかで支援していただけると助かります。",
+  "page.donate.intro": "Zeltro は個人利用なら無料です。時間の節約に役立っているなら、どれかで支援していただけると助かります。",
   "page.donate.title": "💳 Zeltro を支援",
   "page.editProject.description": "説明",
   "page.editProject.descriptionPlaceholder": "説明（任意）",
@@ -381,7 +381,6 @@
   "page.emoji.wrench": "🔧 レンチ",
   "page.footer.checkUpdates": "アップデートを確認",
   "page.footer.githubGui": "GitHub の Zeltro GUI",
-  "page.footer.mitLicense": "MIT ライセンス",
   "page.header.cloneRepo": "リポジトリをクローン",
   "page.header.newProject": "新規プロジェクト",
   "page.header.startAll": "すべてのプロジェクトを開始",
@@ -787,5 +786,9 @@
   "wsl.error.notConfigured": "zeltro configure は終了しましたが、Zeltro はまだ未設定と報告しています。",
   "wsl.error.notSupported": "WSL のセットアップは Windows でのみ可能です。",
   "wsl.error.busy": "セットアップはすでに実行中です。",
-  "wsl.error.notSetUp": "この PC の WSL に Zeltro がセットアップされていません。"
+  "wsl.error.notSetUp": "この PC の WSL に Zeltro がセットアップされていません。",
+  "page.donate.commercial": "企業で、または有償の仕事で Zeltro を使っていますか？その場合は商用ライセンスが必要です：1 社あたり年間 49 米ドル。",
+  "page.donate.commercialBuy": "商用ライセンスを入手",
+  "page.footer.license": "ライセンス",
+  "page.footer.commercial": "商用利用"
 }
