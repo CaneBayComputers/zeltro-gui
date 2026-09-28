@@ -624,8 +624,15 @@ async function run() {
       && !/check-project-url', target\)/.test(rendererShape));
 
     // LOCAL and LAN are different routes; unlabelled they look interchangeable.
+    // The wording lives in the catalogue now, so check both halves: the code
+    // uses the key, and the key's English says it.
+    const enCat = JSON.parse(require('fs').readFileSync(
+      require('path').join(require('./helpers').ROOT, 'src/i18n/en.json'), 'utf8'));
+    const saysIt = (src, key, re) => src.includes(`'${key}'`) && re.test(enCat[key] || '');
     check('local and LAN URLs are labelled as different routes',
-      /url-scope">LOCAL/.test(rendererShape) && /url-scope">LAN/.test(rendererShape));
+      /url-scope">\$\{tr\('dash\.projects\.urlLocal'\)/.test(rendererShape)
+      && saysIt(rendererShape, 'dash.projects.urlLocal', /^LOCAL$/)
+      && saysIt(rendererShape, 'dash.projects.urlLan', /^LAN$/));
 
     // The splash robot is a BACKGROUND on a box that grows downward, so the box
     // uncovers a stationary image rather than stretching one. background-size
@@ -715,7 +722,7 @@ async function run() {
     check('the mic button is disabled rather than hidden when dictation is off',
       /button\.disabled = !ready/.test(micBlock) && !/style\.display = show/.test(micBlock));
     check('the disabled mic says where to turn dictation on',
-      /turn it on in Settings/.test(micBlock));
+      micBlock.includes("tr('flow.dictation.offTitle')") && /turn it on in Settings/.test(enCat['flow.dictation.offTitle'] || ''));
 
     // Starting a project blocks its own tile, not the window. Everything else
     // on the dashboard stays usable, and the thing that is working is the thing
@@ -944,7 +951,8 @@ async function run() {
     const runUpdateBlock = require('fs').readFileSync(
       require('path').join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
     check('a successful update says a restart is needed',
-      /Restart Zeltro to use it/.test(runUpdateBlock));
+      runUpdateBlock.includes("tr('flow.updates.restartToUse'")
+      && /Restart Zeltro to use it/.test(enCat['flow.updates.restartToUse'] || ''));
 
     // --- Reachability -----------------------------------------------------
     //
@@ -994,7 +1002,8 @@ async function run() {
       /check-project-url', address, 2500/.test(openBlock));
     check('a timeout and a refusal produce different explanations',
       /probe\.timedOut/.test(openBlock)
-      && /security group/.test(openBlock) && /asleep/.test(openBlock));
+      && openBlock.includes("'dash.projects.urlTimedOut'") && /security group/.test(enCat['dash.projects.urlTimedOut'] || '')
+      && openBlock.includes("'dash.projects.urlUnreachable'") && /asleep/.test(enCat['dash.projects.urlUnreachable'] || ''));
 
     // --- Host filter ------------------------------------------------------
     const hostFilterBehaviour = await win.evaluate(() => {
@@ -3135,7 +3144,11 @@ async function run() {
         !/function (detachTileTerminals|reattachTileTerminals|toggleTileTerminal|anchorSliver)/.test(rendererSrcT));
       check('plain Enter does not send the compose box',
         /e\.key === 'Enter' && \(e\.ctrlKey \|\| e\.metaKey\)/.test(rendererSrcT));
-      check('the send chord is stated in the placeholder', /Ctrl\+Enter to send/.test(rendererSrcT));
+      const enCatT = JSON.parse(require('fs').readFileSync(
+        require('path').join(require('./helpers').ROOT, 'src/i18n/en.json'), 'utf8'));
+      check('the send chord is stated in the placeholder',
+        rendererSrcT.includes("'panel.session.composePlaceholder'")
+        && /Ctrl\+Enter to send/.test(enCatT['panel.session.composePlaceholder'] || ''));
       const attachBlock = rendererSrcT.slice(rendererSrcT.indexOf('async function attachFiles'),
                                              rendererSrcT.indexOf('function sendCompose'));
       check('an attachment lands in the compose box, not straight at the agent',
@@ -3155,6 +3168,187 @@ async function run() {
       const shadowing = [...rendererSrcT.matchAll(/^\(window as any\)\.(\w+)\s*=\s*([^;\n]+)/gm)]
         .filter((m) => funcs.has(m[1]) && m[2].trim() !== m[1]).map((m) => m[1]);
       check('no window export replaces the function it is named after', shadowing.length === 0, shadowing.join(', '));
+    }
+
+    // --- Languages --------------------------------------------------------
+    //
+    // The GUI is translated; the CLI's own output stays English. These check
+    // the catalogues themselves, that switching works everywhere it should,
+    // and — with the pseudo-language, which brackets every translated string —
+    // that no visible text slipped past tr().
+    console.log('\nlanguages');
+    {
+      const fsL = require('fs');
+      const pathL = require('path');
+      const ROOTL = require('./helpers').ROOT;
+      const i18nMod = require(pathL.join(ROOTL, 'dist/i18n.js'));
+      const readCat = (code) => JSON.parse(fsL.readFileSync(pathL.join(ROOTL, 'src/i18n', `${code}.json`), 'utf8'));
+      const en = readCat('en');
+      const PLURAL = /_(zero|one|two|few|many|other)$/;
+      const placeholders = (v) => [...String(v).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
+      const tags = (v) => [...String(v).matchAll(/<\/?([a-z0-9]+)/gi)].map((m) => m[1].toLowerCase()).sort().join(',');
+      const bases = new Set(Object.keys(en).filter((k) => PLURAL.test(k)).map((k) => k.replace(PLURAL, '')));
+      const singles = Object.keys(en).filter((k) => !PLURAL.test(k));
+
+      check('the English catalogue is not empty', Object.keys(en).length > 100, `${Object.keys(en).length} keys`);
+      check('no English value is empty', !Object.entries(en).some(([, v]) => !String(v).trim()));
+      check('only _html keys carry markup in English',
+        Object.entries(en).filter(([k, v]) => /<[a-z]/i.test(v) && !/_html(_(one|other))?$/.test(k)).length === 0,
+        Object.entries(en).filter(([k, v]) => /<[a-z]/i.test(v) && !/_html(_(one|other))?$/.test(k)).map(([k]) => k).slice(0, 5).join(', '));
+
+      for (const lang of i18nMod.LANGUAGES.filter((l) => l.code !== 'en')) {
+        let cat = {};
+        try { cat = readCat(lang.code); } catch { /* reported below */ }
+        const missing = singles.filter((k) => !(k in cat))
+          .concat([...bases].filter((b) => !(`${b}_other` in cat)).map((b) => `${b}_other`));
+        check(`${lang.code}: every string is translated`, missing.length === 0,
+          `${missing.length} missing, e.g. ${missing.slice(0, 4).join(', ')}`);
+        const badVars = Object.keys(cat).filter((k) => {
+          const base = k.replace(PLURAL, '');
+          const ref = en[k] ?? en[`${base}_other`] ?? en[`${base}_one`];
+          if (ref === undefined) return false;
+          // A plural form may drop {count} (Japanese "items" needs none), but
+          // may not invent or lose any other placeholder.
+          const want = placeholders(ref).split(',').filter((p) => p && !(PLURAL.test(k) && p === 'count')).join(',');
+          const got = placeholders(cat[k]).split(',').filter((p) => p && !(PLURAL.test(k) && p === 'count')).join(',');
+          return want !== got;
+        });
+        check(`${lang.code}: placeholders match English`, badVars.length === 0, badVars.slice(0, 4).join(', '));
+        const badTags = Object.keys(cat).filter((k) => /_html/.test(k) && en[k] !== undefined && tags(en[k]) !== tags(cat[k]));
+        check(`${lang.code}: markup matches English`, badTags.length === 0, badTags.slice(0, 4).join(', '));
+        const extra = Object.keys(cat).filter((k) => !(k in en) && !bases.has(k.replace(PLURAL, '')));
+        check(`${lang.code}: no stale keys`, extra.length === 0, extra.slice(0, 4).join(', '));
+        const same = singles.filter((k) => cat[k] === en[k]).length;
+        check(`${lang.code}: actually translated (not English copied through)`,
+          same < singles.length * 0.25, `${same}/${singles.length} identical to English`);
+      }
+
+      // Switching: the window, the menu, and what is remembered.
+      await win.evaluate(() => window.setUiLanguage('es'));
+      await win.waitForTimeout(400);
+      const es = readCat('es');
+      const switched = await win.evaluate(() => ({
+        lang: document.documentElement.lang,
+        create: document.querySelector('[data-testid="create-ai"]')?.textContent?.trim(),
+        state: window.__i18n()
+      }));
+      check('switching language relabels the window',
+        switched.lang === 'es' && switched.create === (es['common.createWithAi'] || '').trim(), JSON.stringify(switched));
+      const menuLabel = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map((i) => i.label));
+      check('the app menu follows the language', menuLabel.includes(es['menu.file']) && menuLabel.includes(es['menu.help']),
+        menuLabel.join(' | '));
+      const stored = JSON.parse(fsL.readFileSync(pathL.join(require('./helpers').testUserDataDir(), 'ui-settings.json'), 'utf8'));
+      check('the choice is remembered', stored.language === 'es' && stored.languageChosen === true, JSON.stringify(stored));
+
+      // The agent is asked to reply in it — the CLI turns this into each
+      // agent's own instruction (zeltro-cli#78).
+      if (expectedProjects > 0) {
+        const target = await win.evaluate(() => window.__visibleProjects().filter((p) => !window.isDisabled(p))[0]?.name);
+        const envOf = async () => {
+          await win.evaluate(async (n) => {
+            await window.openAgentTerminal({ title: 'lang', status: 't', cwd: '/tmp', command: 'sh',
+              args: ['-c', 'echo "LANGVAR=[${ZELTRO_AI_LANGUAGE-unset}]"; sleep 30'], sessionKey: 'lang-' + Math.random(), project: n });
+            await new Promise((r) => setTimeout(r, 900));
+          }, target);
+          const text = await win.evaluate((n) => window.__terminalText(n), target) || '';
+          await win.evaluate(() => window.__killAllTerminals());
+          await win.waitForTimeout(300);
+          return (text.match(/LANGVAR=\[([^\]]*)\]/) || [])[1];
+        };
+        check('an agent session is asked to reply in the chosen language', (await envOf()) === 'Spanish');
+        await win.evaluate(() => window.setAgentLanguage(false));
+        check('…unless that is switched off', (await envOf()) === 'unset');
+        await win.evaluate(() => window.setAgentLanguage(true));
+      }
+
+      // Pseudo-language: every string bracketed ⟦…⟧. Any visible text left
+      // WITHOUT brackets never went through tr(). Project names, URLs, host
+      // labels and the like are data, not interface, and are allowed.
+      await win.evaluate(() => window.setUiLanguage('qps'));
+      await win.waitForTimeout(400);
+      const unbracketed = async (label) => win.evaluate((lbl) => {
+        const data = new Set(window.__allProjects().flatMap((p) => [p.name, p.display_name, p.description].filter(Boolean)));
+        window.__dashboardHosts().forEach((h) => data.add(h.label));
+        const bad = [];
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node = walker.nextNode())) {
+          const el = node.parentElement;
+          const text = node.textContent.trim();
+          if (!el || !/[A-Za-z]{3}/.test(text)) continue;
+          // Commands and names in <code> stay literal in every language.
+          if (el.closest('script, style, code, .xterm, #theme-bg, [data-no-i18n], .session-viewport')) continue;
+          if (!el.offsetParent && getComputedStyle(el).position !== 'fixed') continue;
+          if (text.includes('⟦') || text.includes('⟧')) continue;
+          if (data.has(text) || /^(https?:|[\w.-]+@[\w.-]+|\d)/.test(text)) continue;
+          // The brand, and the copyright holder's name, are the same in every language.
+          if (/^(Zeltro|GitHub)$/.test(text) || text.includes('©')) continue;
+          bad.push(`${lbl}: "${text.slice(0, 60)}"`);
+        }
+        return bad;
+      }, label);
+      const misses = [...await unbracketed('dashboard')];
+      for (const tab of ['general', 'appearance', 'services', 'hosts', 'ai', 'github']) {
+        await win.evaluate((tb) => window.showSettings(tb), tab);
+        await win.waitForTimeout(tab === 'services' ? 1500 : 500);
+        misses.push(...await unbracketed(`settings/${tab}`));
+      }
+      await win.evaluate(() => window.closeAllModals());
+      await win.evaluate(() => window.showCreateWithAI());
+      await win.waitForTimeout(600);
+      misses.push(...await unbracketed('create-with-ai'));
+      await win.evaluate(() => window.closeAllModals());
+      await screenshot(win, '10-pseudo-language');
+      check('every visible string goes through translation', misses.length === 0,
+        `${misses.length}: ${misses.slice(0, 12).join(' · ')}`);
+
+      // First launch asks once, with the OS language pre-selected, previews
+      // each choice, and remembers the one confirmed.
+      await win.evaluate(() => window.setUiLanguage('en'));
+      await win.evaluate(() => { window.__forgetLanguageChoice(); window.maybeAskLanguage(); });
+      await win.waitForTimeout(300);
+      const suggested = (await win.evaluate(() => window.__i18n())).suggested;
+      check('first launch asks for the language', await win.isVisible('#language-modal.show'));
+      check('…with the OS language pre-selected', (await win.inputValue(t('first-language'))) === suggested, suggested);
+      await win.selectOption(t('first-language'), 'de');
+      await win.waitForTimeout(300);
+      const de = readCat('de');
+      check('picking a language previews it straight away',
+        (await win.textContent(t('first-language-confirm')))?.trim() === (de['language.firstRun.continue'] || '').trim());
+      await win.click(t('first-language-confirm'));
+      await win.waitForTimeout(400);
+      const confirmed = JSON.parse(fsL.readFileSync(pathL.join(require('./helpers').testUserDataDir(), 'ui-settings.json'), 'utf8'));
+      check('confirming saves the choice and closes the window',
+        confirmed.language === 'de' && confirmed.languageChosen === true && !(await win.isVisible('#language-modal.show')),
+        JSON.stringify(confirmed));
+      const firstRun = suggested;
+
+      // The first-run SETUP page (shown when the CLI is not configured yet)
+      // leads with the same choice. Loaded in a hidden window of its own so
+      // the real flow is not disturbed.
+      const setupPage = await app.evaluate(async ({ BrowserWindow }, file) => {
+        const w = new BrowserWindow({ show: false, webPreferences: { nodeIntegration: true, contextIsolation: false } });
+        await w.loadFile(file);
+        await new Promise((r) => setTimeout(r, 1000));
+        const res = await w.webContents.executeJavaScript(`(() => {
+          const s = document.querySelector('[data-testid="setup-language"]');
+          return { options: s ? s.options.length : 0, value: s ? s.value : '', lang: document.documentElement.lang,
+                   visible: !!(s && s.offsetParent) };
+        })()`);
+        w.destroy();
+        return res;
+      }, pathL.join(ROOTL, 'src/installer.html'));
+      check('the first-run setup page leads with a language choice',
+        setupPage.visible && setupPage.options === i18nMod.LANGUAGES.length && setupPage.value === 'de' && setupPage.lang === 'de',
+        JSON.stringify(setupPage));
+      check('the OS language is matched to a supported one',
+        i18nMod.LANGUAGES.some((l) => l.code === firstRun), firstRun);
+      check('OS locales map sensibly',
+        i18nMod.matchLanguage('es-MX') === 'es' && i18nMod.matchLanguage('pt_BR.UTF-8') === 'pt'
+        && i18nMod.matchLanguage('zh-CN') === 'zh-Hans' && i18nMod.matchLanguage('zh-TW') === 'en'
+        && i18nMod.matchLanguage('hi-IN') === 'hi-Latn' && i18nMod.matchLanguage('xx') === 'en');
+      await win.evaluate(() => window.setUiLanguage('en'));
+      await win.waitForTimeout(300);
     }
 
     // --- AI profiles ------------------------------------------------------

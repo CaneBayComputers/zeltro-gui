@@ -1,5 +1,119 @@
 const { ipcRenderer, shell } = require('electron');
 
+// ---------------------------------------------------------------------------
+// LANGUAGE
+//
+// Every string a person reads goes through tr(). The catalogues and the
+// lookup live in i18n.ts, shared with the main process; this file is a classic
+// script (its functions are onclick handlers), so it requires rather than
+// imports. Named tr, not t: `t` is already a parameter name in several
+// callbacks here, where a call to t() would silently call the parameter.
+//
+// Two kinds of markup, and they are updated differently on a language change:
+// - Built once and kept (index.html, a session's bar): tagged with
+//   data-i18n="key" and friends, and applyI18n() rewrites them in place.
+// - Rebuilt on every poll (project rows, the filter bar): written with tr()
+//   inside the template, and simply re-rendered.
+// ---------------------------------------------------------------------------
+// Relative to the PAGE (src/index.html), not to this compiled file: a page's
+// require resolves from the HTML's directory, where ./i18n is the catalogue
+// folder rather than the module.
+const i18n = require('../dist/i18n.js');
+
+interface I18nState {
+    language: string;
+    chosen: boolean;
+    suggested: string;
+    agentLanguage: boolean;
+    languages: Array<{ code: string; name: string; native: string; agentName: string }>;
+}
+
+// Synchronously, so the first paint is already in the right language.
+const i18nState: I18nState = (() => {
+    try { return ipcRenderer.sendSync('i18n-state'); } catch {
+        return { language: 'en', chosen: true, suggested: 'en', agentLanguage: true, languages: [] };
+    }
+})();
+i18n.setLanguage(i18nState.language);
+
+function tr(key: string, vars?: Record<string, unknown>): string {
+    return i18n.t(key, vars);
+}
+
+// The attribute-driven half. Plain text by default; data-i18n-html only for
+// keys that end in _html, whose values carry their own markup.
+function applyI18n(root: ParentNode = document): void {
+    root.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
+        el.textContent = tr(el.dataset.i18n!);
+    });
+    root.querySelectorAll<HTMLElement>('[data-i18n-html]').forEach((el) => {
+        el.innerHTML = tr(el.dataset.i18nHtml!);
+    });
+    for (const attr of ['title', 'placeholder', 'aria-label']) {
+        const data = `data-i18n-${attr}`;
+        root.querySelectorAll<HTMLElement>(`[${data}]`).forEach((el) => {
+            el.setAttribute(attr, tr(el.getAttribute(data)!));
+        });
+    }
+    document.documentElement.lang = i18n.intlLocale();
+}
+
+// Every part of the window that is built by code rather than tagged. Called
+// after a language change; each is safe to call at any time.
+const i18nRerenders: Array<() => void> = [];
+
+async function setUiLanguage(code: string): Promise<void> {
+    const result = await ipcRenderer.invoke('i18n-set-language', code);
+    if (!result?.ok) return;
+    i18nState.language = code;
+    i18nState.chosen = true;
+    i18n.setLanguage(code);
+    applyI18n();
+    for (const rerender of i18nRerenders) {
+        try { rerender(); } catch (error) { console.error('Re-render after language change failed:', error); }
+    }
+    renderLanguagePicker();
+}
+
+function renderLanguagePicker(): void {
+    const options = i18nState.languages.map((l) =>
+        `<option value="${l.code}"${l.code === i18nState.language ? ' selected' : ''}>${l.native}${
+            l.native !== l.name ? ` — ${l.name}` : ''}</option>`).join('');
+    document.querySelectorAll<HTMLSelectElement>('select[data-language-picker]').forEach((sel) => {
+        sel.innerHTML = options;
+    });
+    const agentBox = document.getElementById('agent-language') as HTMLInputElement | null;
+    if (agentBox) agentBox.checked = i18nState.agentLanguage;
+}
+
+async function setAgentLanguage(on: boolean): Promise<void> {
+    i18nState.agentLanguage = on;
+    await ipcRenderer.invoke('i18n-set-agent-language', on);
+}
+
+// First launch: ask once, with the OS language already selected, so the usual
+// answer is a single click.
+function maybeAskLanguage(): void {
+    if (i18nState.chosen) return;
+    const sel = document.getElementById('first-language') as HTMLSelectElement | null;
+    if (sel) sel.value = i18nState.suggested;
+    showModal('language-modal');
+}
+
+async function confirmFirstLanguage(): Promise<void> {
+    const sel = document.getElementById('first-language') as HTMLSelectElement | null;
+    await setUiLanguage(sel?.value || i18nState.suggested);
+    closeModal();
+}
+
+// Preview as the list is browsed: choosing a language you cannot read the
+// window in is easier when the window changes as you pick.
+async function previewFirstLanguage(code: string): Promise<void> {
+    i18n.setLanguage(code);
+    applyI18n();
+}
+
+
 
 // Global state interfaces
 interface Project {
@@ -73,6 +187,17 @@ document.addEventListener('DOMContentLoaded', (): void => {
     // renders the picker.
     loadTheme();
     renderThemePicker();
+    // Before anything is drawn: tagged markup first, then the pickers.
+    applyI18n();
+    renderLanguagePicker();
+    // What to redraw when the language changes — everything built by code.
+    i18nRerenders.push(
+        () => renderProjects(), () => renderFilterBar(), () => renderWorkspace(),
+        () => renderThemePicker(), () => renderFontSizeControls(), () => applyUiZoom(),
+        () => renderServices(), () => renderServiceManager(), () => renderDictationStatus(),
+        () => applyComposeLayout(),
+        () => { if (document.getElementById('settings-modal')?.classList.contains('show')) void renderAiProfileList(); }
+    );
     loadFilterState();
     loadTerminalFontSize();
     loadUiZoom();
@@ -118,9 +243,11 @@ document.addEventListener('DOMContentLoaded', (): void => {
         
         console.log('DEBUG: DOMContentLoaded initialization complete');
         
-        // Hide initial loading screen after a brief delay
+        // Hide initial loading screen after a brief delay, then — on a first
+        // launch only — ask which language to use.
         setTimeout(() => {
             hideInitialLoading();
+            maybeAskLanguage();
         }, 1000);
     }).catch((error) => {
         console.error('Failed to initialize app:', error);
@@ -221,7 +348,7 @@ async function loadFrameworkCatalog(hostId: string = 'local'): Promise<void> {
     if (!list) return;
 
     if (frameworkCatalog.length === 0) {
-        list.innerHTML = `<p class="app-list-empty">Could not read the framework catalogue.<br><small>${escapeHtml(result.error || '')}</small></p>`;
+        list.innerHTML = `<p class="app-list-empty">${tr('dash.newProject.catalogueUnreadable')}<br><small>${escapeHtml(result.error || '')}</small></p>`;
         return;
     }
 
@@ -238,14 +365,14 @@ async function loadFrameworkCatalog(hostId: string = 'local'): Promise<void> {
     list.innerHTML = `
         <div class="ssh-row">
             <div class="form-group">
-                <label>Runtime</label>
+                <label>${tr('dash.newProject.runtime')}</label>
                 <select id="framework-runtime" data-testid="framework-runtime"
                         onchange="onRuntimeChange()">
                     ${runtimes.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('')}
                 </select>
             </div>
             <div class="form-group">
-                <label>Framework</label>
+                <label>${tr('dash.newProject.framework')}</label>
                 <select id="framework-choice" data-testid="framework-choice"
                         onchange="onFrameworkChange()"></select>
             </div>
@@ -294,7 +421,7 @@ function onFrameworkChange(): void {
     // per-framework rule rather than the GUI second-guessing it.
     const select = document.getElementById('project-database') as HTMLSelectElement;
     if (select) {
-        const options = ['<option value="">Auto — chosen by Zeltro</option>'];
+        const options = [`<option value="">${tr('dash.newProject.databaseAuto')}</option>`];
         for (const db of framework.databases) {
             options.push(`<option value="${escapeHtml(db)}">${escapeHtml(db)}</option>`);
         }
@@ -304,8 +431,8 @@ function onFrameworkChange(): void {
     const help = document.getElementById('project-database-help');
     if (help) {
         help.textContent = framework.databases.length === 1
-            ? `${framework.display} only works with ${framework.databases[0]}.`
-            : 'Only engines this framework supports are offered.';
+            ? tr('dash.newProject.databaseOnly', { framework: framework.display, database: framework.databases[0] })
+            : tr('dash.newProject.databaseSupported');
     }
 
     // The catalogue's note carries what the name alone cannot — in-house
@@ -355,7 +482,7 @@ async function refreshDashboardHosts(): Promise<void> {
     await loadSshProfiles();
 
     dashboardHosts = [];
-    if (caps.localZeltro) dashboardHosts.push({ id: 'local', label: 'This computer' });
+    if (caps.localZeltro) dashboardHosts.push({ id: 'local', label: tr('common.thisComputer') });
     for (const p of sshProfiles) {
         if (p.host) dashboardHosts.push({ id: p.id, label: p.label || p.host });
     }
@@ -392,7 +519,7 @@ async function loadProjects(): Promise<void> {
                 // Recorded rather than thrown away: a host that is down should
                 // say so, not silently contribute nothing and look like a host
                 // with no projects.
-                hostErrors[host.id] = (result.stderr || result.stdout || 'did not respond').split('\n')[0]!;
+                hostErrors[host.id] = (result.stderr || result.stdout || tr('dash.hosts.didNotRespond')).split('\n')[0]!;
                 return;
             }
             delete hostErrors[host.id];
@@ -424,7 +551,7 @@ async function loadProjects(): Promise<void> {
         if (projects.length === 0) {
             console.log('No projects found, not showing error notification');
         } else {
-            showError('Failed to load projects');
+            showError(tr('dash.projects.loadFailed'));
         }
     }
 }
@@ -564,7 +691,7 @@ function parseProjectStatusJSON(statusOutput: string, hostId: string = 'local',
         // Only show error if the directory exists but parsing failed
         // This prevents errors when services are simply stopped or directory is empty
         if (statusOutput.includes('Error:') || statusOutput.includes('Failed:')) {
-            showError('Failed to parse project status data');
+            showError(tr('dash.projects.parseFailed'));
         } else {
             console.log('Non-JSON output likely due to stopped services, not showing error');
         }
@@ -701,7 +828,7 @@ function applyComposeLayout(): void {
     root.style.setProperty('--compose-height', `${composeLayout.height}px`);
     root.classList.toggle('compose-collapsed', composeLayout.collapsed);
     document.querySelectorAll<HTMLElement>('.compose-toggle').forEach((b) => {
-        const label = composeLayout.collapsed ? 'Show the message box' : 'Hide the message box';
+        const label = composeLayout.collapsed ? tr('dash.compose.show') : tr('dash.compose.hide');
         b.setAttribute('aria-label', label);
         b.title = label;
         const chevron = b.querySelector('.compose-chevron');
@@ -1001,7 +1128,7 @@ function renderFilterBar(): void {
         .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
         .map(([e, n]) => `<button class="emoji-chip${emojiFilter.has(e) ? ' active' : ''}"
               data-testid="emoji-filter-${e}" onclick="toggleEmojiFilter('${e}')"
-              title="${n} project${n === 1 ? '' : 's'}">${e}<span class="emoji-count">${n}</span></button>`)
+              title="${tr('dash.filters.projectCount', { count: n })}">${e}<span class="emoji-count">${n}</span></button>`)
         .join('');
 
     // A persisted filter naming a host whose profile has since been removed
@@ -1012,7 +1139,7 @@ function renderFilterBar(): void {
     // would be a control that can never change anything.
     const hostSelect = dashboardHosts.length > 1
         ? `<select data-testid="filter-host" onchange="setHostFilter(this.value)">
-               <option value=""${hostFilter === '' ? ' selected' : ''}>All hosts (${dashboardHosts.length})</option>
+               <option value=""${hostFilter === '' ? ' selected' : ''}>${tr('dash.filters.allHosts', { count: dashboardHosts.length })}</option>
                ${dashboardHosts.map((h) => {
                    const n = projects.filter((p) => ((p as any).hostId || 'local') === h.id
                        && !isDisabled(p)).length;
@@ -1033,19 +1160,19 @@ function renderFilterBar(): void {
         <div class="filter-group">
             ${hostSelect}
             <select data-testid="filter-run" onchange="setRunFilter(this.value)">
-                <option value="all"${runFilter === 'all' ? ' selected' : ''}>All (${active.length})</option>
-                <option value="running"${runFilter === 'running' ? ' selected' : ''}>Running (${running})</option>
-                <option value="stopped"${runFilter === 'stopped' ? ' selected' : ''}>Stopped (${stopped})</option>
-                <option value="disabled"${runFilter === 'disabled' ? ' selected' : ''}>Disabled (${disabled})</option>
+                <option value="all"${runFilter === 'all' ? ' selected' : ''}>${tr('dash.filters.all', { count: active.length })}</option>
+                <option value="running"${runFilter === 'running' ? ' selected' : ''}>${tr('dash.filters.running', { count: running })}</option>
+                <option value="stopped"${runFilter === 'stopped' ? ' selected' : ''}>${tr('dash.filters.stopped', { count: stopped })}</option>
+                <option value="disabled"${runFilter === 'disabled' ? ' selected' : ''}>${tr('dash.filters.disabled', { count: disabled })}</option>
             </select>
             <select data-testid="filter-sort" onchange="setSortKey(this.value)">
-                <option value="name"${sortKey === 'name' ? ' selected' : ''}>Sort: Name</option>
-                <option value="newest"${sortKey === 'newest' ? ' selected' : ''}>Sort: Newest</option>
-                <option value="last-on"${sortKey === 'last-on' ? ' selected' : ''}>Sort: Last on</option>
+                <option value="name"${sortKey === 'name' ? ' selected' : ''}>${tr('dash.filters.sortName')}</option>
+                <option value="newest"${sortKey === 'newest' ? ' selected' : ''}>${tr('dash.filters.sortNewest')}</option>
+                <option value="last-on"${sortKey === 'last-on' ? ' selected' : ''}>${tr('dash.filters.sortLastOn')}</option>
             </select>
         </div>
         <div class="emoji-filters" data-testid="emoji-filters">${emojiButtons}</div>
-        ${emojiFilter.size ? `<button class="btn btn-secondary btn-small" data-testid="clear-emoji-filter" onclick="clearEmojiFilter()">Clear emoji</button>` : ''}
+        ${emojiFilter.size ? `<button class="btn btn-secondary btn-small" data-testid="clear-emoji-filter" onclick="clearEmojiFilter()">${tr('dash.filters.clearEmoji')}</button>` : ''}
     `;
 }
 
@@ -1111,9 +1238,9 @@ function projectUrls(project: Project): string {
         // One line each: side by side, the LAN label wrapped onto the end of
         // the LOCAL line and read as belonging to the wrong address.
         return [
-            project.localUrl ? `<div class="url-row"><span class="url-scope">LOCAL</span>${link(project.localUrl)}</div>` : '',
+            project.localUrl ? `<div class="url-row"><span class="url-scope">${tr('dash.projects.urlLocal')}</span>${link(project.localUrl)}</div>` : '',
             project.portMapped && project.lanUrl
-                ? `<div class="url-row"><span class="url-scope">LAN</span>${link(project.lanUrl)}</div>` : ''
+                ? `<div class="url-row"><span class="url-scope">${tr('dash.projects.urlLan')}</span>${link(project.lanUrl)}</div>` : ''
         ].join('');
     }
 
@@ -1163,11 +1290,8 @@ async function openProjectUrl(url: string, hostId: string): Promise<void> {
     // A timeout and a refusal are different facts and point at different fixes,
     // so they get different sentences rather than one vague failure.
     showError(probe.timedOut
-        ? `${url} did not respond within 2.5s. If ${label} is a cloud host, the port `
-          + `probably needs a firewall or security group rule — it is reachable on the `
-          + `machine itself but not from here.`
-        : `${url} could not be reached. ${label} may be asleep, off this network, or `
-          + `refusing the connection.`);
+        ? tr('dash.projects.urlTimedOut', { url, host: label })
+        : tr('dash.projects.urlUnreachable', { url, host: label }));
 }
 
 function renderProjects(): void {
@@ -1189,16 +1313,16 @@ function renderProjects(): void {
             ? `
             <div class="project-card placeholder" data-testid="no-hosts-placeholder">
                 <div class="project-icon">🖧</div>
-                <h3>No Zeltro hosts yet</h3>
-                <p>This machine runs projects on other computers. Add one to get started.</p>
-                <button class="btn btn-primary" onclick="showSettings('hosts')">Add a host</button>
+                <h3>${tr('dash.projects.noHostsTitle')}</h3>
+                <p>${tr('dash.projects.noHostsBody')}</p>
+                <button class="btn btn-primary" onclick="showSettings('hosts')">${tr('dash.projects.addHost')}</button>
             </div>`
             : `
             <div class="project-card placeholder">
                 <div class="project-icon">🚀</div>
-                <h3>Create Your First Project</h3>
-                <p>Get started by creating a new PHP, Laravel, or WordPress project</p>
-                <button class="btn btn-primary" onclick="showCreateProject()">Create Project</button>
+                <h3>${tr('dash.projects.firstTitle')}</h3>
+                <p>${tr('dash.projects.firstBody')}</p>
+                <button class="btn btn-primary" onclick="showCreateProject()">${tr('dash.projects.createProject')}</button>
             </div>`;
         renderWorkspace();
         return;
@@ -1210,7 +1334,7 @@ function renderProjects(): void {
         ? `<div class="host-errors" data-testid="host-errors">${
             Object.entries(hostErrors).map(([id, err]) => {
                 const label = dashboardHosts.find((h) => h.id === id)?.label || id;
-                return `<p>⚠️ <strong>${escapeHtml(label)}</strong> did not respond — ${escapeHtml(err)}</p>`;
+                return `<p>${tr('dash.projects.hostDidNotRespond_html', { host: escapeHtml(label), error: escapeHtml(err) })}</p>`;
             }).join('')}</div>`
         : '';
 
@@ -1221,9 +1345,9 @@ function renderProjects(): void {
         grid.innerHTML = `
             <div class="project-card placeholder" data-testid="no-matches">
                 <div class="project-icon">🔍</div>
-                <h3>No projects match</h3>
-                <p>${projects.length} project${projects.length === 1 ? '' : 's'} hidden by the current filter.</p>
-                <button class="btn btn-primary" onclick="resetFilters()">Show all</button>
+                <h3>${tr('dash.projects.noneMatch')}</h3>
+                <p>${tr('dash.projects.hiddenByFilter', { count: projects.length })}</p>
+                <button class="btn btn-primary" onclick="resetFilters()">${tr('dash.projects.showAll')}</button>
             </div>
         `;
         renderWorkspace();
@@ -1244,8 +1368,8 @@ function renderProjects(): void {
         // to come from the metadata.
         const disabled = isDisabled(parsed);
         const statusClass = disabled ? 'disabled' : project.status === 'running' ? 'running' : 'stopped';
-        const statusLabel = disabled ? 'Disabled — parked, not deleted'
-            : project.status === 'running' ? 'Running' : 'Stopped';
+        const statusLabel = disabled ? tr('dash.projects.statusDisabled')
+            : project.status === 'running' ? tr('common.running') : tr('common.stopped');
 
         // Which machine, shown only when there is more than one. On a
         // single-host dashboard the badge would be on every row and mean
@@ -1261,7 +1385,7 @@ function renderProjects(): void {
         const selected = selectedProjectKey === keyOf(parsed);
         const sessionBadge = session
             ? `<span class="row-session ${session.exited ? 'exited' : 'live'}" data-testid="row-session-${name}"
-                     title="${session.exited ? 'AI session finished' : 'AI session open'}">${icon('terminal')}</span>`
+                     title="${session.exited ? tr('dash.projects.sessionFinished') : tr('dash.projects.sessionOpen')}">${icon('terminal')}</span>`
             : '';
 
         // Every action is an icon with its name in title and aria-label, which
@@ -1275,16 +1399,16 @@ function renderProjects(): void {
             // greyed: the CLI refuses startup on a disabled project outright,
             // so offering the button would only produce an error. Trash stays —
             // parking is often the step before deleting.
-            ? act('unarchive', 'Enable — lifts the block, does not start it', `enableProject('${name}')`, 'icon-ok', `enable-${name}`)
-              + act('trash', 'Trash', `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`)
+            ? act('unarchive', tr('dash.projects.actEnable'), `enableProject('${name}')`, 'icon-ok', `enable-${name}`)
+              + act('trash', tr('common.trash'), `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`)
             : (project.status !== 'stopped'
-                ? act('stop', 'Stop', `stopProject('${name}')`, 'icon-warn', `stop-${name}`)
-                : act('play', 'Start', `startProject('${name}')`, 'icon-ok', `start-${name}`))
-              + act('sparkles', 'Modify with AI', `modifyWithAI('${name}')`, 'icon-ai', `modify-${name}`)
-              + act('edit', 'Edit', `editProject('${name}')`, '', `edit-${name}`)
-              + act('archive', 'Disable — park it: stops and hides it, keeping files, database and volumes',
+                ? act('stop', tr('common.stop'), `stopProject('${name}')`, 'icon-warn', `stop-${name}`)
+                : act('play', tr('common.start'), `startProject('${name}')`, 'icon-ok', `start-${name}`))
+              + act('sparkles', tr('dash.projects.actModify'), `modifyWithAI('${name}')`, 'icon-ai', `modify-${name}`)
+              + act('edit', tr('common.edit'), `editProject('${name}')`, '', `edit-${name}`)
+              + act('archive', tr('dash.projects.actDisable'),
                     `disableProject('${name}')`, '', `disable-${name}`)
-              + act('trash', 'Trash', `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`);
+              + act('trash', tr('common.trash'), `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`);
 
         return `
             <div class="project-card project-row ${getEmojiClass(projectIcon)}${disabled ? ' project-disabled' : ''}${selected ? ' selected' : ''}${session ? ' has-session' : ''}"
@@ -1464,9 +1588,9 @@ function setServiceRowBusy(slug: string, label: string): void {
 
 // The CLI's group names, in the order they should appear.
 const SERVICE_GROUPS: Array<[string, string]> = [
-    ['database', 'Databases'],
-    ['admin-ui', 'Admin interfaces'],
-    ['storage-search', 'Storage and search']
+    ['database', 'dash.services.groupDatabases'],
+    ['admin-ui', 'dash.services.groupAdmin'],
+    ['storage-search', 'dash.services.groupStorage']
 ];
 
 function renderServiceManager(): void {
@@ -1475,7 +1599,7 @@ function renderServiceManager(): void {
 
     if (serviceCatalogError) {
         host.innerHTML = `<p class="app-list-empty">${escapeHtml(serviceCatalogError)}<br>
-            <small>Run <code>zeltro update</code>, then reopen this window.</small></p>`;
+            <small>${tr('dash.services.runUpdate_html')}</small></p>`;
         return;
     }
 
@@ -1484,7 +1608,10 @@ function renderServiceManager(): void {
     // that is the drift this window was rewritten to stop having.
     const known = SERVICE_GROUPS.map(([g]) => g);
     const extras = [...new Set(optionalServices.map(s => s.group).filter(g => !known.includes(g)))];
-    const groups: Array<[string, string]> = [...SERVICE_GROUPS, ...extras.map(g => [g, g] as [string, string])];
+    const groups: Array<[string, string]> = [
+        ...SERVICE_GROUPS.map(([g, key]) => [g, tr(key)] as [string, string]),
+        ...extras.map(g => [g, g] as [string, string])
+    ];
 
     host.innerHTML = groups.map(([group, heading]) => {
         const members = optionalServices.filter(svc => svc.group === group);
@@ -1500,8 +1627,8 @@ function renderServiceManager(): void {
             // connect. The CLI is adding its own refusal; this stops the GUI
             // offering the button in the first place.
             const locked = on && users.length > 0;
-            const label = svc.state === 'running' ? 'running'
-                : svc.state === 'enabled_not_running' ? 'enabled, not running' : 'off';
+            const label = svc.state === 'running' ? tr('dash.services.stateRunning')
+                : svc.state === 'enabled_not_running' ? tr('dash.services.stateEnabledNotRunning') : tr('dash.services.stateOff');
 
             return `
                 <div class="service-row${locked ? ' locked' : ''}" data-testid="service-row-${svc.slug}">
@@ -1511,11 +1638,11 @@ function renderServiceManager(): void {
                         <span class="service-state ${running ? 'on' : on ? 'stale' : 'off'}">${label}</span>
                     </div>
                     <p class="service-note">${escapeHtml(svc.description || '')}</p>
-                    ${locked ? `<p class="service-note service-locked-note">In use by ${users.map(escapeHtml).join(', ')} — disabling would break ${users.length === 1 ? 'it' : 'them'}.</p>` : ''}
+                    ${locked ? `<p class="service-note service-locked-note">${tr('dash.services.inUseBy', { count: users.length, projects: users.map(escapeHtml).join(', ') })}</p>` : ''}
                     <button class="btn btn-small ${on ? 'btn-warning' : 'btn-success'}"
                             data-testid="toggle-${svc.slug}"
-                            ${locked ? 'disabled title="A project is using this"' : ''}
-                            onclick="toggleOptionalService('${svc.slug}')">${on ? 'Disable' : 'Enable'}</button>
+                            ${locked ? `disabled title="${tr('dash.services.inUseTitle')}"` : ''}
+                            onclick="toggleOptionalService('${svc.slug}')">${on ? tr('common.disable') : tr('common.enable')}</button>
                 </div>`;
         }).join('');
 
@@ -1525,8 +1652,7 @@ function renderServiceManager(): void {
     const always = document.getElementById('service-always-on');
     if (always) {
         always.textContent = alwaysOnServices.length
-            ? `Always on and not listed here: ${alwaysOnServices.join(', ')}. `
-              + `They are small, and their absence produces confusing failures rather than clear ones.`
+            ? tr('dash.services.alwaysOn', { services: alwaysOnServices.join(', ') })
             : '';
     }
 }
@@ -1539,13 +1665,15 @@ async function toggleOptionalService(name: string): Promise<void> {
     // Enabling pulls an image and starts a container — seconds at best, much
     // longer on a cold pull. Without this the row sits unchanged and the click
     // looks like it did nothing, so people click again.
-    setServiceRowBusy(name, on ? 'Stopping…' : 'Starting…');
+    setServiceRowBusy(name, on ? tr('dash.busy.stopping') : tr('dash.busy.starting'));
 
     const result = await ipcRenderer.invoke('execute-zeltro-on', servicesHost, command, [name, '--json-output']);
     if (result.code !== 0) {
-        showError(`Could not ${on ? 'disable' : 'enable'} ${name}: ${result.stderr || result.stdout}`);
+        const error = result.stderr || result.stdout;
+        showError(on ? tr('dash.services.disableFailed', { name, error })
+                     : tr('dash.services.enableFailed', { name, error }));
     } else {
-        showSuccess(`${name} ${on ? 'disabled' : 'enabled'}.`);
+        showSuccess(on ? tr('dash.services.disabled', { name }) : tr('dash.services.enabled', { name }));
     }
 
     // Re-read either way. A failed enable used to leave the service recorded as
@@ -1575,10 +1703,10 @@ function renderServices(): void {
         servicesGrid.innerHTML = `
             <div class="service-card">
                 <div class="service-status">⚪</div>
-                <h4>No Services</h4>
+                <h4>${tr('dash.services.none')}</h4>
                 <p>${platformCaps && !platformCaps.localZeltro
-                    ? 'Services belong to a host. Add one under Settings.'
-                    : 'Start Zeltro to see shared services'}</p>
+                    ? tr('dash.services.belongToHost')
+                    : tr('dash.services.startZeltro')}</p>
             </div>
         `;
         return;
@@ -1597,15 +1725,15 @@ function renderServices(): void {
         servicesGrid.innerHTML = `
             <div class="service-card">
                 <div class="service-status">⚪</div>
-                <h4>No Services</h4>
-                <p>Start Zeltro to see shared services</p>
+                <h4>${tr('dash.services.none')}</h4>
+                <p>${tr('dash.services.startZeltro')}</p>
             </div>
         `;
         return;
     }
 
     servicesGrid.innerHTML = visibleServices.map(([serviceName, service]: [string, SharedService]) => {
-        const statusText = service.status === 'running' ? 'Running' : 'Stopped';
+        const statusText = service.status === 'running' ? tr('common.running') : tr('common.stopped');
 
         // zeltro status keys these as `zeltro-<name>`. The action buttons below
         // compared the raw key against bare names, so NONE of them has ever
@@ -1645,7 +1773,7 @@ function renderServices(): void {
                 ipInfo = cleanIp;
             }
         } else if (service.port) {
-            ipInfo = `Port ${service.port}`;
+            ipInfo = tr('dash.services.port', { port: service.port });
         }
         
         return `
@@ -1653,7 +1781,7 @@ function renderServices(): void {
                 <div class="service-header">
                     <div class="service-title">
                         <div class="status-indicator ${service.status === 'running' ? 'running' : 'stopped'}"></div>
-                        <h3>${service.name}</h3>
+                        <h3 data-no-i18n>${service.name}</h3>
                     </div>
                 </div>
                 <div class="service-info">
@@ -1662,11 +1790,11 @@ function renderServices(): void {
                 </div>
                 <div class="service-actions">
                     ${(slug === 'redis' || slug === 'memcached') && service.status === 'running' ?
-                        `<button class="btn btn-secondary btn-sm" onclick="showManageModal('${slug}')">Manage</button>` :
+                        `<button class="btn btn-secondary btn-sm" onclick="showManageModal('${slug}')">${tr('dash.services.manage')}</button>` :
                         ''
                     }
                     ${webUi && service.status === 'running' ?
-                        `<button class="btn btn-primary btn-sm" data-testid="open-${slug}" onclick="openUrl('${escapeHtml(webUi)}')">🌐 Open Web UI</button>` :
+                        `<button class="btn btn-primary btn-sm" data-testid="open-${slug}" onclick="openUrl('${escapeHtml(webUi)}')">${tr('dash.services.openWebUi')}</button>` :
                         ''
                     }
                 </div>
@@ -1706,7 +1834,7 @@ function zeltroFor(projectName: string, subcommand: string, args: string[] = [])
 
 async function startProject(projectName: string): Promise<void> {
     try {
-        setTileBusy(projectName, 'Starting…');
+        setTileBusy(projectName, tr('dash.busy.starting'));
         // In a finally, not after the await: a throw here would otherwise leave
         // the tile blocked for the rest of the session with its own buttons
         // disabled, and nothing to un-stick it but a restart.
@@ -1718,15 +1846,15 @@ async function startProject(projectName: string): Promise<void> {
         }
         
         if (result.code === 0) {
-            showSuccess(`Project ${projectName} started successfully`);
+            showSuccess(tr('dash.projects.started', { name: projectName }));
         } else if (startupErrorCode(result.stdout) === 'project_disabled') {
             // Key on the error CODE, not the message text, as the CLI asked.
             // Reaching this means the grid was stale rather than that the user
             // did something wrong, so say what to do instead of showing a
             // failure they cannot act on.
-            showError(`${projectName} is disabled. Enable it first — it is under the "Disabled" filter.`);
+            showError(tr('dash.projects.isDisabled', { name: projectName }));
         } else {
-            showError(`Failed to start project: ${result.stderr || result.stdout}`);
+            showError(tr('dash.projects.startFailed', { error: result.stderr || result.stdout }));
         }
         
         // Refresh project list
@@ -1736,13 +1864,13 @@ async function startProject(projectName: string): Promise<void> {
         }, 2000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error starting project: ' + (error as Error).message);
+        showError(tr('dash.projects.startError', { error: (error as Error).message }));
     }
 }
 
 async function stopProject(projectName: string): Promise<void> {
     try {
-        setTileBusy(projectName, 'Stopping…');
+        setTileBusy(projectName, tr('dash.busy.stopping'));
         // In a finally, not after the await: a throw here would otherwise leave
         // the tile blocked for the rest of the session with its own buttons
         // disabled, and nothing to un-stick it but a restart.
@@ -1754,9 +1882,9 @@ async function stopProject(projectName: string): Promise<void> {
         }
         
         if (result.code === 0) {
-            showSuccess(`Project ${projectName} stopped successfully`);
+            showSuccess(tr('dash.projects.stopped', { name: projectName }));
         } else {
-            showError(`Failed to stop project: ${result.stderr || result.stdout}`);
+            showError(tr('dash.projects.stopFailed', { error: result.stderr || result.stdout }));
         }
         
         // Refresh project list
@@ -1766,13 +1894,13 @@ async function stopProject(projectName: string): Promise<void> {
         }, 2000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error stopping project: ' + (error as Error).message);
+        showError(tr('dash.projects.stopError', { error: (error as Error).message }));
     }
 }
 
 async function removeProject(projectName: string): Promise<void> {
     // First confirmation
-    if (!confirm(`Are you sure you want to remove project "${projectName}"?\n\nThis will remove the project files and Docker container.`)) {
+    if (!confirm(tr('dash.projects.removeConfirm', { name: projectName }))) {
         return;
     }
 
@@ -1787,15 +1915,11 @@ async function removeProject(projectName: string): Promise<void> {
     // project's named volumes as well as its database (CLI 77484a0), which for
     // most apps is uploads, config and media. Saying only "database" would
     // promise less than the flag destroys.
-    const deleteData = confirm(
-        `Also delete the stored data for "${projectName}"?\n\n`
-        + `This drops its database AND its Docker volumes — uploads, configuration `
-        + `and media are destroyed and cannot be recovered.\n\n`
-        + `OK to delete everything. Cancel to keep the data.`);
+    const deleteData = confirm(tr('dash.projects.removeDataConfirm', { name: projectName }));
     const preserveDatabase = !deleteData;
 
     try {
-        showLoadingOverlay('Removing Project', `Removing project ${projectName}...`);
+        showLoadingOverlay(tr('dash.projects.removingTitle'), tr('dash.projects.removingDetails', { name: projectName }));
         
         // zeltro remove PRESERVES the database by default; --force-db-delete is
         // what drops it. (The legacy --force flag is an alias for
@@ -1809,12 +1933,11 @@ async function removeProject(projectName: string): Promise<void> {
         hideLoadingOverlay();
         
         if (result.code === 0) {
-            const dbMessage = preserveDatabase
-                ? ' (database and stored data kept)'
-                : ' (database and stored data deleted)';
-            showSuccess(`Project ${projectName} removed successfully${dbMessage}`);
+            showSuccess(preserveDatabase
+                ? tr('dash.projects.removedKept', { name: projectName })
+                : tr('dash.projects.removedDeleted', { name: projectName }));
         } else {
-            showError(`Failed to remove project: ${result.stderr || result.stdout}`);
+            showError(tr('dash.projects.removeFailed', { error: result.stderr || result.stdout }));
         }
         
         // Refresh project list
@@ -1824,7 +1947,7 @@ async function removeProject(projectName: string): Promise<void> {
         }, 2000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error removing project: ' + (error as Error).message);
+        showError(tr('dash.projects.removeError', { error: (error as Error).message }));
     }
 }
 
@@ -1833,13 +1956,9 @@ async function removeProject(projectName: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 async function disableProject(projectName: string): Promise<void> {
-    if (!confirm(`Disable "${projectName}"?\n\n`
-        + `It stops, disappears from the project list, and cannot be started or `
-        + `edited until you enable it again.\n\n`
-        + `Files, database and volumes are all kept — nothing is deleted.\n\n`
-        + `Find it again with the "Disabled" filter.`)) return;
+    if (!confirm(tr('dash.projects.disableConfirm', { name: projectName }))) return;
 
-    setTileBusy(projectName, 'Disabling…');
+    setTileBusy(projectName, tr('dash.busy.disabling'));
     let result;
     try {
         result = await zeltroFor(projectName, 'disable', [projectName, '--json-output']);
@@ -1849,16 +1968,16 @@ async function disableProject(projectName: string): Promise<void> {
     if (result.code === 0) {
         // Say where it went. A project vanishing from the grid with only a
         // "done" toast is indistinguishable from having deleted it.
-        showSuccess(`${projectName} disabled — find it under the "Disabled" filter.`);
+        showSuccess(tr('dash.projects.disabled', { name: projectName }));
     } else {
-        showError(`Could not disable ${projectName}: ${result.stderr || result.stdout}`);
+        showError(tr('dash.projects.disableFailed', { name: projectName, error: result.stderr || result.stdout }));
     }
     await loadProjects();
     renderFilterBar();
 }
 
 async function enableProject(projectName: string): Promise<void> {
-    setTileBusy(projectName, 'Enabling…');
+    setTileBusy(projectName, tr('dash.busy.enabling'));
     let result;
     try {
         result = await zeltroFor(projectName, 'enable', [projectName, '--json-output']);
@@ -1867,9 +1986,9 @@ async function enableProject(projectName: string): Promise<void> {
     }
     if (result.code === 0) {
         // enable deliberately does not start it, so do not imply that it did.
-        showSuccess(`${projectName} enabled. Start it when you are ready.`);
+        showSuccess(tr('dash.projects.enabled', { name: projectName }));
     } else {
-        showError(`Could not enable ${projectName}: ${result.stderr || result.stdout}`);
+        showError(tr('dash.projects.enableFailed', { name: projectName, error: result.stderr || result.stdout }));
     }
     await loadProjects();
     renderFilterBar();
@@ -1880,7 +1999,7 @@ function refreshProjects(): void {
     
     // Show completion notification after a brief delay
     setTimeout(() => {
-        showNotification('✅ Projects refreshed', 'success', 2000);
+        showNotification(tr('dash.projects.refreshed'), 'success', 2000);
     }, 1000);
 }
 
@@ -1927,8 +2046,8 @@ async function showProjectHostStep(): Promise<void> {
     // there at all rather than offered and failing.
     const options: Array<{ id: string; label: string; note: string }> = [];
     if (caps.localZeltro) {
-        options.push({ id: 'local', label: 'This computer',
-                       note: 'The Zeltro install on this machine.' });
+        options.push({ id: 'local', label: tr('common.thisComputer'),
+                       note: tr('dash.newProject.localNote') });
     }
     for (const p of sshProfiles) {
         if (!p.host) continue;   // half-entered host
@@ -1949,13 +2068,13 @@ async function showProjectHostStep(): Promise<void> {
         if (choice) choice.style.display = 'none';
         hostEl.innerHTML = `
             <p class="app-list-empty" data-testid="no-hosts">
-                No Zeltro hosts available.<br>
+                ${tr('dash.newProject.noHosts')}<br>
                 ${caps.remoteOnly
-                    ? 'Windows runs projects on a remote host. Add one under Settings → SSH Hosts.'
-                    : 'Add an SSH host under Settings, or install Zeltro on this machine.'}
+                    ? tr('dash.newProject.noHostsWindows')
+                    : tr('dash.newProject.noHostsOther')}
             </p>
             <button class="btn btn-primary" data-testid="no-hosts-settings"
-                    onclick="closeModal(); showSettings('hosts')">Open SSH Hosts settings</button>`;
+                    onclick="closeModal(); showSettings('hosts')">${tr('dash.newProject.openHostSettings')}</button>`;
         return;
     }
 
@@ -2079,7 +2198,7 @@ function stopAutoRefresh(): void {
 // Manual refresh function
 function manualRefresh(): void {
     console.log('Manual refresh triggered');
-    showNotification('🔄 Refreshing...', 'info', 2000);
+    showNotification(tr('dash.projects.refreshing'), 'info', 2000);
     loadProjects();
     loadServices();
 }
@@ -2094,8 +2213,8 @@ startAutoRefresh();
 let overlayStreaming = false;
 
 function showLoadingOverlay(
-    message: string = 'Please wait...',
-    details: string = 'Processing your request',
+    message: string = tr('dash.overlay.pleaseWait'),
+    details: string = tr('dash.overlay.processing'),
     streamOutput: boolean = false
 ): void {
     const overlay = document.getElementById('loading-overlay');
@@ -2275,7 +2394,7 @@ async function testStartProject(projectName: string): Promise<void> {
 // Service management functions
 async function startServices(): Promise<void> {
     try {
-        showLoadingOverlay('Starting Services', 'Starting all shared services...');
+        showLoadingOverlay(tr('dash.services.startingTitle'), tr('dash.services.startingDetails'));
         // No flags: the zeltro dispatcher invokes start_services.sh/stop_services.sh
         // without forwarding arguments, so --json-output never reaches them.
         // Success is judged by the exit code.
@@ -2284,9 +2403,9 @@ async function startServices(): Promise<void> {
         hideLoadingOverlay();
         
         if (result.code === 0) {
-            showSuccess('Shared services started successfully');
+            showSuccess(tr('dash.services.started'));
         } else {
-            showError(`Failed to start services: ${result.stderr || result.stdout}`);
+            showError(tr('dash.services.startFailed', { error: result.stderr || result.stdout }));
         }
         
         // Refresh both services and projects status
@@ -2296,21 +2415,21 @@ async function startServices(): Promise<void> {
         }, 2000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error starting services: ' + (error as Error).message);
+        showError(tr('dash.services.startError', { error: (error as Error).message }));
     }
 }
 
 async function stopServices(): Promise<void> {
     try {
-        showLoadingOverlay('Stopping Services', 'Stopping all shared services...');
+        showLoadingOverlay(tr('dash.services.stoppingTitle'), tr('dash.services.stoppingDetails'));
         const result = await ipcRenderer.invoke('execute-zeltro-on', servicesHost, 'stop-services', []);
         
         hideLoadingOverlay();
         
         if (result.code === 0) {
-            showSuccess('Shared services stopped successfully');
+            showSuccess(tr('dash.services.stopped'));
         } else {
-            showError(`Failed to stop services: ${result.stderr || result.stdout}`);
+            showError(tr('dash.services.stopFailed', { error: result.stderr || result.stdout }));
         }
         
         // Refresh both services and projects status
@@ -2320,13 +2439,13 @@ async function stopServices(): Promise<void> {
         }, 2000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error stopping services: ' + (error as Error).message);
+        showError(tr('dash.services.stopError', { error: (error as Error).message }));
     }
 }
 
 async function startAllProjects(): Promise<void> {
     if (projects.length === 0) {
-        showNotification('No projects to start', 'info', 3000);
+        showNotification(tr('dash.bulk.noneToStart'), 'info', 3000);
         return;
     }
     
@@ -2335,12 +2454,12 @@ async function startAllProjects(): Promise<void> {
         const stoppedProjects = projects.filter(p => p.status === 'stopped');
         
         if (stoppedProjects.length === 0) {
-            showNotification('All projects are already running', 'info', 3000);
+            showNotification(tr('dash.bulk.allRunning'), 'info', 3000);
             return;
         }
         
         // Show loading overlay
-        showLoadingOverlay('Starting All Projects', `Starting ${stoppedProjects.length} project(s)...`);
+        showLoadingOverlay(tr('dash.bulk.startingTitle'), tr('dash.bulk.startingCount', { count: stoppedProjects.length }));
         
         let successCount = 0;
         let failCount = 0;
@@ -2351,8 +2470,8 @@ async function startAllProjects(): Promise<void> {
             
             // Update progress
             showLoadingOverlay(
-                'Starting All Projects', 
-                `Starting ${project.name} (${i + 1} of ${stoppedProjects.length})...`
+                tr('dash.bulk.startingTitle'), 
+                tr('dash.bulk.startingOne', { name: project.name, index: i + 1, total: stoppedProjects.length })
             );
             
             try {
@@ -2373,11 +2492,11 @@ async function startAllProjects(): Promise<void> {
         hideLoadingOverlay();
         
         if (failCount === 0) {
-            showSuccess(`Successfully started ${successCount} projects`);
+            showSuccess(tr('dash.bulk.started', { count: successCount }));
         } else if (successCount > 0) {
-            showNotification(`Started ${successCount} projects, ${failCount} failed`, 'info', 5000);
+            showNotification(tr('dash.bulk.startedPartly', { count: successCount, failed: failCount }), 'info', 5000);
         } else {
-            showError(`Failed to start all ${failCount} projects`);
+            showError(tr('dash.bulk.startFailed', { count: failCount }));
         }
         
         // Refresh project list
@@ -2387,13 +2506,13 @@ async function startAllProjects(): Promise<void> {
         }, 3000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error starting projects: ' + (error as Error).message);
+        showError(tr('dash.bulk.startError', { error: (error as Error).message }));
     }
 }
 
 async function stopAllProjects(): Promise<void> {
     if (projects.length === 0) {
-        showNotification('No projects to stop', 'info', 3000);
+        showNotification(tr('dash.bulk.noneToStop'), 'info', 3000);
         return;
     }
     
@@ -2402,12 +2521,12 @@ async function stopAllProjects(): Promise<void> {
         const runningProjects = projects.filter(p => p.status === 'running' || p.status === 'starting');
         
         if (runningProjects.length === 0) {
-            showNotification('All projects are already stopped', 'info', 3000);
+            showNotification(tr('dash.bulk.allStopped'), 'info', 3000);
             return;
         }
         
         // Show loading overlay
-        showLoadingOverlay('Stopping All Projects', `Stopping ${runningProjects.length} project(s)...`);
+        showLoadingOverlay(tr('dash.bulk.stoppingTitle'), tr('dash.bulk.stoppingCount', { count: runningProjects.length }));
         
         let successCount = 0;
         let failCount = 0;
@@ -2418,8 +2537,8 @@ async function stopAllProjects(): Promise<void> {
             
             // Update progress
             showLoadingOverlay(
-                'Stopping All Projects', 
-                `Stopping ${project.name} (${i + 1} of ${runningProjects.length})...`
+                tr('dash.bulk.stoppingTitle'), 
+                tr('dash.bulk.stoppingOne', { name: project.name, index: i + 1, total: runningProjects.length })
             );
             
             try {
@@ -2440,11 +2559,11 @@ async function stopAllProjects(): Promise<void> {
         hideLoadingOverlay();
         
         if (failCount === 0) {
-            showSuccess(`Successfully stopped ${successCount} projects`);
+            showSuccess(tr('dash.bulk.stopped', { count: successCount }));
         } else if (successCount > 0) {
-            showNotification(`Stopped ${successCount} projects, ${failCount} failed`, 'info', 5000);
+            showNotification(tr('dash.bulk.stoppedPartly', { count: successCount, failed: failCount }), 'info', 5000);
         } else {
-            showError(`Failed to stop all ${failCount} projects`);
+            showError(tr('dash.bulk.stopFailed', { count: failCount }));
         }
         
         // Refresh project list
@@ -2454,7 +2573,7 @@ async function stopAllProjects(): Promise<void> {
         }, 3000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error stopping projects: ' + (error as Error).message);
+        showError(tr('dash.bulk.stopError', { error: (error as Error).message }));
     }
 }
 
@@ -2476,7 +2595,7 @@ function handleCreateProject(): void {
     console.log('DEBUG: handleCreateProject called');
     submitNewProject().catch(error => {
         console.error('Error creating project:', error);
-        showError(`Failed to create project: ${error.message}`);
+        showError(tr('dash.newProject.createFailed', { error: error.message }));
     });
 }
 
@@ -2545,12 +2664,12 @@ async function showAboutVersions(): Promise<void> {
 // ---------------------------------------------------------------------------
 type ThemeName = 'retro' | 'dark' | 'light' | 'matrix' | 'zeltro';
 
-const THEMES: { id: ThemeName; label: string; hint: string }[] = [
-    { id: 'retro',  label: 'Retro',  hint: 'Synthwave sunset' },
-    { id: 'dark',   label: 'Dark',   hint: 'Neutral slate, no neon' },
-    { id: 'light',  label: 'Light',  hint: 'For bright rooms' },
-    { id: 'matrix', label: 'Matrix', hint: 'Green on black' },
-    { id: 'zeltro', label: 'Zeltro', hint: 'Matches the Zeltro site' }
+const THEMES: { id: ThemeName; labelKey: string; hintKey: string }[] = [
+    { id: 'retro',  labelKey: 'panel.themes.retro',  hintKey: 'panel.themes.retroHint' },
+    { id: 'dark',   labelKey: 'panel.themes.dark',   hintKey: 'panel.themes.darkHint' },
+    { id: 'light',  labelKey: 'panel.themes.light',  hintKey: 'panel.themes.lightHint' },
+    { id: 'matrix', labelKey: 'panel.themes.matrix', hintKey: 'panel.themes.matrixHint' },
+    { id: 'zeltro', labelKey: 'panel.themes.zeltro', hintKey: 'panel.themes.zeltroHint' }
 ];
 
 type XtermTheme = Record<string, string>;
@@ -3176,11 +3295,11 @@ function renderThemePicker(): void {
     host.innerHTML = THEMES.map(t => `
         <button class="theme-swatch" data-theme-option="${t.id}"
                 data-testid="theme-${t.id}" onclick="selectTheme('${t.id}')"
-                title="${t.hint}">
+                title="${tr(t.hintKey)}">
             <span class="theme-swatch-preview theme-preview-${t.id}">
                 <span class="tsp-bar"></span><span class="tsp-bar"></span><span class="tsp-bar"></span>
             </span>
-            <span class="theme-swatch-label">${t.label}</span>
+            <span class="theme-swatch-label">${tr(t.labelKey)}</span>
         </button>
     `).join('');
     applyTheme(currentTheme, false);
@@ -3202,22 +3321,23 @@ const AI_AGENT_RULES: Record<string, {
     // True when talking to the vendor is the normal case, so the endpoint is
     // an advanced option rather than a field waiting to be filled in.
     apiBaseAdvanced?: boolean;
-    apiBaseNote: string;
+    /** An i18n key, or '' for none. */
+    apiBaseNoteKey: string;
     // Which known-good endpoints make sense for this agent's wire format.
     endpoints?: string[];
     minNode?: number;
 }> = {
     claude: { modelRequired: false, keyRequired: false, apiBase: true, apiBaseAdvanced: true,
-              apiBaseNote: 'Must be Anthropic-compatible — a LiteLLM proxy for local models, not a raw Ollama URL.' },
+              apiBaseNoteKey: 'panel.aiEditor.noteAnthropicCompatible' },
     codex:  { modelRequired: false, keyRequired: false, apiBase: true,
-              apiBaseNote: 'OpenAI-compatible endpoint.', endpoints: ['ollama', 'lmstudio', 'openrouter'] },
+              apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible', endpoints: ['ollama', 'lmstudio', 'openrouter'] },
     gemini: { modelRequired: false, keyRequired: false, apiBase: false,
-              apiBaseNote: '' },
+              apiBaseNoteKey: '' },
     qwen:   { modelRequired: true,  keyRequired: false, apiBase: true,
-              apiBaseNote: 'OpenAI-compatible endpoint.',
+              apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible',
               endpoints: ['ollama', 'lmstudio', 'openrouter'], minNode: 22 },
     aider:  { modelRequired: true,  keyRequired: true,  apiBase: true,
-              apiBaseNote: 'OpenAI-compatible endpoint.', endpoints: ['ollama', 'lmstudio', 'openrouter'] }
+              apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible', endpoints: ['ollama', 'lmstudio', 'openrouter'] }
 };
 
 // Endpoints worth not having to remember. These fill the URL field and, where
@@ -3345,7 +3465,7 @@ async function persistSshProfiles(): Promise<void> {
 
     const result = await ipcRenderer.invoke('save-ssh-store',
         { credentials: sshCredentials, hosts: sshProfiles });
-    if (!result.success) { showError(`Could not save SSH settings: ${result.error}`); return; }
+    if (!result.success) { showError(tr('panel.ssh.saveFailed', { error: result.error })); return; }
 
     // Re-read so a just-typed password becomes "stored" rather than lingering
     // in the renderer, and so hasSecret reflects what is actually on disk.
@@ -3359,53 +3479,53 @@ function renderSshCredentials(): void {
     if (!host) return;
 
     if (sshCredentials.length === 0) {
-        host.innerHTML = `<p class="app-list-empty">No profiles yet. Add one to connect to a host.</p>`;
+        host.innerHTML = `<p class="app-list-empty">${tr('panel.ssh.noProfiles')}</p>`;
     } else {
         host.innerHTML = sshCredentials.map((c, i) => `
             <div class="ssh-profile" data-testid="cred-${i}">
                 <div class="form-group">
-                    <label>Name</label>
+                    <label>${tr('panel.ssh.name')}</label>
                     <input type="text" value="${escapeHtml(c.label)}" data-testid="cred-label-${i}"
                            oninput="updateSshCredential(${i}, 'label', this.value)"
-                           placeholder="e.g. shawn on the LAN">
+                           placeholder="${tr('panel.ssh.credNamePlaceholder')}">
                 </div>
                 <div class="ssh-row">
                     <div class="form-group">
-                        <label>Username</label>
+                        <label>${tr('panel.ssh.username')}</label>
                         <input type="text" value="${escapeHtml(c.user)}" data-testid="cred-user-${i}"
                                oninput="updateSshCredential(${i}, 'user', this.value)">
                     </div>
                     <div class="form-group">
-                        <label>Authentication</label>
+                        <label>${tr('panel.ssh.authentication')}</label>
                         <select data-testid="cred-auth-${i}"
                                 onchange="updateSshCredential(${i}, 'authType', this.value)">
-                            <option value="key"${c.authType !== 'password' ? ' selected' : ''}>Key file</option>
-                            <option value="password"${c.authType === 'password' ? ' selected' : ''}>Password</option>
+                            <option value="key"${c.authType !== 'password' ? ' selected' : ''}>${tr('panel.ssh.keyFile')}</option>
+                            <option value="password"${c.authType === 'password' ? ' selected' : ''}>${tr('panel.ssh.password')}</option>
                         </select>
                     </div>
                 </div>
                 ${c.authType === 'password' ? `
                     <div class="form-group">
-                        <label>Password</label>
+                        <label>${tr('panel.ssh.password')}</label>
                         <input type="password" data-testid="cred-password-${i}"
-                               placeholder="${c.hasSecret ? 'saved - type to replace' : 'not set'}"
+                               placeholder="${c.hasSecret ? tr('panel.ssh.passwordSaved') : tr('panel.ssh.passwordNotSet')}"
                                oninput="updateSshCredential(${i}, 'newSecret', this.value)">
                         ${c.hasSecret ? `<button class="btn btn-secondary btn-small" data-testid="cred-clear-${i}"
-                                    onclick="clearSshSecret(${i})">Remove saved password</button>` : ''}
+                                    onclick="clearSshSecret(${i})">${tr('panel.ssh.removeSavedPassword')}</button>` : ''}
                     </div>`
                 : `
                     <div class="form-group">
-                        <label>Key file</label>
+                        <label>${tr('panel.ssh.keyFile')}</label>
                         <div class="ssh-row">
                             <input type="text" readonly value="${escapeHtml(c.keyPath || '')}"
-                                   data-testid="cred-key-${i}" placeholder="none selected">
+                                   data-testid="cred-key-${i}" placeholder="${tr('panel.ssh.noneSelected')}">
                             <button class="btn btn-secondary btn-small" data-testid="cred-browse-${i}"
-                                    onclick="browseForKey(${i})">Browse...</button>
+                                    onclick="browseForKey(${i})">${tr('panel.ssh.browse')}</button>
                         </div>
                     </div>`}
                 <div class="ssh-actions">
                     <button class="btn btn-danger btn-small" data-testid="cred-remove-${i}"
-                            onclick="removeSshCredential(${i})">Remove</button>
+                            onclick="removeSshCredential(${i})">${tr('common.remove')}</button>
                 </div>
             </div>`).join('');
     }
@@ -3418,12 +3538,10 @@ function renderSshCredentials(): void {
         const usesPassword = sshCredentials.some((c) => c.authType === 'password');
         note.textContent = !usesPassword ? ''
             : sshEncryption.available
-                ? "Passwords are encrypted using this machine's credential store."
+                ? tr('panel.ssh.encrypted')
                 // Accurate rather than reassuring: it is base64 in a 0600 file,
                 // which is the same protection an unencrypted key in ~/.ssh has.
-                : 'This machine has no credential store, so saved passwords are kept '
-                  + 'unencrypted - protected by file permissions only, the same as an '
-                  + 'unencrypted key in ~/.ssh.';
+                : tr('panel.ssh.unencrypted');
     }
 }
 
@@ -3494,7 +3612,7 @@ async function removeSshCredential(index: number): Promise<void> {
     const users = sshProfiles.filter((p) => p.credentialId === c.id);
     if (users.length > 0) {
         const names = users.map((p) => p.label || p.host).join(', ');
-        if (!confirm(`"${c.label || c.user}" is used by ${names}. Remove it anyway?`)) return;
+        if (!confirm(tr('panel.ssh.credInUseConfirm', { name: c.label || c.user, hosts: names }))) return;
     }
     sshCredentials.splice(index, 1);
     await persistSshProfiles();
@@ -3508,61 +3626,61 @@ function renderSshProfiles(): void {
 
     if (sshProfiles.length === 0) {
         host.innerHTML = `<p class="app-list-empty" data-testid="ssh-empty">
-            No hosts yet. Add one to create projects on another machine.</p>`;
+            ${tr('panel.ssh.noHosts')}</p>`;
         return;
     }
 
     host.innerHTML = sshProfiles.map((p, i) => {
         const r = sshTestResults[p.id];
         const status = r?.testing
-            ? '<span class="ssh-status testing">testing…</span>'
+            ? `<span class="ssh-status testing">${tr('panel.ssh.testing')}</span>`
             : r
-                ? `<span class="ssh-status ${r.ok ? 'ok' : 'bad'}">${r.ok ? `reachable — ${escapeHtml(r.detail)}` : `${escapeHtml(r.stage)}: ${escapeHtml(r.detail)}`}</span>`
+                ? `<span class="ssh-status ${r.ok ? 'ok' : 'bad'}">${r.ok ? tr('panel.ssh.reachable', { detail: escapeHtml(r.detail) }) : `${escapeHtml(r.stage)}: ${escapeHtml(r.detail)}`}</span>`
                 : '';
 
         return `
         <div class="ssh-profile" data-testid="ssh-profile-${i}">
             <div class="form-group">
-                <label>Name</label>
+                <label>${tr('panel.ssh.name')}</label>
                 <input type="text" value="${escapeHtml(p.label)}" data-testid="ssh-label-${i}"
                        oninput="updateSshProfile(${i}, 'label', this.value)" placeholder="EC2 Ubuntu">
             </div>
             <div class="ssh-row">
                 <div class="form-group">
-                    <label>Host</label>
+                    <label>${tr('common.host')}</label>
                     <input type="text" value="${escapeHtml(p.host)}" data-testid="ssh-host-${i}"
                            oninput="updateSshProfile(${i}, 'host', this.value)" placeholder="44.202.33.176">
                 </div>
                 <div class="form-group ssh-port">
-                    <label>Port</label>
+                    <label>${tr('panel.ssh.port')}</label>
                     <input type="number" value="${p.port || 22}" data-testid="ssh-port-${i}"
                            oninput="updateSshProfile(${i}, 'port', this.value)">
                 </div>
                 </div>
                 <div class="form-group">
-                <label>Profile</label>
+                <label>${tr('panel.ssh.profile')}</label>
                 <select data-testid="ssh-cred-${i}"
                         onchange="updateSshProfile(${i}, 'credentialId', this.value)">
-                    <option value="">-- choose a profile --</option>
+                    <option value="">${tr('panel.ssh.chooseProfile')}</option>
                     ${sshCredentials.map((c) => `
                         <option value="${escapeHtml(c.id)}"${p.credentialId === c.id ? ' selected' : ''}
-                            >${escapeHtml(c.label || c.user || 'unnamed')}</option>`).join('')}
+                            >${escapeHtml(c.label || c.user || tr('panel.ssh.unnamed'))}</option>`).join('')}
                 </select>
                 </div>
             <div class="form-group">
-                <label>Zeltro path <span class="form-help">found automatically; override only if needed</span></label>
+                <label>${tr('panel.ssh.zeltroPath')} <span class="form-help">${tr('panel.ssh.zeltroPathHelp')}</span></label>
                 <input type="text" value="${escapeHtml(p.zeltroPath || '')}" data-testid="ssh-zeltro-${i}"
                        oninput="updateSshProfile(${i}, 'zeltroPath', this.value)"
-                       placeholder="detected when you test the connection">
+                       placeholder="${tr('panel.ssh.zeltroPathPlaceholder')}">
             </div>
             <div class="ssh-actions">
                 <button class="btn btn-secondary btn-small" data-testid="ssh-test-${i}"
-                        onclick="testSshProfile(${i})">Test connection</button>
+                        onclick="testSshProfile(${i})">${tr('panel.ssh.testConnection')}</button>
                 <button class="btn btn-danger btn-small" data-testid="ssh-remove-${i}"
-                        onclick="removeSshProfile(${i})">Remove</button>
+                        onclick="removeSshProfile(${i})">${tr('common.remove')}</button>
                 ${r?.stage === 'configure'
                     ? `<button class="btn btn-primary btn-small" data-testid="ssh-configure-${i}"
-                               onclick="configureSshHost(${i})">Run configure</button>`
+                               onclick="configureSshHost(${i})">${tr('panel.ssh.runConfigure')}</button>`
                     : ''}
                 ${status}
             </div>
@@ -3595,8 +3713,7 @@ function updateSshProfile(index: number, field: string, value: string): void {
 async function removeSshProfile(index: number): Promise<void> {
     const p = sshProfiles[index];
     if (!p) return;
-    if (!confirm(`Remove the host "${p.label || p.host || 'unnamed'}"?\n\n`
-        + `Projects on it are not touched — this only removes it from Zeltro's list.`)) return;
+    if (!confirm(tr('panel.ssh.removeHostConfirm', { name: p.label || p.host || tr('panel.ssh.unnamed') }))) return;
     delete sshTestResults[p.id];
     sshProfiles.splice(index, 1);
     renderSshProfiles();
@@ -3610,12 +3727,12 @@ async function configureSshHost(index: number): Promise<void> {
     const p = sshProfiles[index];
     if (!p) return;
 
-    sshTestResults[p.id] = { ok: false, stage: '', detail: 'configuring…', testing: true };
+    sshTestResults[p.id] = { ok: false, stage: '', detail: tr('panel.ssh.configuring'), testing: true };
     renderSshProfiles();
 
     const result = await ipcRenderer.invoke('configure-ssh-host', p);
     if (result.ok) {
-        showSuccess(`${p.label || p.host} configured.`);
+        showSuccess(tr('panel.ssh.configured', { name: p.label || p.host }));
         // Re-test rather than assuming: configure succeeding is not the same as
         // the host now answering a status call.
         await testSshProfile(index);
@@ -3750,22 +3867,22 @@ async function renderAiProfileList(): Promise<void> {
             const isHost = p.id === HOST_DEFAULT_PROFILE;
             return `
             <div class="ai-profile-card${p.id === defaultAiProfileId ? ' is-default' : ''}" data-testid="ai-profile-${id}">
-                <label class="ai-profile-default" title="Pre-selected when you open a session">
+                <label class="ai-profile-default" title="${tr('panel.aiProfiles.defaultTitle')}">
                     <input type="radio" name="ai-default-profile" data-testid="ai-profile-default-${id}"
                            ${p.id === defaultAiProfileId ? 'checked' : ''}
                            onchange="setDefaultAiProfile('${id}')">
-                    Default
+                    ${tr('common.default')}
                 </label>
                 <div class="ai-profile-main">
                     <strong>${escapeHtml(aiProfileLabel(p))}</strong>
                     <span class="form-help">${escapeHtml(isHost
-                        ? 'Uses each host\'s own `zeltro ai-set` configuration. Edit to change what a host uses.'
+                        ? tr('panel.aiProfiles.hostDefaultDetail')
                         : aiProfileDetail(p))}</span>
                 </div>
                 <div class="ai-profile-actions">
-                    <button class="icon-btn" title="Edit" aria-label="Edit ${escapeHtml(aiProfileLabel(p))}"
+                    <button class="icon-btn" title="${tr('common.edit')}" aria-label="${tr('panel.aiProfiles.editAria', { name: escapeHtml(aiProfileLabel(p)) })}"
                             data-testid="ai-profile-edit-${id}" onclick="editAiProfile('${id}')">${icon('edit')}</button>
-                    ${isHost ? '' : `<button class="icon-btn icon-danger" title="Delete" aria-label="Delete ${escapeHtml(p.name)}"
+                    ${isHost ? '' : `<button class="icon-btn icon-danger" title="${tr('common.delete')}" aria-label="${tr('panel.aiProfiles.deleteAria', { name: escapeHtml(p.name) })}"
                             data-testid="ai-profile-delete-${id}" onclick="deleteAiProfile('${id}')">${icon('trash')}</button>`}
                 </div>
             </div>`;
@@ -3795,13 +3912,12 @@ async function editAiProfile(id: string): Promise<void> {
     if (editor) editor.style.display = '';
 
     const title = document.getElementById('ai-editor-title');
-    if (title) title.textContent = isHost ? 'Host default' : profile ? `Edit “${profile.name}”` : 'New profile';
+    if (title) title.textContent = isHost ? tr('panel.aiEditor.hostDefault') : profile ? tr('panel.aiEditor.editTitle', { name: profile.name }) : tr('panel.aiEditor.newProfile');
     const intro = document.getElementById('ai-editor-intro');
     if (intro) {
         intro.textContent = isHost
-            ? 'What each host runs when a session uses Host default — and what `zeltro` uses in a terminal there. '
-              + 'Saved on the host itself; Zeltro installs the agent if it is missing.'
-            : 'Stored in Zeltro and applied to a single session when you pick it. It never changes a host\'s own setting.';
+            ? tr('panel.aiEditor.hostIntro')
+            : tr('panel.aiEditor.profileIntro');
     }
 
     const nameGroup = document.getElementById('ai-profile-name-group');
@@ -3830,7 +3946,7 @@ async function editAiProfile(id: string): Promise<void> {
         if (unattendedGroup) unattendedGroup.style.display = 'none';
 
         const note = document.getElementById('ai-key-note');
-        if (note) note.textContent = profile?.hasKey ? 'A key is stored. Leave blank to keep it.' : 'No key stored.';
+        if (note) note.textContent = profile?.hasKey ? tr('panel.aiEditor.keyStored') : tr('panel.aiEditor.noKey');
         const clearGroup = document.getElementById('ai-clear-key-group');
         const clearBox = document.getElementById('ai-clear-key') as HTMLInputElement | null;
         if (clearGroup) clearGroup.style.display = profile?.hasKey ? 'block' : 'none';
@@ -3861,9 +3977,9 @@ async function saveAiEditor(): Promise<void> {
     const clearKey = !!(document.getElementById('ai-clear-key') as HTMLInputElement)?.checked;
     const rules = AI_AGENT_RULES[agent];
 
-    if (!name) { showFieldError('ai-profile-name', 'Give the profile a name.'); return; }
-    if (!agent) { showFieldError('ai-agent', 'Pick an agent.'); return; }
-    if (rules?.modelRequired && !model) { showFieldError('ai-model', `${agent} requires a model.`); return; }
+    if (!name) { showFieldError('ai-profile-name', tr('panel.aiEditor.nameRequired')); return; }
+    if (!agent) { showFieldError('ai-agent', tr('panel.aiEditor.agentRequired')); return; }
+    if (rules?.modelRequired && !model) { showFieldError('ai-model', tr('panel.aiEditor.modelRequired', { agent })); return; }
 
     const result = await ipcRenderer.invoke('save-ai-profile', {
         id: editingProfileId || undefined, name, agent, model,
@@ -3873,7 +3989,7 @@ async function saveAiEditor(): Promise<void> {
         apiKey, clearKey
     });
     if (!result.ok) {
-        showFieldError('ai-profile-name', result.error || 'Could not save the profile.');
+        showFieldError('ai-profile-name', result.error || tr('panel.aiEditor.saveFailed'));
         return;
     }
     await renderAiProfileList();
@@ -3882,7 +3998,7 @@ async function saveAiEditor(): Promise<void> {
 async function deleteAiProfile(id: string): Promise<void> {
     const profile = aiProfiles.find((p) => p.id === id);
     if (!profile || id === HOST_DEFAULT_PROFILE) return;
-    if (!confirm(`Delete the AI profile “${profile.name}”? Sessions already open with it keep running.`)) return;
+    if (!confirm(tr('panel.aiProfiles.deleteConfirm', { name: profile.name }))) return;
     await ipcRenderer.invoke('delete-ai-profile', id);
     await renderAiProfileList();
 }
@@ -3931,8 +4047,8 @@ async function loadAiSettingsForm(): Promise<void> {
     if (unattendedGroup) unattendedGroup.style.display = cliCaps.unattended ? 'block' : 'none';
     if (unattendedHelp) {
         unattendedHelp.textContent = current.unattended === 'unknown'
-            ? 'Zeltro could not read this from the agent\'s config; shown as off.'
-            : 'Stored in the agent\'s own config file, so it can be undone outside Zeltro.';
+            ? tr('panel.aiEditor.unattendedUnknown')
+            : tr('panel.aiEditor.unattendedStored');
     }
     // Deliberately NOT through onUnattendedChange(): that asks for confirmation,
     // and merely opening Settings must never put a dialog in front of someone
@@ -3944,8 +4060,8 @@ async function loadAiSettingsForm(): Promise<void> {
     const note = document.getElementById('ai-key-note');
     if (note) {
         note.textContent = current.has_api_key
-            ? 'A key is stored. Leave blank to keep it.'
-            : 'No key stored.';
+            ? tr('panel.aiEditor.keyStored')
+            : tr('panel.aiEditor.noKey');
     }
 
     // Only offer "clear the key" when there is one to clear.
@@ -3972,12 +4088,7 @@ function onUnattendedChange(): void {
     // safe direction harder than the unsafe one is the mistake the project
     // removal dialog used to have.
     if (box.checked) {
-        const ok = confirm(
-            'Let the AI agent act without asking permission?\n\n'
-            + 'It will edit files, run commands and install packages in your projects '
-            + 'without stopping for approval each time.\n\n'
-            + 'This is stored in the agent\'s own config and applies wherever you run it, '
-            + 'not just inside Zeltro.');
+        const ok = confirm(tr('panel.aiEditor.unattendedConfirm'));
         if (!ok) box.checked = false;
     }
 
@@ -4016,10 +4127,10 @@ async function onAiAgentChange(): Promise<void> {
         // whichever host that session runs on, and the chooser offers to
         // install the agent there if it is missing.
         status.textContent = editingProfileId !== null && editingProfileId !== HOST_DEFAULT_PROFILE
-            ? 'Needs to be installed on the host a session runs on — Zeltro offers to install it when it is not.'
+            ? tr('panel.aiEditor.statusProfile')
             : agent
-                ? 'Zeltro installs this agent if it is not already present.'
-                : 'Create with AI and Modify with AI stay disabled without an agent.';
+                ? tr('panel.aiEditor.statusInstalls')
+                : tr('panel.aiEditor.statusNoAgent');
     }
 
     // Claude Code talks to Anthropic unless told otherwise, so its endpoint sits
@@ -4037,27 +4148,27 @@ async function onAiAgentChange(): Promise<void> {
     const advancedHelp = document.getElementById('ai-api-base-advanced-help');
     if (advancedHelp) {
         advancedHelp.textContent = agent === 'claude'
-            ? 'Claude Code signs in to Anthropic on its own. Only needed if you are proxying it.'
-            : 'Only needed if you are pointing this agent somewhere other than its default.';
+            ? tr('panel.aiEditor.baseAdvancedClaude')
+            : tr('panel.aiEditor.baseAdvancedOther');
     }
 
     const baseHelp = document.getElementById('ai-api-base-help');
-    if (baseHelp) baseHelp.textContent = rules?.apiBaseNote || '';
+    if (baseHelp) baseHelp.textContent = rules?.apiBaseNoteKey ? tr(rules.apiBaseNoteKey) : '';
 
     renderEndpointPresets(agent);
 
     const modelReq = document.getElementById('ai-model-req');
-    if (modelReq) modelReq.textContent = rules?.modelRequired ? '(required)' : '(optional)';
+    if (modelReq) modelReq.textContent = rules?.modelRequired ? tr('common.required') : tr('common.optional');
 
     const keyReq = document.getElementById('ai-key-req');
-    if (keyReq) keyReq.textContent = rules?.keyRequired ? '(required)' : '(optional)';
+    if (keyReq) keyReq.textContent = rules?.keyRequired ? tr('common.required') : tr('common.optional');
 
     // The endpoint is never enforced on save — blank means "use the agent's
     // default" — so it is always optional wherever the field is shown at all.
     // It was the only one of the three without a marker, which read as required
     // by omission next to two that said otherwise.
     const baseReq = document.getElementById('ai-base-req');
-    if (baseReq) baseReq.textContent = '(optional)';
+    if (baseReq) baseReq.textContent = tr('common.optional');
 
     // Qwen Code wants Node 22+. It runs on 20 with an EBADENGINE warning, which
     // is unsupported — and our own installers pin 20, so say so rather than
@@ -4069,8 +4180,7 @@ async function onAiAgentChange(): Promise<void> {
             const major = await ipcRenderer.invoke('get-node-major');
             if (major > 0 && major < rules.minNode) {
                 nodeWarning.textContent =
-                    `${agent} needs Node ${rules.minNode}+. This machine has Node ${major}, `
-                    + `where it installs with an EBADENGINE warning and is unsupported.`;
+                    tr('panel.aiEditor.nodeTooOld', { agent, min: rules.minNode, major });
                 nodeWarning.style.display = 'block';
             }
         }
@@ -4099,7 +4209,7 @@ async function refreshModelOptions(apiBase: string): Promise<void> {
     if (!list) return;
 
     list.innerHTML = '';
-    if (hint) hint.textContent = 'Looking for available models…';
+    if (hint) hint.textContent = tr('panel.aiEditor.lookingForModels');
 
     // A key is sent only if one is set here; most endpoints that need one will
     // simply return nothing without it, which is the same as not knowing.
@@ -4110,8 +4220,8 @@ async function refreshModelOptions(apiBase: string): Promise<void> {
     if (models.length === 0) {
         if (hint) {
             hint.textContent = isLocalEndpoint(apiBase)
-                ? 'No local server reachable — type the model name.'
-                : 'Could not list models for this endpoint — type the model name.';
+                ? tr('panel.aiEditor.noLocalServer')
+                : tr('panel.aiEditor.noModels');
         }
         return;
     }
@@ -4122,8 +4232,8 @@ async function refreshModelOptions(apiBase: string): Promise<void> {
     list.innerHTML = shown.map((m) => `<option value="${escapeHtml(m)}"></option>`).join('');
     if (hint) {
         hint.textContent = models.length > shown.length
-            ? `${models.length} models available — start typing to filter (showing ${shown.length}).`
-            : `${models.length} model(s) available — start typing to pick one.`;
+            ? tr('panel.aiEditor.modelsTruncated', { count: models.length, shown: shown.length })
+            : tr('panel.aiEditor.modelsAvailable', { count: models.length });
     }
 }
 
@@ -4151,7 +4261,7 @@ async function saveAiSettings(): Promise<void> {
     const rules = AI_AGENT_RULES[agent];
 
     if (agent && rules?.modelRequired && !model) {
-        showFieldError('ai-model', `${agent} requires a model.`);
+        showFieldError('ai-model', tr('panel.aiEditor.modelRequired', { agent }));
         return;
     }
 
@@ -4215,11 +4325,11 @@ async function saveAiSettings(): Promise<void> {
             hostAiCaps.delete(aiHost);
             await renderAiProfileList();
         } else {
-            showError(`Could not set the AI agent (exit ${result.code}). See the output above.`);
+            showError(tr('panel.aiEditor.setFailed', { code: result.code }));
         }
     } catch (error) {
         aiSettingsStreaming = false;
-        showError('Error setting the AI agent: ' + (error as Error).message);
+        showError(tr('panel.aiEditor.setError', { error: (error as Error).message }));
     }
 }
 
@@ -4296,7 +4406,9 @@ function renderCreatePickers(): void {
     if (profileSel) {
         profileSel.innerHTML = aiProfiles.map((p) =>
             `<option value="${escapeHtml(p.id)}"${p.id === createProfileId ? ' selected' : ''}>${
-                escapeHtml(aiProfileLabel(p))}${p.id === defaultAiProfileId ? ' (default)' : ''}</option>`
+                p.id === defaultAiProfileId
+                    ? tr('panel.createAi.defaultProfileOption', { name: escapeHtml(aiProfileLabel(p)) })
+                    : escapeHtml(aiProfileLabel(p))}</option>`
         ).join('');
     }
 }
@@ -4321,7 +4433,7 @@ async function checkCreateReady(): Promise<void> {
     if (warning) {
         warning.innerHTML = escapeHtml(problem.message) + (problem.install
             ? ` <button class="btn btn-secondary btn-small" data-testid="create-install"
-                    onclick="installForCreate('${escapeHtml(problem.install)}')">Install it there</button>`
+                    onclick="installForCreate('${escapeHtml(problem.install)}')">${tr('panel.createAi.installThere')}</button>`
             : '');
         warning.style.display = problem.message ? 'block' : 'none';
     }
@@ -4355,7 +4467,7 @@ function setCreateStage(stage: 'idea' | 'thinking' | 'choose' | 'building'): voi
 
     if (classifyBtn) classifyBtn.style.display = stage === 'idea' ? '' : 'none';
     if (confirmBtn) confirmBtn.style.display = stage === 'choose' ? '' : 'none';
-    if (cancelBtn) cancelBtn.textContent = stage === 'building' ? 'Close' : 'Cancel';
+    if (cancelBtn) cancelBtn.textContent = stage === 'building' ? tr('common.close') : tr('common.cancel');
 }
 
 async function handleClassifyIdea(): Promise<void> {
@@ -4363,7 +4475,7 @@ async function handleClassifyIdea(): Promise<void> {
 
     clearFieldErrors();
     if (!idea) {
-        showFieldError('create-idea', 'Describe what you want to build.');
+        showFieldError('create-idea', tr('panel.createAi.ideaRequired'));
         return;
     }
 
@@ -4373,8 +4485,7 @@ async function handleClassifyIdea(): Promise<void> {
     // only stops Zeltro rejecting it, it does not make the agent accept it.
     // Half-working is worse than declining, so decline with a reason.
     if (idea.startsWith('-')) {
-        showFieldError('create-idea',
-            'Start your description with a word — a leading dash is read as a command-line flag.');
+        showFieldError('create-idea', tr('panel.createAi.leadingDash'));
         return;
     }
 
@@ -4386,7 +4497,7 @@ async function handleClassifyIdea(): Promise<void> {
 
     if (result.status !== 'success' || result.candidates.length === 0) {
         setCreateStage('idea');
-        showFieldError('create-idea', result.message || 'Could not work out a stack for that.');
+        showFieldError('create-idea', result.message || tr('panel.createAi.classifyFailed'));
         return;
     }
 
@@ -4411,10 +4522,10 @@ function renderClassification(result: Classification): void {
 
     list.innerHTML = result.candidates.map((candidate, index) => {
         const tag = candidate.kind === 'app'
-            ? 'ready to run — live in about 2 minutes'
-            : 'custom build — exactly what you asked for, more time and tokens';
+            ? tr('panel.createAi.tagApp')
+            : tr('panel.createAi.tagFramework');
         const badge = index === recommendedIndex
-            ? '<span class="rec-badge">Recommended</span>'
+            ? `<span class="rec-badge">${tr('panel.createAi.recommended')}</span>`
             : '';
 
         return `
@@ -4437,8 +4548,8 @@ function renderClassification(result: Classification): void {
     if (nameInput) nameInput.value = result.project_name || '';
     if (nameHelp) {
         nameHelp.textContent = result.project_name
-            ? 'Becomes the project directory and the hostname.'
-            : 'Your description does not suggest a name — pick one.';
+            ? tr('panel.createAi.nameHelp')
+            : tr('panel.createAi.nameNeeded');
     }
 
     selectCandidate(recommendedIndex >= 0 ? recommendedIndex : 0);
@@ -4468,8 +4579,8 @@ function selectCandidate(index: number): void {
         if (fixed) fixed.style.display = 'block';
         if (fixedText) {
             fixedText.textContent = candidate.database
-                ? `Database: ${candidate.database} — set by the ${candidate.display} installer.`
-                : `Database: managed internally by ${candidate.display}.`;
+                ? tr('panel.createAi.dbFixed', { database: candidate.database, app: candidate.display })
+                : tr('panel.createAi.dbInternal', { app: candidate.display });
         }
     } else {
         if (fixed) fixed.style.display = 'none';
@@ -4484,13 +4595,15 @@ function selectCandidate(index: number): void {
 
         if (dbSelect) {
             dbSelect.innerHTML = ordered.map((db, i) =>
-                `<option value="${escapeHtml(db)}">${escapeHtml(db)}${i === 0 && db === recommended ? ' (recommended)' : ''}</option>`
+                `<option value="${escapeHtml(db)}">${i === 0 && db === recommended
+                    ? tr('panel.createAi.dbRecommendedOption', { database: escapeHtml(db) })
+                    : escapeHtml(db)}</option>`
             ).join('');
         }
         if (dbWhy) {
             dbWhy.textContent = allowed.includes(recommended)
                 ? (classification.database?.reason || '')
-                : `Only engines ${candidate.display} supports are offered.`;
+                : tr('panel.createAi.dbOnlySupported', { framework: candidate.display });
         }
     }
 
@@ -4498,8 +4611,8 @@ function selectCandidate(index: number): void {
     if (confirmBtn) {
         confirmBtn.disabled = false;
         confirmBtn.textContent = candidate.kind === 'app'
-            ? `Install ${candidate.display}`
-            : `Create ${candidate.display} project`;
+            ? tr('panel.createAi.installApp', { app: candidate.display })
+            : tr('panel.createAi.createProject', { framework: candidate.display });
     }
 }
 
@@ -4517,7 +4630,7 @@ async function handleCreateFromChoice(): Promise<void> {
 
     const sanitized = sanitizeContainerName(name);
     if (!sanitized) {
-        showFieldError('create-name', 'Project name must contain at least one valid character.');
+        showFieldError('create-name', tr('panel.createAi.nameInvalid'));
         return;
     }
 
@@ -4527,7 +4640,7 @@ async function handleCreateFromChoice(): Promise<void> {
     if (createHost === 'local') {
         const sudoOk = await ipcRenderer.invoke('ensure-sudo');
         if (!sudoOk) {
-            showError('Could not authenticate for the hosts file change. Run it from a terminal instead.');
+            showError(tr('panel.createAi.sudoFailed'));
             return;
         }
     }
@@ -4539,8 +4652,8 @@ async function handleCreateFromChoice(): Promise<void> {
     const title = document.getElementById('create-build-title');
     if (title) {
         title.textContent = candidate.kind === 'app'
-            ? `Installing ${candidate.display} as "${sanitized}"…`
-            : `Creating ${candidate.display} project "${sanitized}"…`;
+            ? tr('panel.createAi.installing', { app: candidate.display, name: sanitized })
+            : tr('panel.createAi.creating', { framework: candidate.display, name: sanitized });
     }
 
     // Phase 2 is deterministic and identical to the existing flows — no AI.
@@ -4562,8 +4675,8 @@ async function handleCreateFromChoice(): Promise<void> {
         installInProgress = false;
 
         if (result.code !== 0) {
-            showError(`Create failed (exit ${result.code}). See the output above.`);
-            if (title) title.textContent = `Creating "${sanitized}" failed (exit ${result.code}).`;
+            showError(tr('panel.createAi.createFailed', { code: result.code }));
+            if (title) title.textContent = tr('panel.createAi.createFailedTitle', { name: sanitized, code: result.code });
             return;
         }
 
@@ -4576,15 +4689,15 @@ async function handleCreateFromChoice(): Promise<void> {
         const needsBuild = !(candidate.kind === 'app' && classification!.customization_requested === false);
 
         if (needsBuild) {
-            if (title) title.textContent = `"${sanitized}" is ready — now building your idea.`;
+            if (title) title.textContent = tr('panel.createAi.buildingIdea', { name: sanitized });
             openBuildTerminal(sanitized, currentIdea, createHost, createProfileId);
         } else {
-            if (title) title.textContent = `${candidate.display} is installed — http://${sanitized}/`;
-            showSuccess(`${candidate.display} installed at http://${sanitized}/`);
+            if (title) title.textContent = tr('panel.createAi.installedTitle', { app: candidate.display, name: sanitized });
+            showSuccess(tr('panel.createAi.installedToast', { app: candidate.display, name: sanitized }));
         }
     } catch (error) {
         installInProgress = false;
-        showError('Error creating project: ' + (error as Error).message);
+        showError(tr('panel.createAi.createError', { error: (error as Error).message }));
     }
 }
 
@@ -4711,9 +4824,9 @@ function renderWorkspace(): void {
         placeholder.innerHTML = `
             <div class="workspace-empty" data-testid="workspace-empty">
                 <img src="../assets/head-96.png" alt="" width="64" height="64">
-                <h2>Pick a project</h2>
-                <p>Choose one on the left, then ${icon('sparkles')} to open its AI session here.</p>
-                <button class="btn btn-create" onclick="showCreateWithAI()">✨ Create with AI</button>
+                <h2>${tr('panel.workspace.pickProject')}</h2>
+                <p>${tr('panel.workspace.pickProjectHint', { icon: icon('sparkles') })}</p>
+                <button class="btn btn-create" onclick="showCreateWithAI()">${tr('common.createWithAi')}</button>
             </div>`;
         return;
     }
@@ -4727,9 +4840,9 @@ function renderWorkspace(): void {
             ${project.description ? `<p>${escapeHtml(project.description)}</p>` : ''}
             <div class="project-urls">${projectUrls(parsed)}</div>
             ${disabled
-                ? '<p class="form-help">Disabled. Enable it from the list to work on it.</p>'
+                ? `<p class="form-help">${tr('panel.workspace.disabledHint')}</p>`
                 : `<button class="btn btn-create" data-testid="workspace-modify"
-                           onclick="modifyWithAI('${escapeHtml(project.name)}')">✨ Open AI session</button>`}
+                           onclick="modifyWithAI('${escapeHtml(project.name)}')">${tr('panel.workspace.openAiSession')}</button>`}
         </div>`;
 }
 
@@ -4800,14 +4913,15 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     bar.innerHTML = `
         <span class="session-label">${escapeHtml(session.label)}</span>
         ${session.profileLabel ? `<span class="session-profile" data-testid="session-profile-${project}"
-            title="AI profile">${escapeHtml(session.profileLabel)}</span>` : ''}
+            title="${tr('panel.session.aiProfile')}" data-i18n-title="panel.session.aiProfile">${escapeHtml(session.profileLabel)}</span>` : ''}
         <span class="session-status">${escapeHtml(session.status)}</span>
-        <div class="font-size-control" title="Text size — or Ctrl+scroll over the terminal">
-            <button class="icon-btn font-smaller" data-testid="font-smaller" aria-label="Smaller text">A−</button>
+        <div class="font-size-control" title="${tr('panel.session.textSize')}" data-i18n-title="panel.session.textSize">
+            <button class="icon-btn font-smaller" data-testid="font-smaller" aria-label="${tr('panel.session.smallerText')}" data-i18n-aria-label="panel.session.smallerText">A−</button>
             <span class="font-size-readout">${terminalFontSize}px</span>
-            <button class="icon-btn font-larger" data-testid="font-larger" aria-label="Larger text">A+</button>
+            <button class="icon-btn font-larger" data-testid="font-larger" aria-label="${tr('panel.session.largerText')}" data-i18n-aria-label="panel.session.largerText">A+</button>
         </div>
-        <button class="icon-btn icon-danger session-close" title="End this session" aria-label="End this session"
+        <button class="icon-btn icon-danger session-close"
+                title="${tr('panel.session.endSession')}" data-i18n-title="panel.session.endSession" aria-label="${tr('panel.session.endSession')}" data-i18n-aria-label="panel.session.endSession"
                 data-testid="session-close-${project}">${icon('close')}</button>
     `;
     bar.querySelector('.font-smaller')!.addEventListener('click', () => nudgeTerminalFontSize(-1));
@@ -4837,25 +4951,26 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     compose.className = 'tile-compose';
     compose.innerHTML = `
         <div class="compose-bar" data-testid="compose-bar-${project}"
-             title="Drag up to make the message box taller · double-click to reset">
+             title="${tr('panel.session.composeBarTitle')}" data-i18n-title="panel.session.composeBarTitle">
             <button class="compose-toggle" data-testid="compose-toggle-${project}"
-                    aria-label="Hide the message box" title="Hide the message box">
-                <span class="compose-chevron">▾</span> Message the agent</button>
+                    aria-label="${tr('panel.session.hideMessageBox')}" title="${tr('panel.session.hideMessageBox')}">
+                <span class="compose-chevron">▾</span> <span data-i18n="panel.session.messageAgent">${tr('panel.session.messageAgent')}</span></button>
             <span class="compose-grip" aria-hidden="true"></span>
         </div>
         <div class="compose-body">
         <textarea class="tile-compose-input" rows="3"
                   data-testid="compose-input-${project}"
-                  placeholder="Tell the agent what to change…  (Ctrl+Enter to send)"></textarea>
+                  placeholder="${tr('panel.session.composePlaceholder')}" data-i18n-placeholder="panel.session.composePlaceholder"></textarea>
         <div class="tile-compose-actions">
             <button class="btn btn-secondary btn-small"
                     data-testid="compose-attach-${project}"
-                    title="Attach files for the agent to read"
+                    title="${tr('panel.session.attachFiles')}" data-i18n-title="panel.session.attachFiles"
                     onclick="attachFiles('${project}')">📎</button>
             <button class="btn btn-secondary btn-small mic-button"
                     data-testid="compose-mic-${project}"
-                    title="Dictate" onclick="toggleDictation(this)">🎤</button>
-            <button class="icon-btn icon-ai compose-send" title="Send (Ctrl+Enter)" aria-label="Send"
+                    title="${tr('panel.session.dictate')}" onclick="toggleDictation(this)">🎤</button>
+            <button class="icon-btn icon-ai compose-send"
+                    title="${tr('panel.session.sendTitle')}" data-i18n-title="panel.session.sendTitle" aria-label="${tr('common.send')}" data-i18n-aria-label="common.send"
                     data-testid="compose-send-${project}"
                     onclick="sendCompose('${project}')">${icon('send')}</button>
         </div>
@@ -4884,6 +4999,8 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     view.appendChild(bar);
     view.appendChild(viewport);
     view.appendChild(compose);
+    // Tagged above, so a language change relabels the parts that stay put.
+    applyI18n(view);
     // A new view has to agree with the current dictation setting, not the markup.
     setTimeout(refreshMicButtons, 0);
     return view;
@@ -4927,7 +5044,7 @@ function setGithubHost(hostId: string): void {
 
 async function loadGithubStatus(): Promise<void> {
     const el = document.getElementById('github-status');
-    if (el) el.innerHTML = `<p class="ssh-status testing">Checking…</p>`;
+    if (el) el.innerHTML = `<p class="ssh-status testing">${tr('flow.github.checking')}</p>`;
     githubStatus = await ipcRenderer.invoke('get-github-status', githubHost);
     renderGithubStatus();
 }
@@ -4950,12 +5067,10 @@ function renderGithubStatus(): void {
     if (!st.installed) {
         el.innerHTML = `
             <p class="ssh-status bad" data-testid="github-missing">
-                The GitHub CLI is not installed on this host.</p>
-            <p class="settings-note">Install <code>gh</code> there, then check again.
-               Projects can still be created without it — only the "create a repository"
-               option needs it.</p>
+                ${tr('flow.github.notInstalled')}</p>
+            <p class="settings-note">${tr('flow.github.installHint_html')}</p>
             <div class="github-actions">
-                <button class="btn btn-secondary btn-small" onclick="loadGithubStatus()">Check again</button>
+                <button class="btn btn-secondary btn-small" onclick="loadGithubStatus()">${tr('flow.github.checkAgain')}</button>
             </div>`;
         return;
     }
@@ -4965,49 +5080,46 @@ function renderGithubStatus(): void {
         // terminal to print a code in and a browser on the machine running it,
         // and over SSH there is neither.
         el.innerHTML = `
-            <p class="ssh-status bad" data-testid="github-signed-out">Not signed in.</p>
+            <p class="ssh-status bad" data-testid="github-signed-out">${tr('flow.github.notSignedIn')}</p>
             <div class="form-group">
-                <label for="github-token">Personal access token</label>
+                <label for="github-token">${tr('flow.github.tokenLabel')}</label>
                 <input type="password" id="github-token" data-testid="github-token"
                        placeholder="ghp_…">
                 <span class="form-help">
-                    Needs the <code>repo</code> scope. Add <code>admin:org</code> only if
-                    you create repositories under an organisation.
+                    ${tr('flow.github.tokenHelp_html')}
                 </span>
             </div>
             <div class="github-actions">
                 <button class="btn btn-primary btn-small" data-testid="github-signin"
-                        onclick="githubSignIn()">Sign in</button>
+                        onclick="githubSignIn()">${tr('flow.github.signIn')}</button>
                 <button class="btn btn-secondary btn-small"
                         onclick="openUrl('https://github.com/settings/tokens/new?scopes=repo&description=Zeltro')">
-                    Create a token</button>
+                    ${tr('flow.github.createToken')}</button>
             </div>
-            <p class="settings-note">The token is handed to <code>gh</code> on that host and stored by it.
-               Zeltro does not keep a copy.</p>`;
+            <p class="settings-note">${tr('flow.github.tokenNote_html')}</p>`;
         return;
     }
 
     const missing = st.missingScopes || [];
     el.innerHTML = `
         <p class="ssh-status ok" data-testid="github-signed-in">
-            Signed in as <strong>${escapeHtml(st.login)}</strong></p>
+            ${tr('flow.github.signedInAs_html', { login: escapeHtml(st.login) })}</p>
         ${missing.length > 0
             ? `<p class="ssh-status bad" data-testid="github-scopes">
-                 This token is missing ${escapeHtml(missing.join(', '))} — creating a
-                 repository will fail until it is replaced.</p>`
+                 ${tr('flow.github.missingScopes', { scopes: escapeHtml(missing.join(', ')) })}</p>`
             : ''}
-        <p class="settings-note gh-version">${escapeHtml(st.version || '')}</p>
+        <p class="settings-note gh-version" data-no-i18n>${escapeHtml(st.version || '')}</p>
         <div class="github-actions">
-            <button class="btn btn-secondary btn-small" onclick="loadGithubStatus()">Check again</button>
+            <button class="btn btn-secondary btn-small" onclick="loadGithubStatus()">${tr('flow.github.checkAgain')}</button>
             <button class="btn btn-danger btn-small" data-testid="github-signout"
-                    onclick="githubSignOut()">Sign out</button>
+                    onclick="githubSignOut()">${tr('flow.github.signOut')}</button>
         </div>`;
 }
 
 async function githubSignIn(): Promise<void> {
     const field = document.getElementById('github-token') as HTMLInputElement | null;
     const token = field?.value?.trim() || '';
-    if (!token) { showError('Paste a token first.'); return; }
+    if (!token) { showError(tr('flow.github.pasteToken')); return; }
 
     const result = await ipcRenderer.invoke('github-login', githubHost, token);
     // Cleared either way: a token that failed is no more welcome in the DOM
@@ -5018,7 +5130,7 @@ async function githubSignIn(): Promise<void> {
 }
 
 async function githubSignOut(): Promise<void> {
-    if (!confirm('Sign out of GitHub on this host?')) return;
+    if (!confirm(tr('flow.github.confirmSignOut'))) return;
     const result = await ipcRenderer.invoke('github-logout', githubHost);
     if (result.ok) showSuccess(result.detail); else showError(result.detail);
     await loadGithubStatus();
@@ -5127,18 +5239,19 @@ async function setDictationEnabled(on: boolean): Promise<void> {
     // asked for and can be watched.
     if (!whisperPipeline) {
         dictationState = 'downloading';
-        dictationDetail = 'Downloading speech model…';
+        dictationDetail = () => tr('flow.dictation.downloading');
         renderDictationStatus();
         try {
             await loadWhisper((msg) => {
                 dictationState = msg ? 'downloading' : 'starting';
-                dictationDetail = msg;
+                dictationDetail = () => msg;
                 renderDictationStatus();
             });
             dictationState = 'ready';
         } catch (error) {
             dictationState = 'error';
-            dictationDetail = `Could not load the model: ${(error as Error).message}`;
+            const reason = (error as Error).message;
+            dictationDetail = () => tr('flow.dictation.loadFailed', { error: reason });
         }
     } else {
         dictationState = 'ready';
@@ -5170,14 +5283,15 @@ async function restoreDictation(): Promise<void> {
         await loadWhisper((msg) => {
             // A download here means the cache was cleared since last time.
             dictationState = msg ? 'downloading' : 'starting';
-            dictationDetail = msg;
+            dictationDetail = () => msg;
             renderDictationStatus();
         });
         dictationState = 'ready';
         await listMicrophones();
     } catch (error) {
         dictationState = 'error';
-        dictationDetail = `Could not load the model: ${(error as Error).message}`;
+        const reason = (error as Error).message;
+        dictationDetail = () => tr('flow.dictation.loadFailed', { error: reason });
     }
     renderDictationStatus();
     refreshMicButtons();
@@ -5208,14 +5322,14 @@ async function listMicrophones(): Promise<void> {
         const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
         probe.getTracks().forEach((t) => t.stop());
     } catch {
-        select.innerHTML = '<option value="">No microphone access</option>';
+        select.innerHTML = `<option value="">${tr('flow.dictation.noMicAccess')}</option>`;
         return;
     }
 
     const devices = (await navigator.mediaDevices.enumerateDevices())
         .filter((d) => d.kind === 'audioinput');
     select.innerHTML = devices.map((d, i) =>
-        `<option value="${escapeHtml(d.deviceId)}">${escapeHtml(d.label || `Microphone ${i + 1}`)}</option>`).join('');
+        `<option value="${escapeHtml(d.deviceId)}">${escapeHtml(d.label || tr('flow.dictation.microphoneN', { n: i + 1 }))}</option>`).join('');
     if (dictationDeviceId()) select.value = dictationDeviceId();
 
     const gainInput = document.getElementById('dictation-gain') as HTMLInputElement | null;
@@ -5273,7 +5387,10 @@ function stopLevelMeter(): void {
 // changed. It read as stuck because there was nothing left to say otherwise.
 type DictationState = 'off' | 'downloading' | 'starting' | 'ready' | 'error';
 let dictationState: DictationState = 'off';
-let dictationDetail = '';
+// How to say the current status, not the words themselves: kept as text, a
+// language change left an error sitting in the old language until the next
+// state change.
+let dictationDetail: () => string = () => '';
 
 function renderDictationStatus(): void {
     const el = document.getElementById('dictation-status');
@@ -5285,10 +5402,10 @@ function renderDictationStatus(): void {
     const line: Record<DictationState, string> = {
         off: '',
         // Percentage included so a slow connection still looks like movement.
-        downloading: `<p class="ssh-status testing" data-testid="dictation-progress">${escapeHtml(dictationDetail)}</p>`,
-        starting: `<p class="ssh-status testing" data-testid="dictation-progress">Starting the model…</p>`,
-        ready: `<p class="ssh-status ok" data-testid="dictation-ready">Ready</p>`,
-        error: `<p class="ssh-status bad" data-testid="dictation-error">${escapeHtml(dictationDetail)}</p>`
+        downloading: `<p class="ssh-status testing" data-testid="dictation-progress">${escapeHtml(dictationDetail())}</p>`,
+        starting: `<p class="ssh-status testing" data-testid="dictation-progress">${tr('flow.dictation.starting')}</p>`,
+        ready: `<p class="ssh-status ok" data-testid="dictation-ready">${tr('flow.dictation.ready')}</p>`,
+        error: `<p class="ssh-status bad" data-testid="dictation-error">${escapeHtml(dictationDetail())}</p>`
     };
     el.innerHTML = line[dictationState];
 }
@@ -5307,10 +5424,10 @@ function refreshMicButtons(): void {
         button.disabled = !ready;
         button.classList.toggle('mic-button-off', !ready);
         button.title = ready
-            ? 'Dictate'
+            ? tr('flow.dictation.dictate')
             : dictationEnabled()
-                ? 'Preparing the speech model…'
-                : 'Dictation is off — turn it on in Settings';
+                ? tr('flow.dictation.preparing')
+                : tr('flow.dictation.offTitle');
     });
 }
 
@@ -5332,7 +5449,7 @@ async function loadWhisper(onProgress?: (msg: string) => void): Promise<any> {
         const pipe = await pipeline('automatic-speech-recognition', dictationModelId(), {
             progress_callback: (p: any) => {
                 if (p.status === 'progress' && p.total) {
-                    onProgress?.(`Downloading speech model ${Math.round((p.loaded / p.total) * 100)}%`);
+                    onProgress?.(tr('flow.dictation.downloadingPercent', { percent: Math.round((p.loaded / p.total) * 100) }));
                 }
             }
         });
@@ -5372,7 +5489,7 @@ function boxForMic(button: HTMLElement): HTMLTextAreaElement | null {
 
 async function toggleDictation(button: HTMLElement): Promise<void> {
     if (!dictationEnabled()) {
-        showError('Dictation is off. Turn it on under Settings → Dictation.');
+        showError(tr('flow.dictation.offError'));
         return;
     }
     if (activeRecorder) { stopDictation(button); return; }
@@ -5389,7 +5506,7 @@ async function toggleDictation(button: HTMLElement): Promise<void> {
     } catch (error) {
         // Denied or absent. Saying which is the difference between "click allow"
         // and "this machine has no microphone".
-        showError(`No microphone available: ${(error as Error).message}`);
+        showError(tr('flow.dictation.noMicrophone', { error: (error as Error).message }));
         return;
     }
 
@@ -5456,13 +5573,13 @@ async function toggleDictation(button: HTMLElement): Promise<void> {
                     target.value = target.value ? `${target.value.trimEnd()} ${text}` : text;
                     target.focus();
                 } else {
-                    showError('Nothing was transcribed. Try speaking closer to the microphone.');
+                    showError(tr('flow.dictation.nothingTranscribed'));
                 }
             } catch (error) {
-                showError(`Dictation failed: ${(error as Error).message}`);
+                showError(tr('flow.dictation.failed', { error: (error as Error).message }));
             } finally {
                 button.textContent = '🎤';
-                button.title = 'Dictate';
+                button.title = tr('flow.dictation.dictate');
                 activeRecorder = null;
             }
         }
@@ -5471,7 +5588,7 @@ async function toggleDictation(button: HTMLElement): Promise<void> {
     activeRecorder = { recorder, target };
     button.classList.add('recording');
     button.textContent = '⏹';
-    button.title = 'Stop dictation';
+    button.title = tr('flow.dictation.stop');
 }
 
 function stopDictation(button: HTMLElement): void {
@@ -5565,7 +5682,7 @@ function paintTileNotices(): void {
         notice.setAttribute('data-testid', `tile-notice-${project}`);
         notice.innerHTML = `<span>${escapeHtml(message)}</span>
             <button class="btn btn-secondary btn-small"
-                    onclick="dismissTileNotice('${escapeHtml(project)}')">Dismiss</button>`;
+                    onclick="dismissTileNotice('${escapeHtml(project)}')">${tr('common.dismiss')}</button>`;
         host.appendChild(notice);
     }
 }
@@ -5586,16 +5703,16 @@ async function attachFiles(project: string): Promise<void> {
 
     try {
         const result = await ipcRenderer.invoke('attach-files', host, project, paths);
-        if (!result.ok) { showError(result.error || 'Could not attach the files.'); return; }
+        if (!result.ok) { showError(result.error || tr('flow.attach.failed')); return; }
 
         // Named, not counted: the agent needs the paths, and so does the person
         // deciding what to say about them.
         const list = result.attached.join(', ');
-        showSuccess(`Attached ${list}`);
+        showSuccess(tr('flow.attach.attached', { files: list }));
 
         if (box) {
             const lead = box.value.trim() ? box.value.replace(/\s*$/, '\n') : '';
-            box.value = `${lead}I've attached ${list} — `;
+            box.value = `${lead}${tr('flow.attach.composeLead', { files: list })}`;
             box.focus();
             // Caret at the end, ready for the sentence saying what to do with it
             // — the only part the person still has to write.
@@ -5609,7 +5726,7 @@ async function attachFiles(project: string): Promise<void> {
 function sendCompose(project: string): void {
     const session = sessionForProject(hostOf(project), project);
     const input = session?.view.querySelector('.tile-compose-input') as HTMLTextAreaElement | null;
-    if (!session || !input) { showError('That session has ended.'); return; }
+    if (!session || !input) { showError(tr('flow.compose.sessionEnded')); return; }
 
     const text = input.value;
     if (!text.trim()) return;
@@ -5648,7 +5765,7 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     const hostId = options.hostId || 'local';
     const workspace = document.getElementById('workspace');
     if (!workspace || !project) {
-        showError(`Nowhere to open this session. Run it yourself: ${options.fallbackHint || ''}`);
+        showError(tr('flow.terminal.nowhereToOpen', { command: options.fallbackHint || '' }));
         return;
     }
 
@@ -5706,6 +5823,9 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     activeTerminalId = id;
     renderWorkspace();
     term.open(pane);
+    // xterm labels its hidden input for screen readers itself, in English.
+    term.textarea?.setAttribute('data-i18n-aria-label', 'panel.session.terminalInput');
+    term.textarea?.setAttribute('aria-label', tr('panel.session.terminalInput'));
     term.onData((data: string) => ipcRenderer.invoke('pty-input', id, data));
     watchWorkspaceSize();
     renderProjects();
@@ -5717,12 +5837,12 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
         term.cols, term.rows);
 
     if (!started.ok) {
-        term.writeln('\r\n\x1b[31mCould not start an embedded terminal.\x1b[0m');
+        term.writeln(`\r\n\x1b[31m${tr('flow.terminal.couldNotStart')}\x1b[0m`);
         term.writeln(`\x1b[2m${started.error || ''}\x1b[0m`);
         term.writeln('');
-        term.writeln('Run this yourself instead:');
+        term.writeln(tr('flow.terminal.runYourself'));
         term.writeln(`\x1b[36m  ${options.fallbackHint || `cd ${options.cwd} && ${options.command} ${options.args.join(' ')}`}\x1b[0m`);
-        session.status = 'Embedded terminal unavailable — run the command above.';
+        session.status = tr('flow.terminal.unavailable');
         session.exited = true;
         sessionStatus(session);
         return;
@@ -5771,18 +5891,18 @@ async function loadAiProfiles(): Promise<void> {
 }
 
 function aiProfileLabel(p: AiProfile): string {
-    return p.id === HOST_DEFAULT_PROFILE ? 'Host default' : p.name;
+    return p.id === HOST_DEFAULT_PROFILE ? tr('flow.profiles.hostDefault') : p.name;
 }
 
 // One line saying what a profile will actually run.
 function aiProfileDetail(p: AiProfile, hostAgent?: string): string {
     if (p.id === HOST_DEFAULT_PROFILE) {
         return hostAgent
-            ? `Whatever the project's host is set to — ${hostAgent} there.`
-            : `Whatever \`zeltro ai-set\` says on the project's host.`;
+            ? tr('flow.profiles.hostDefaultDetail', { agent: hostAgent })
+            : tr('flow.profiles.hostDefaultDetailUnknown');
     }
-    const where = p.apiBase ? ` via ${p.apiBase.replace(/^https?:\/\//, '').replace(/\/.*$/, '')}` : '';
-    return `${AI_AGENT_NAMES[p.agent] || p.agent}${p.model ? ` · ${p.model}` : ''}${where}${p.hasKey ? ' · own key' : ''}`;
+    const where = p.apiBase ? ` ${tr('flow.profiles.via', { host: p.apiBase.replace(/^https?:\/\//, '').replace(/\/.*$/, '') })}` : '';
+    return `${AI_AGENT_NAMES[p.agent] || p.agent}${p.model ? ` · ${p.model}` : ''}${where}${p.hasKey ? ` · ${tr('flow.profiles.ownKey')}` : ''}`;
 }
 
 const AI_AGENT_NAMES: Record<string, string> = {
@@ -5819,19 +5939,18 @@ async function profileProblem(profileId: string, hostId: string): Promise<Profil
     if (profileId === HOST_DEFAULT_PROFILE) {
         if (caps.agent) return { message: '' };
         return { message: hostId === 'local'
-            ? 'No AI agent is configured here. Set one under Settings → AI, or pick a profile.'
-            : `No AI agent is configured on ${hostLabel}. Set one under Settings → AI for that host, or pick a profile.` };
+            ? tr('flow.profiles.noAgentHere')
+            : tr('flow.profiles.noAgentOnHost', { host: hostLabel }) };
     }
 
     const profile = aiProfiles.find((p) => p.id === profileId);
-    if (!profile) return { message: 'That profile no longer exists.' };
+    if (!profile) return { message: tr('flow.profiles.gone') };
     if (!caps.overrides) {
-        return { message: `The Zeltro CLI on ${hostLabel} is too old to run a profile per session — it would `
-            + `silently use its own agent instead. Update it (Updates, in the footer), or use Host default.` };
+        return { message: tr('flow.chooser.tooOld', { host: hostLabel }) };
     }
     if (caps.installed && !caps.installed.includes(profile.agent)) {
         return {
-            message: `${AI_AGENT_NAMES[profile.agent] || profile.agent} is not installed on ${hostLabel}.`,
+            message: tr('flow.chooser.notInstalled', { agent: AI_AGENT_NAMES[profile.agent] || profile.agent, host: hostLabel }),
             install: profile.agent
         };
     }
@@ -5850,7 +5969,7 @@ async function installAgentOn(hostId: string, agent: string, outputId: string): 
             'ai-set', ['--install-only', '--agent', agent]);
         hostAiCaps.delete(hostId);
         if (result.code !== 0) {
-            showError(`Could not install ${agent} (exit ${result.code}). See the output.`);
+            showError(tr('flow.agentInstall.failed', { agent, code: result.code }));
             return false;
         }
         return true;
@@ -5870,7 +5989,7 @@ async function showProfileChooser(projectName: string, host: string): Promise<vo
     chosenProfileId = defaultAiProfileId;
 
     const title = document.getElementById('profile-chooser-title');
-    if (title) title.textContent = `Open an AI session — ${projectName}`;
+    if (title) title.textContent = tr('flow.chooser.title', { project: projectName });
     const warning = document.getElementById('profile-chooser-warning');
     if (warning) warning.style.display = 'none';
 
@@ -5894,7 +6013,7 @@ function renderProfileChooser(hostAgent: string): void {
             <span class="profile-choice-main">
                 <span class="profile-choice-name">
                     <strong>${escapeHtml(aiProfileLabel(p))}</strong>
-                    ${p.id === defaultAiProfileId ? '<span class="rec-badge">Default</span>' : ''}
+                    ${p.id === defaultAiProfileId ? `<span class="rec-badge">${tr('common.default')}</span>` : ''}
                 </span>
                 <span class="form-help">${escapeHtml(aiProfileDetail(p, hostAgent))}</span>
             </span>
@@ -5920,7 +6039,7 @@ async function confirmProfileChoice(): Promise<void> {
         if (warning) {
             warning.innerHTML = escapeHtml(problem.message) + (problem.install
                 ? ` <button class="btn btn-secondary btn-small" data-testid="profile-install"
-                        onclick="installFromChooser('${escapeHtml(problem.install)}')">Install it there</button>`
+                        onclick="installFromChooser('${escapeHtml(problem.install)}')">${tr('flow.chooser.installThere')}</button>`
                 : '');
             warning.style.display = 'block';
         }
@@ -5937,7 +6056,7 @@ async function installFromChooser(agent: string): Promise<void> {
     if (ok) {
         const warning = document.getElementById('profile-chooser-warning');
         if (warning) warning.style.display = 'none';
-        showSuccess(`${AI_AGENT_NAMES[agent] || agent} installed. Opening the session.`);
+        showSuccess(tr('flow.chooser.installedOpening', { agent: AI_AGENT_NAMES[agent] || agent }));
         await confirmProfileChoice();
     }
 }
@@ -5971,7 +6090,7 @@ async function startResumeSession(projectName: string, host: string, profileId: 
 
     await openAgentTerminal({
         title: `✨ ${projectName}`,
-        status: 'Resuming the AI session in this project.',
+        status: tr('flow.session.resuming'),
         cwd: projectsDir,
         command: 'zeltro',
         args: ['resume', projectName],
@@ -5995,7 +6114,7 @@ async function openBuildTerminal(projectName: string, idea: string, host: string
 
     await openAgentTerminal({
         title: `🛠️ ${projectName}`,
-        status: 'Session running — type to answer the agent.',
+        status: tr('flow.session.running'),
         cwd: `${projectsDir}/${projectName}`,
         command: 'zeltro',
         args: ['ai', idea],
@@ -6018,9 +6137,9 @@ ipcRenderer.on('pty-exit', (_event: any, payload: { sessionId: string; exitCode:
 
     session.exited = true;
     session.status = payload.exitCode === 0
-        ? 'Session finished.'
-        : `Session exited with code ${payload.exitCode}.`;
-    session.term.writeln(`\r\n\x1b[2m[session ended: ${payload.exitCode}]\x1b[0m`);
+        ? tr('flow.session.finished')
+        : tr('flow.session.exitedWithCode', { code: payload.exitCode });
+    session.term.writeln(`\r\n\x1b[2m${tr('flow.session.endedMarker', { code: payload.exitCode })}\x1b[0m`);
     // The bar is where a background session reports it is done; the row badge
     // follows on the refresh.
     sessionStatus(session);
@@ -6158,7 +6277,7 @@ function deliverBusMessage(message: BusMessage): { delivered: string[]; missing:
         }
     }
     if (delivered.length) {
-        showSuccess(`✉ ${message.from.project} → ${delivered.map((a) => a.slice(0, a.lastIndexOf('@'))).join(', ')}`);
+        showSuccess(tr('flow.bus.delivered', { from: message.from.project, to: delivered.map((a) => a.slice(0, a.lastIndexOf('@'))).join(', ') }));
     }
     return { delivered, missing };
 }
@@ -6228,7 +6347,7 @@ async function showInstallApp(): Promise<void> {
             console.error('Failed to load app catalogue:', result.error);
             const list = document.getElementById('install-app-list');
             if (list) {
-                list.innerHTML = `<p class="app-list-empty">Could not read the app catalogue.<br><small>${escapeHtml(result.error)}</small></p>`;
+                list.innerHTML = `<p class="app-list-empty">${tr('flow.install.catalogError')}<br><small>${escapeHtml(result.error)}</small></p>`;
             }
             return;
         }
@@ -6249,7 +6368,7 @@ function setInstallView(view: 'picker' | 'progress'): void {
     if (submit) submit.style.display = view === 'picker' ? '' : 'none';
     // Going "back" mid-install would hide a running install behind a form.
     if (back) back.style.display = view === 'picker' ? '' : 'none';
-    if (cancel) cancel.textContent = view === 'picker' ? 'Cancel' : 'Close';
+    if (cancel) cancel.textContent = view === 'picker' ? tr('common.cancel') : tr('common.close');
 }
 
 function escapeHtml(value: string): string {
@@ -6276,12 +6395,12 @@ function renderAppCatalog(): void {
 
     if (countLabel) {
         countLabel.textContent = query === ''
-            ? `(${appCatalog.length} apps)`
-            : `(${matches.length} of ${appCatalog.length})`;
+            ? tr('flow.install.appCount', { count: appCatalog.length })
+            : tr('flow.install.matchCount', { shown: matches.length, total: appCatalog.length });
     }
 
     if (matches.length === 0) {
-        list.innerHTML = '<p class="app-list-empty">No apps match that search.</p>';
+        list.innerHTML = `<p class="app-list-empty">${tr('flow.install.noMatches')}</p>`;
         return;
     }
 
@@ -6290,7 +6409,7 @@ function renderAppCatalog(): void {
         // Empty database means the app manages its own storage internally.
         const database = app.database
             ? `<span class="app-db">${escapeHtml(app.database)}</span>`
-            : '<span class="app-db app-db-none">self-contained</span>';
+            : `<span class="app-db app-db-none">${tr('flow.install.selfContained')}</span>`;
         const note = app.note ? `<p class="app-note">${escapeHtml(app.note)}</p>` : '';
 
         return `
@@ -6312,7 +6431,7 @@ function selectApp(slug: string): void {
     const submit = document.getElementById('install-submit-btn') as HTMLButtonElement;
     if (submit) {
         submit.disabled = selectedApp === null;
-        submit.textContent = selectedApp ? `Install ${selectedApp.display}` : 'Install';
+        submit.textContent = selectedApp ? tr('flow.install.installApp', { app: selectedApp.display }) : tr('common.install');
     }
 
     renderAppCatalog();
@@ -6335,7 +6454,7 @@ async function handleInstallApp(): Promise<void> {
     // Installing writes /etc/hosts through setup + up.
     const sudoOk = await ipcRenderer.invoke('ensure-sudo');
     if (!sudoOk) {
-        showError('Could not authenticate for the hosts file change. Run the install from a terminal instead.');
+        showError(tr('flow.install.sudoFailed'));
         return;
     }
 
@@ -6386,21 +6505,20 @@ async function handleInstallApp(): Promise<void> {
             const serving = probe.code >= 200 && probe.code < 400;
 
             if (serving) {
-                showSuccess(`${app.display} installed at ${installedUrl}`);
-                if (title) title.textContent = `${app.display} is installed — http://${target}/`;
+                showSuccess(tr('flow.install.installedAt', { app: app.display, url: installedUrl }));
+                if (title) title.textContent = tr('flow.install.installedTitle', { app: app.display, target });
             } else {
                 showNotification(
-                    `${app.display} installed, but http://${target}/ is not responding yet.`,
+                    tr('flow.install.notResponding', { app: app.display, target }),
                     'warning', 8000);
                 if (title) {
-                    title.textContent = `${app.display} is installed but not responding yet `
-                        + `(HTTP ${probe.code || 'no response'}) — it may still be starting. `
-                        + `Check: zeltro logs ${target}`;
+                    title.textContent = tr('flow.install.notRespondingTitle', {
+                        app: app.display, status: probe.code || tr('flow.install.noResponse'), target });
                 }
             }
         } else {
-            showError(`Install failed (exit ${result.code}). See the output above.`);
-            if (title) title.textContent = `Install of ${app.display} failed (exit ${result.code}).`;
+            showError(tr('flow.install.failed', { code: result.code }));
+            if (title) title.textContent = tr('flow.install.failedTitle', { app: app.display, code: result.code });
         }
 
         loadProjects();
@@ -6408,7 +6526,7 @@ async function handleInstallApp(): Promise<void> {
     } catch (error) {
         installInProgress = false;
         stopInstallClock();
-        showError('Error installing app: ' + (error as Error).message);
+        showError(tr('flow.install.error', { error: (error as Error).message }));
     }
 }
 
@@ -6424,9 +6542,10 @@ function startInstallClock(display: string, target: string): void {
         if (!title) return;
         const secs = Math.floor((Date.now() - started) / 1000);
         const mins = Math.floor(secs / 60);
-        const elapsed = mins > 0 ? `${mins}m ${secs % 60}s` : `${secs}s`;
-        title.textContent =
-            `Installing ${display} as "${target}"… ${elapsed} elapsed. Some apps take several minutes.`;
+        const elapsed = mins > 0
+            ? tr('flow.install.elapsedMinutes', { minutes: mins, seconds: secs % 60 })
+            : tr('flow.install.elapsedSeconds', { seconds: secs });
+        title.textContent = tr('flow.install.installing', { app: display, target, elapsed });
     };
 
     tick();
@@ -6490,32 +6609,32 @@ async function submitCloneProject(): Promise<void> {
     
     // Validate URL
     if (!repoUrl || !repoUrl.trim()) {
-        showFieldError('clone-repo-url', 'Repository URL is required');
+        showFieldError('clone-repo-url', tr('flow.clone.urlRequired'));
         return;
     }
     
     try {
         new URL(repoUrl); // This will throw if invalid URL
     } catch {
-        showFieldError('clone-repo-url', 'Please enter a valid URL');
+        showFieldError('clone-repo-url', tr('flow.clone.invalidUrl'));
         return;
     }
     
     // Validate project name if provided
     if (projectName && projectName.trim()) {
         if (!/^[a-zA-Z0-9_\s-]+$/.test(projectName.trim())) {
-            showFieldError('clone-project-name', 'Project name can only contain letters, numbers, spaces, underscores, and dashes');
+            showFieldError('clone-project-name', tr('flow.validation.nameInvalidChars'));
             return;
         }
         if (projectName.trim().length > 50) {
-            showFieldError('clone-project-name', 'Project name must be 50 characters or less');
+            showFieldError('clone-project-name', tr('flow.validation.nameTooLong'));
             return;
         }
     }
     
     try {
         closeModal();
-        showLoadingOverlay('Cloning Project', `Cloning ${repoUrl}...`);
+        showLoadingOverlay(tr('flow.clone.overlayTitle'), tr('flow.clone.overlayMessage', { repo: repoUrl }));
         
         // Signature is `zeltro clone <mode> <repo> [name]` — the mode positional
         // is required and the command hard-errors without it.
@@ -6533,7 +6652,7 @@ async function submitCloneProject(): Promise<void> {
         
         if (result.code === 0) {
             const finalProjectName = projectName?.trim() || repoUrl.split('/').pop()?.replace('.git', '') || 'cloned-project';
-            showSuccess(`Project "${finalProjectName}" cloned successfully!`);
+            showSuccess(tr('flow.clone.success', { project: finalProjectName }));
             // Clear form
             form.reset();
             // Refresh project list
@@ -6541,11 +6660,11 @@ async function submitCloneProject(): Promise<void> {
                 loadProjects();
             }, 1000);
         } else {
-            showError(`Failed to clone project: ${result.stderr || result.stdout}`);
+            showError(tr('flow.clone.failed', { error: result.stderr || result.stdout }));
         }
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error cloning project: ' + (error as Error).message);
+        showError(tr('flow.clone.error', { error: (error as Error).message }));
     }
 }
 
@@ -6565,16 +6684,16 @@ function closeAllModals(): void {
 // Function to validate project name: only allow alpha, numbers, underscore, space, dash
 function validateProjectName(name: string): { valid: boolean; error?: string } {
     if (!name || name.trim().length === 0) {
-        return { valid: false, error: 'Project name is required' };
+        return { valid: false, error: tr('flow.validation.nameRequired') };
     }
     
     if (name.length > 50) {
-        return { valid: false, error: 'Project name must be 50 characters or less' };
+        return { valid: false, error: tr('flow.validation.nameTooLong') };
     }
     
     const validPattern = /^[a-zA-Z0-9_\s-]+$/;
     if (!validPattern.test(name)) {
-        return { valid: false, error: 'Project name can only contain letters, numbers, spaces, underscores, and dashes' };
+        return { valid: false, error: tr('flow.validation.nameInvalidChars') };
     }
     
     return { valid: true };
@@ -6583,11 +6702,11 @@ function validateProjectName(name: string): { valid: boolean; error?: string } {
 // Function to validate description: anything except double quotes (since it goes in YAML as description: "VALUE")
 function validateDescription(description: string): { valid: boolean; error?: string } {
     if (description.length > 200) {
-        return { valid: false, error: 'Description must be 200 characters or less' };
+        return { valid: false, error: tr('flow.validation.descriptionTooLong') };
     }
     
     if (description.includes('"')) {
-        return { valid: false, error: 'Description cannot contain double quotes (used in YAML formatting)' };
+        return { valid: false, error: tr('flow.validation.descriptionQuotes') };
     }
     
     return { valid: true };
@@ -6604,12 +6723,12 @@ function validateVersion(version: string, framework: string): { valid: boolean; 
     if (framework === 'laravel') {
         // Laravel versions: major.minor.patch (e.g., 11.2.1)
         if (!/^\d+(\.\d+){0,2}$/.test(version)) {
-            return { valid: false, error: 'Laravel version must be in format: major.minor.patch (e.g., 11.2.1)' };
+            return { valid: false, error: tr('flow.validation.laravelVersion') };
         }
     } else if (framework === 'wordpress') {
         // WordPress versions: major.minor or major.minor.patch (e.g., 6.4 or 6.4.2)
         if (!/^\d+\.\d+(\.\d+)?$/.test(version)) {
-            return { valid: false, error: 'WordPress version must be in format: major.minor or major.minor.patch (e.g., 6.4.2)' };
+            return { valid: false, error: tr('flow.validation.wordpressVersion') };
         }
     }
     
@@ -6734,20 +6853,20 @@ async function submitNewProject(): Promise<void> {
     
     // Check project type is selected
     if (!projectType) {
-        showError('Please select a project type');
+        showError(tr('flow.newProject.selectType'));
         return;
     }
     
     // Sanitize the project name for use as container name
     const sanitizedContainerName = sanitizeContainerName(projectName);
     if (!sanitizedContainerName) {
-        showFieldError('project-name', 'Project name must contain at least one valid character');
+        showFieldError('project-name', tr('flow.validation.nameNoValidChars'));
         return;
     }
     
     try {
         closeModal();
-        showLoadingOverlay('Creating Project', `Creating ${projectType} project: ${projectName}...`, true);
+        showLoadingOverlay(tr('flow.newProject.overlayTitle'), tr('flow.newProject.overlayMessage', { framework: projectType, project: projectName }), true);
         
         // Signature is `zeltro new <framework> <name>` — framework is the FIRST
         // positional, not a flag. There is no --framework option, and the
@@ -6802,8 +6921,8 @@ async function submitNewProject(): Promise<void> {
             // Leave the overlay up: the output pane above already holds the real
             // reason, and it is far more use than a toast full of progress bars.
             failLoadingOverlay(
-                'Could not create the project',
-                `zeltro new exited with code ${result.code}. The output above shows why.`
+                tr('flow.newProject.failedTitle'),
+                tr('flow.newProject.failedDetail', { code: result.code })
             );
             return;
         }
@@ -6818,7 +6937,7 @@ async function submitNewProject(): Promise<void> {
                 emoji: projectEmoji
             });
 
-            showSuccess(`Project "${projectName}" created successfully!`);
+            showSuccess(tr('flow.newProject.success', { project: projectName }));
         }
         
         // Refresh project list
@@ -6828,7 +6947,7 @@ async function submitNewProject(): Promise<void> {
         }, 3000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error creating project: ' + (error as Error).message);
+        showError(tr('flow.newProject.error', { error: (error as Error).message }));
     }
 }
 
@@ -6842,7 +6961,7 @@ async function showManageModal(serviceName: string): Promise<void> {
     
     const titleElement = document.getElementById('manage-service-title');
     if (titleElement) {
-        titleElement.textContent = `Manage ${serviceName.charAt(0).toUpperCase() + serviceName.slice(1)}`;
+        titleElement.textContent = tr('flow.stats.manageTitle', { service: serviceName.charAt(0).toUpperCase() + serviceName.slice(1) });
     }
     
     showModal('manage-service-modal');
@@ -6860,7 +6979,7 @@ async function refreshServiceStats(): Promise<void> {
     
     try {
         // Show loading state
-        statsContainer.innerHTML = '<div class="stat-item"><div class="stat-value">...</div><div class="stat-label">Loading</div></div>';
+        statsContainer.innerHTML = `<div class="stat-item"><div class="stat-value">...</div><div class="stat-label">${tr('flow.stats.loading')}</div></div>`;
         
         // Get service statistics
         const result = await ipcRenderer.invoke('get-service-stats', currentServiceName);
@@ -6868,10 +6987,10 @@ async function refreshServiceStats(): Promise<void> {
         if (result.success) {
             renderServiceStats(result.stats);
         } else {
-            statsContainer.innerHTML = `<div class="stat-item"><div class="stat-value">Error</div><div class="stat-label">${result.error}</div></div>`;
+            statsContainer.innerHTML = `<div class="stat-item"><div class="stat-value">${tr('common.error')}</div><div class="stat-label">${result.error}</div></div>`;
         }
     } catch (error) {
-        statsContainer.innerHTML = `<div class="stat-item"><div class="stat-value">Error</div><div class="stat-label">Failed to load stats</div></div>`;
+        statsContainer.innerHTML = `<div class="stat-item"><div class="stat-value">${tr('common.error')}</div><div class="stat-label">${tr('flow.stats.loadFailed')}</div></div>`;
         console.error('Failed to load service stats:', error);
     }
 }
@@ -6884,55 +7003,55 @@ function renderServiceStats(stats: any): void {
     if (currentServiceName === 'redis') {
         statsContainer.innerHTML = `
             <div class="stat-item">
-                <div class="stat-value">${stats.used_memory_human || 'N/A'}</div>
-                <div class="stat-label">Memory Used</div>
+                <div class="stat-value">${stats.used_memory_human || tr('flow.stats.notAvailable')}</div>
+                <div class="stat-label">${tr('flow.stats.memoryUsed')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.total_commands_processed || '0'}</div>
-                <div class="stat-label">Commands Processed</div>
+                <div class="stat-label">${tr('flow.stats.commandsProcessed')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.connected_clients || '0'}</div>
-                <div class="stat-label">Connected Clients</div>
+                <div class="stat-label">${tr('flow.stats.connectedClients')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.keyspace_hits || '0'}</div>
-                <div class="stat-label">Keyspace Hits</div>
+                <div class="stat-label">${tr('flow.stats.keyspaceHits')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.keyspace_misses || '0'}</div>
-                <div class="stat-label">Keyspace Misses</div>
+                <div class="stat-label">${tr('flow.stats.keyspaceMisses')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.total_keys || '0'}</div>
-                <div class="stat-label">Total Keys</div>
+                <div class="stat-label">${tr('flow.stats.totalKeys')}</div>
             </div>
         `;
     } else if (currentServiceName === 'memcached') {
         statsContainer.innerHTML = `
             <div class="stat-item">
-                <div class="stat-value">${stats.bytes || 'N/A'}</div>
-                <div class="stat-label">Memory Used</div>
+                <div class="stat-value">${stats.bytes || tr('flow.stats.notAvailable')}</div>
+                <div class="stat-label">${tr('flow.stats.memoryUsed')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.cmd_get || '0'}</div>
-                <div class="stat-label">GET Commands</div>
+                <div class="stat-label">${tr('flow.stats.getCommands')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.cmd_set || '0'}</div>
-                <div class="stat-label">SET Commands</div>
+                <div class="stat-label">${tr('flow.stats.setCommands')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.curr_connections || '0'}</div>
-                <div class="stat-label">Current Connections</div>
+                <div class="stat-label">${tr('flow.stats.currentConnections')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.get_hits || '0'}</div>
-                <div class="stat-label">Cache Hits</div>
+                <div class="stat-label">${tr('flow.stats.cacheHits')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.get_misses || '0'}</div>
-                <div class="stat-label">Cache Misses</div>
+                <div class="stat-label">${tr('flow.stats.cacheMisses')}</div>
             </div>
         `;
     }
@@ -6942,26 +7061,26 @@ function renderServiceStats(stats: any): void {
 async function flushServiceData(): Promise<void> {
     if (!currentServiceName) return;
     
-    const confirmed = confirm(`⚠️ Are you sure you want to flush ALL data from ${currentServiceName}?\n\nThis action cannot be undone!`);
+    const confirmed = confirm(tr('flow.stats.confirmFlush', { service: currentServiceName }));
     if (!confirmed) return;
     
     try {
-        showLoadingOverlay('Flushing Data', `Clearing all data from ${currentServiceName}...`);
+        showLoadingOverlay(tr('flow.stats.flushTitle'), tr('flow.stats.flushMessage', { service: currentServiceName }));
         
         const result = await ipcRenderer.invoke('flush-service-data', currentServiceName);
         
         hideLoadingOverlay();
         
         if (result.success) {
-            showSuccess(`${currentServiceName} data flushed successfully!`);
+            showSuccess(tr('flow.stats.flushed', { service: currentServiceName }));
             // Refresh stats to show empty state
             await refreshServiceStats();
         } else {
-            showError(`Failed to flush ${currentServiceName}: ${result.error}`);
+            showError(tr('flow.stats.flushFailed', { service: currentServiceName, error: result.error }));
         }
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error flushing service data: ' + (error as Error).message);
+        showError(tr('flow.stats.flushError', { error: (error as Error).message }));
     }
 }
 
@@ -6988,7 +7107,7 @@ async function confirmRemoveProject(): Promise<void> {
     
     try {
         closeModal();
-        showLoadingOverlay('Removing Project', `Removing ${currentProjectName}...`);
+        showLoadingOverlay(tr('flow.remove.overlayTitle'), tr('flow.remove.overlayMessage', { project: currentProjectName }));
         
         const preserveDatabase = (document.getElementById('preserve-database') as HTMLInputElement)?.checked || false;
         const args = [currentProjectName, '--json-output'];
@@ -7002,9 +7121,9 @@ async function confirmRemoveProject(): Promise<void> {
         hideLoadingOverlay();
         
         if (result.code === 0) {
-            showSuccess(`Project "${currentProjectName}" removed successfully!`);
+            showSuccess(tr('flow.remove.success', { project: currentProjectName }));
         } else {
-            showError(`Failed to remove project: ${result.stderr || result.stdout}`);
+            showError(tr('flow.remove.failed', { error: result.stderr || result.stdout }));
         }
         
         // Refresh project list
@@ -7014,7 +7133,7 @@ async function confirmRemoveProject(): Promise<void> {
         }, 1000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error removing project: ' + (error as Error).message);
+        showError(tr('flow.remove.error', { error: (error as Error).message }));
     }
 }
 
@@ -7025,7 +7144,7 @@ function editProject(projectName: string): void {
     // Find the project data
     const parsed = projects.find(p => p.name === projectName);
     if (!parsed) {
-        showError('Project not found');
+        showError(tr('flow.edit.notFound'));
         return;
     }
 
@@ -7068,7 +7187,7 @@ async function submitEditProject(): Promise<void> {
     
     try {
         closeModal();
-        showLoadingOverlay('Updating Project', `Updating ${displayName}...`);
+        showLoadingOverlay(tr('flow.edit.overlayTitle'), tr('flow.edit.overlayMessage', { project: displayName }));
         
         // Update the docker-compose.yaml file directly
         const result = await ipcRenderer.invoke('update-project-metadata', currentProjectName, {
@@ -7090,7 +7209,7 @@ async function submitEditProject(): Promise<void> {
                 edited.emoji = emoji;
             }
 
-            showSuccess(`Project "${displayName}" updated successfully!`);
+            showSuccess(tr('flow.edit.success', { project: displayName }));
             renderProjects();
             renderFilterBar();   // counts derive from the project list
 
@@ -7099,11 +7218,11 @@ async function submitEditProject(): Promise<void> {
                 loadProjects();
             }, 1000);
         } else {
-            showError(`Failed to update project: ${result.error}`);
+            showError(tr('flow.edit.failed', { error: result.error }));
         }
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error updating project: ' + (error as Error).message);
+        showError(tr('flow.edit.error', { error: (error as Error).message }));
     }
 }
 
@@ -7135,6 +7254,15 @@ async function submitEditProject(): Promise<void> {
 };
 (window as any).setTerminalFontSize = setTerminalFontSize;
 (window as any).setUiZoom = setUiZoom;
+(window as any).setUiLanguage = setUiLanguage;
+(window as any).setAgentLanguage = setAgentLanguage;
+(window as any).confirmFirstLanguage = confirmFirstLanguage;
+(window as any).previewFirstLanguage = previewFirstLanguage;
+(window as any).maybeAskLanguage = maybeAskLanguage;
+(window as any).__i18n = () => ({ ...i18nState, current: i18n.getLanguage() });
+(window as any).__tr = tr;
+// Test hook: behave as if no language had been chosen yet.
+(window as any).__forgetLanguageChoice = () => { i18nState.chosen = false; };
 (window as any).__zeltroGlitch = () => zeltroPainter.glitchNow();
 (window as any).__themeBackground = () => ({
     canvas: !!bgCanvas && bgCanvas.style.display !== 'none', theme: bgCanvas?.dataset.theme || '',
@@ -7324,8 +7452,9 @@ async function submitEditProject(): Promise<void> {
 // Test-only: drive the panel through each state without a 150MB download.
 (window as any).__setDictationState = (st: DictationState) => {
     dictationState = st;
-    dictationDetail = st === 'downloading' ? 'Downloading speech model 42%'
-        : st === 'error' ? 'Could not load the model: test' : '';
+    // The same keys the real code path uses, so the panel reads as it would.
+    dictationDetail = () => st === 'downloading' ? tr('flow.dictation.downloadingPercent', { percent: 42 })
+        : st === 'error' ? tr('flow.dictation.loadFailed', { error: 'test' }) : '';
     renderDictationStatus();
 };
 (window as any).refreshMicButtons = refreshMicButtons;
@@ -7396,13 +7525,13 @@ function renderUpdateBanner(): void {
         bar.style.display = 'none';
         return;
     }
-    const names = behind.map((r) => `${r.label} (${r.behind} behind)`).join(', ');
+    const names = behind.map((r) => tr('flow.updates.behindShort', { label: r.label, count: r.behind })).join(', ');
     bar.style.display = '';
     bar.innerHTML = `
-        <span>Update available — ${escapeHtml(names)}</span>
-        <button class="btn btn-primary btn-small" onclick="showUpdates()">Review</button>
+        <span>${tr('flow.updates.available', { names: escapeHtml(names) })}</span>
+        <button class="btn btn-primary btn-small" onclick="showUpdates()">${tr('flow.updates.review')}</button>
         <button class="btn btn-secondary btn-small" data-testid="update-banner-dismiss"
-                onclick="dismissUpdateBanner()">Dismiss</button>`;
+                onclick="dismissUpdateBanner()">${tr('common.dismiss')}</button>`;
 }
 
 // Checked once at startup, in the background. A network call on the critical
@@ -7429,7 +7558,7 @@ function renderUpdates(): void {
     if (!host) return;
 
     if (updateStatus.length === 0) {
-        host.innerHTML = `<p class="app-list-empty">No Zeltro checkouts found to update.</p>`;
+        host.innerHTML = `<p class="app-list-empty">${tr('flow.updates.noCheckouts')}</p>`;
         return;
     }
 
@@ -7437,9 +7566,9 @@ function renderUpdates(): void {
         let state: string;
         let cls: string;
         if (r.error)            { state = r.error; cls = 'bad'; }
-        else if (r.behind > 0)  { state = `${r.behind} commit${r.behind === 1 ? '' : 's'} behind`; cls = 'bad'; }
-        else if (r.ahead > 0)   { state = `${r.ahead} ahead — nothing to pull`; cls = 'ok'; }
-        else                    { state = 'up to date'; cls = 'ok'; }
+        else if (r.behind > 0)  { state = tr('flow.updates.commitsBehind', { count: r.behind }); cls = 'bad'; }
+        else if (r.ahead > 0)   { state = tr('flow.updates.ahead', { count: r.ahead }); cls = 'ok'; }
+        else                    { state = tr('flow.updates.upToDate'); cls = 'ok'; }
 
         return `
         <div class="update-row" data-testid="update-${escapeHtml(r.id)}">
@@ -7448,10 +7577,10 @@ function renderUpdates(): void {
                 <span class="update-branch">${escapeHtml(r.branch)} @ ${escapeHtml(r.local || '?')}</span>
             </div>
             <p class="ssh-status ${cls}" data-testid="update-state-${escapeHtml(r.id)}">${escapeHtml(state)}</p>
-            ${r.dirty ? `<p class="settings-note">Uncommitted changes — commit or stash before updating.</p>` : ''}
+            ${r.dirty ? `<p class="settings-note">${tr('flow.updates.dirty')}</p>` : ''}
             ${r.behind > 0 && !r.dirty
                 ? `<button class="btn btn-primary btn-small" data-testid="update-run-${escapeHtml(r.id)}"
-                           onclick="runUpdate('${escapeHtml(r.id)}')">Update</button>`
+                           onclick="runUpdate('${escapeHtml(r.id)}')">${tr('common.update')}</button>`
                 : ''}
         </div>`;
     }).join('');
@@ -7460,18 +7589,18 @@ function renderUpdates(): void {
 async function showUpdates(): Promise<void> {
     showModal('updates-modal');
     const host = document.getElementById('updates-list');
-    if (host) host.innerHTML = `<p class="app-list-empty">Checking…</p>`;
+    if (host) host.innerHTML = `<p class="app-list-empty">${tr('flow.updates.checking')}</p>`;
     await checkUpdatesInBackground();
     renderUpdates();
 }
 
 async function runUpdate(repoId: string): Promise<void> {
     const row = document.querySelector(`[data-testid="update-state-${repoId}"]`);
-    if (row) { row.textContent = 'Updating…'; row.className = 'ssh-status testing'; }
+    if (row) { row.textContent = tr('flow.updates.updating'); row.className = 'ssh-status testing'; }
 
     const result = await ipcRenderer.invoke('update-repo', repoId);
     if (result.ok) {
-        showSuccess(`${result.detail} Restart Zeltro to use it.`);
+        showSuccess(tr('flow.updates.restartToUse', { detail: result.detail }));
     } else {
         // A refusal or a conflict is shown as-is. Summarising git's own message
         // loses the part that says which file, which is the part that matters.
@@ -7480,6 +7609,14 @@ async function runUpdate(repoId: string): Promise<void> {
     await checkUpdatesInBackground();
     renderUpdates();
 }
+
+// Parts of this region that are built by code and kept, so a language change
+// redraws them rather than leaving the old language on screen.
+i18nRerenders.push(
+    () => renderGithubStatus(), () => refreshMicButtons(), () => renderUpdateBanner(),
+    () => { if (document.getElementById('updates-modal')?.classList.contains('show') && updateStatus.length) renderUpdates(); },
+    () => { if (document.getElementById('install-app-modal')?.classList.contains('show') && appCatalog.length) renderAppCatalog(); }
+);
 
 function showAboutModal(): void {
     const modal = document.getElementById('about-modal');

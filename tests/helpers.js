@@ -37,6 +37,13 @@ function testUserDataDir() { return TEST_USER_DATA; }
 
 async function launchApp(options = {}) {
   fs.mkdirSync(TEST_USER_DATA, { recursive: true });
+  // English, already chosen, unless a test says otherwise — or the first-run
+  // language window sits over everything the suite tries to click. The test of
+  // that window removes this file itself.
+  const uiSettings = path.join(TEST_USER_DATA, 'ui-settings.json');
+  if (!fs.existsSync(uiSettings) && !options.firstRun) {
+    fs.writeFileSync(uiSettings, JSON.stringify({ language: 'en', languageChosen: true }));
+  }
   const app = await electron.launch({
     // --no-focus so a test run does not steal the keyboard from whoever is at
     // the machine. Playwright drives the window over CDP, which does not need
