@@ -3875,6 +3875,9 @@ async function run() {
         /windows:\s*\n\s*runs-on: windows-latest/.test(wf) && /--win nsis/.test(wf));
       check('a release carries what installed copies need to update',
         /artifacts\/\*\*\/latest\.yml/.test(wf) && /artifacts\/\*\*\/\*\.exe\.blockmap/.test(wf) && /artifacts\/\*\*\/\*\.exe/.test(wf));
+      check('every release also carries the installer as Zeltro-Setup.exe, for the website\'s download link',
+        /cp "\$exe" artifacts\/windows-packages\/Zeltro-Setup\.exe/.test(wf)
+        && wf.indexOf('Fixed-name copy') < wf.indexOf('softprops/action-gh-release'));
       check('each package\'s version is the release tag\'s', (wf.match(/Version from the release tag/g) || []).length >= 3);
       // A clean Windows machine has no Visual C++ runtime, and onnxruntime
       // (dictation) cannot load without it. It ships app-local, beside the module.

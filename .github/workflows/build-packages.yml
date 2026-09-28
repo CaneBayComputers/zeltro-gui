@@ -189,6 +189,17 @@ jobs:
         with:
           path: artifacts
 
+      # A second copy under a fixed name, for zeltro.build's download button:
+      # releases/latest/download/Zeltro-Setup.exe then always serves the newest
+      # installer. Installed copies keep updating from the versioned file,
+      # which is the one latest.yml names.
+      - name: Fixed-name copy of the Windows installer
+        run: |
+          set -euo pipefail
+          exe=$(ls artifacts/windows-packages/Zeltro-Setup-*.exe)
+          [ "$(echo "$exe" | wc -l)" -eq 1 ] || { echo "expected one installer, found: $exe"; exit 1; }
+          cp "$exe" artifacts/windows-packages/Zeltro-Setup.exe
+
       - name: Checksums
         run: |
           cd artifacts
