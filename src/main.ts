@@ -1,5 +1,6 @@
 import { CLI_BIN, PRODUCT, CLI_CONFIG_DIR } from './branding';
 import { t, setLanguage, getLanguage, isLanguage, matchLanguage, intlLocale, LANGUAGES } from './i18n';
+import { prepareUserData } from './userdata';
 import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage } from 'electron';
 import * as path from 'path';
 import { spawn, ChildProcess, execSync } from 'child_process';
@@ -9,29 +10,12 @@ import * as crypto from 'crypto';
 import * as http from 'http';
 import * as https from 'https';
 
-// One settings folder, whichever way Zeltro was installed.
-//
-// Electron names the folder after the app: "zeltro-gui" when run from a
-// checkout, but "Zeltro" in a packaged build (the productName). So someone who
-// moved from the PowerShell or source install to the Windows installer — or
-// from a .deb back to a checkout — would find their SSH hosts, AI profiles and
-// language gone. Pinned to "zeltro-gui", and a packaged build's old "Zeltro"
-// folder is carried over the first time. The test suite passes its own
-// --user-data-dir, which is left alone.
-(() => {
-  if (app.commandLine.hasSwitch('user-data-dir')) return;
-  const appData = app.getPath('appData');
-  const pinned = path.join(appData, 'zeltro-gui');
-  const legacy = path.join(appData, 'Zeltro');
-  try {
-    if (!fs.existsSync(pinned) && legacy !== pinned && fs.existsSync(legacy)) {
-      fs.cpSync(legacy, pinned, { recursive: true });
-    }
-  } catch {
-    // A failed copy only means starting fresh; the old folder is untouched.
-  }
-  app.setPath('userData', pinned);
-})();
+// One settings folder, whichever way Zeltro was installed — see userdata.ts.
+// The test suite passes its own --user-data-dir, which is left alone.
+if (!app.commandLine.hasSwitch('user-data-dir')) {
+  const { dir } = prepareUserData(app.getPath('appData'), fs);
+  app.setPath('userData', dir);
+}
 
 // Windows groups taskbar buttons and matches pinned shortcuts by this id. The
 // installer's shortcuts carry the appId; without the same id here, a running

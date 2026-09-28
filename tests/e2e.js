@@ -3697,9 +3697,44 @@ async function run() {
         && !!(pkg.dependencies || {})['electron-updater']);
       // Otherwise moving from the PowerShell install to the installer loses
       // every SSH host and AI profile: Electron names the folder after the app.
-      check('settings live in one folder however Zeltro was installed',
-        /app\.setPath\('userData', pinned\)/.test(mainW) && /path\.join\(appData, 'zeltro-gui'\)/.test(mainW)
-        && /hasSwitch\('user-data-dir'\)/.test(mainW));
+      // Run for real against scratch folders: this is the difference between
+      // an upgrade and someone's SSH hosts appearing to vanish.
+      {
+        const { prepareUserData } = require(pathMod.join(ROOT, 'dist/userdata.js'));
+        const osU = require('os');
+        const scratch = () => fsMod.mkdtempSync(pathMod.join(osU.tmpdir(), 'zeltro-userdata-'));
+        const write = (f, body = '{}') => { fsMod.mkdirSync(pathMod.dirname(f), { recursive: true }); fsMod.writeFileSync(f, body); };
+
+        const a = scratch();   // a source/PowerShell install: settings under "Electron"
+        write(pathMod.join(a, 'Electron', 'ssh-hosts.json'), '{"hosts":["kept"]}');
+        const ra = prepareUserData(a, fsMod);
+        check('settings from a source install ("Electron") are carried over',
+          ra.dir === pathMod.join(a, 'zeltro-gui')
+          && fsMod.readFileSync(pathMod.join(a, 'zeltro-gui', 'ssh-hosts.json'), 'utf8').includes('kept')
+          && fsMod.existsSync(pathMod.join(a, 'Electron', 'ssh-hosts.json')), JSON.stringify(ra));
+
+        const b = scratch();   // "Electron" belonging to some other app
+        write(pathMod.join(b, 'Electron', 'Preferences'));
+        prepareUserData(b, fsMod);
+        check('another app\'s "Electron" folder is not taken over',
+          !fsMod.existsSync(pathMod.join(b, 'zeltro-gui', 'Preferences')));
+
+        const c = scratch();   // a packaged build: settings under "Zeltro"
+        write(pathMod.join(c, 'Zeltro', 'ai-profiles.json'));
+        prepareUserData(c, fsMod);
+        check('settings from a packaged install ("Zeltro") are carried over',
+          fsMod.existsSync(pathMod.join(c, 'zeltro-gui', 'ai-profiles.json')));
+
+        const d = scratch();   // already migrated: nothing is overwritten
+        write(pathMod.join(d, 'zeltro-gui', 'ssh-hosts.json'), 'current');
+        write(pathMod.join(d, 'Electron', 'ssh-hosts.json'), 'older');
+        prepareUserData(d, fsMod);
+        check('an existing settings folder is never overwritten',
+          fsMod.readFileSync(pathMod.join(d, 'zeltro-gui', 'ssh-hosts.json'), 'utf8') === 'current');
+        for (const dir of [a, b, c, d]) fsMod.rmSync(dir, { recursive: true, force: true });
+      }
+      check('the suite\'s own --user-data-dir is left alone',
+        /hasSwitch\('user-data-dir'\)/.test(mainW) && /prepareUserData\(app\.getPath\('appData'\), fs\)/.test(mainW));
       check('the taskbar matches the installed shortcuts', /setAppUserModelId\('com\.canebaycomputers\.zeltro'\)/.test(mainW));
 
       const wf = fsMod.readFileSync(pathMod.join(ROOT, '.github/workflows/build-packages.yml'), 'utf8');

@@ -140,7 +140,11 @@ jobs:
       # The installer: NSIS, unsigned. npmRebuild is off because every native
       # module here ships Windows prebuilds (node-pty's win32-x64, onnxruntime),
       # and a from-source rebuild of node-pty is what would need Visual Studio.
+      # bash, not the runner's default PowerShell: pwsh splits -c.npmRebuild
+      # into "-c" and ".npmRebuild=false", and electron-builder then tries to
+      # open the second as a config file.
       - name: Build the Windows installer
+        shell: bash
         run: npx electron-builder --win nsis --x64 --publish never -c.npmRebuild=false
 
       # latest.yml and the .blockmap are what installed copies read to update
