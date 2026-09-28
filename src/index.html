@@ -397,6 +397,11 @@
                     
                 </div>
 
+                <!-- Shown when an agent opened Settings through `zeltro gui settings`:
+                     who asked, and why. Cleared when Settings is next opened. -->
+                <p id="settings-agent-request" class="agent-request-banner" data-testid="settings-agent-request"
+                   data-no-i18n style="display: none;"></p>
+
                 <!--
                     Shared Services, moved here from the bottom of the
                     dashboard. Services are per host — each machine has its own
@@ -498,6 +503,30 @@
                         </label>
                         <span class="form-help" data-i18n-html="page.settings.general.agentBusHelp_html">Agents use <code>zeltro peers</code> and <code>zeltro send</code>;
                             Zeltro types each message into the recipient's terminal, marked with who sent it.</span>
+                    </div>
+                    <div class="form-group">
+                        <label class="checkbox-row">
+                            <input type="checkbox" id="agent-gui-enabled" data-testid="agent-gui-enabled"
+                                   onchange="setAgentGuiEnabled(this.checked)" checked>
+                            <span data-i18n="page.settings.general.agentGui">Let AI agents ask the app for things</span>
+                        </label>
+                        <span class="form-help" data-i18n="page.settings.general.agentGuiHelp">Open a Settings page, ask you a question, ask you for a secret, open the project in your browser, or send you a notification. Nothing destructive, and each request says which project asked.</span>
+                    </div>
+                    <div class="form-group notify-prefs" data-testid="notify-prefs">
+                        <label data-i18n="page.settings.general.notifyTitle">Notifications from agents</label>
+                        <label class="checkbox-row"><input type="checkbox" id="notify-turn" data-testid="notify-turn"
+                               onchange="setNotifyPref('turn', this.checked)" checked>
+                            <span data-i18n="page.settings.general.notifyTurn">Mark a project when its agent finishes a turn</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="notify-input" data-testid="notify-input"
+                               onchange="setNotifyPref('input', this.checked)" checked>
+                            <span data-i18n="page.settings.general.notifyInput">Tell me when an agent needs my input</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="notify-build" data-testid="notify-build"
+                               onchange="setNotifyPref('build', this.checked)" checked>
+                            <span data-i18n="page.settings.general.notifyBuild">Tell me when a build finishes</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="notify-os" data-testid="notify-os"
+                               onchange="setNotifyPref('os', this.checked)" checked>
+                            <span data-i18n="page.settings.general.notifyOs">Use system notifications when Zeltro is in the background</span></label>
+                        <span class="form-help" data-i18n="page.settings.general.notifyHelp">These come from the agents' own hooks, or from Zeltro watching the terminal. None of them costs AI tokens.</span>
                     </div>
 
                     <div id="dictation-status" data-testid="dictation-status"></div>
@@ -897,6 +926,25 @@
             </div>
         </div>
 
+        <!-- An agent asking something through `zeltro gui` (ask, secret, open).
+             Filled by guiDialog; the text is the agent's, so it is not translated. -->
+        <div id="gui-dialog-modal" class="modal" data-testid="gui-dialog">
+            <div class="modal-content" style="max-width: 520px;">
+                <div class="modal-header">
+                    <h3 id="gui-dialog-title" data-no-i18n></h3>
+                </div>
+                <div class="modal-body">
+                    <p id="gui-dialog-text" class="gui-dialog-text" data-testid="gui-dialog-text" data-no-i18n></p>
+                    <p id="gui-dialog-reason" class="form-help" data-no-i18n></p>
+                    <div id="gui-dialog-input-group" class="form-group" style="display: none;">
+                        <label id="gui-dialog-input-label" for="gui-dialog-input" data-no-i18n></label>
+                        <input type="password" id="gui-dialog-input" data-testid="gui-dialog-input" autocomplete="off" spellcheck="false">
+                    </div>
+                </div>
+                <div class="form-actions" id="gui-dialog-buttons"></div>
+            </div>
+        </div>
+
         <div id="profile-chooser-modal" class="modal" data-testid="profile-chooser">
             <div class="modal-content" style="max-width: 560px;">
                 <div class="modal-header">
@@ -1056,5 +1104,7 @@
 
     <script src="../dist/renderer.js"></script>
 
+    <!-- Notifications from agents (`zeltro gui notify` and hook events). -->
+    <div id="agent-toasts" class="agent-toasts" data-testid="agent-toasts" aria-live="polite"></div>
 </body>
 </html>

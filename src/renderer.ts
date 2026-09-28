@@ -1433,6 +1433,7 @@ function renderProjects(): void {
                     <h3 class="row-name" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</h3>
                     ${hostBadge}
                     ${sessionBadge}
+                    ${attentionBadge(key)}
                 </div>
                 ${project.description ? `<p class="project-description">${escapeHtml(project.description)}</p>` : ''}
                 <div class="project-urls">${projectUrls(parsed)}</div>
@@ -3996,6 +3997,10 @@ async function showSettings(tab: 'general' | 'appearance' | 'services' | 'hosts'
     renderDictationStatus();
     const busBox = document.getElementById('agent-bus-enabled') as HTMLInputElement | null;
     if (busBox) busBox.checked = agentBusEnabled();
+    renderAgentGuiSettings();
+    // An agent's reason for opening Settings belongs to that one opening.
+    const agentBanner = document.getElementById('settings-agent-request');
+    if (agentBanner) agentBanner.style.display = 'none';
     renderFontSizeControls();
     applyUiZoom();
     // Populate BEFORE showing, for the reason the old AI form learned the hard
@@ -4985,6 +4990,7 @@ function closeProjectSession(projectName: string): void {
 
 function selectProject(key: string): void {
     selectedProjectKey = key;
+    clearAttention(key);
     const { hostId, name } = splitProjectKey(key);
     const session = sessionForProject(hostId, name);
     activeTerminalId = session ? session.id : '';
@@ -5962,6 +5968,7 @@ function sendCompose(project: string): void {
     if (!text.trim()) return;
 
     typeIntoSession(session, text);
+    noteTurnStarted(session.id);
     input.value = '';
     input.focus();
 }
@@ -6056,7 +6063,10 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     // xterm labels its hidden input for screen readers itself, in English.
     term.textarea?.setAttribute('data-i18n-aria-label', 'panel.session.terminalInput');
     term.textarea?.setAttribute('aria-label', tr('panel.session.terminalInput'));
-    term.onData((data: string) => ipcRenderer.invoke('pty-input', id, data));
+    term.onData((data: string) => {
+        if (data.includes('\r')) noteTurnStarted(id);
+        ipcRenderer.invoke('pty-input', id, data);
+    });
     watchWorkspaceSize();
     renderProjects();
     fitTerminal(session);
@@ -6146,7 +6156,13 @@ const AI_AGENT_NAMES: Record<string, string> = {
 // error — the same shape as --classify-only, where an old CLI built a project
 // when asked to classify. So a profile is only ever sent to a host whose CLI
 // says it understands one.
-interface HostAiCaps { overrides: boolean; installed: string[] | null; agent: string; }
+interface HostAiCaps {
+    overrides: boolean; installed: string[] | null; agent: string;
+    /** The CLI knows `zeltro gui`. */
+    gui?: boolean;
+    /** Agents whose own hooks report turn-done and needs-input. */
+    guiEventAgents?: string[];
+}
 const hostAiCaps = new Map<string, HostAiCaps>();
 
 async function aiCapsFor(hostId: string, fresh = false): Promise<HostAiCaps> {
@@ -6359,6 +6375,7 @@ async function openBuildTerminal(projectName: string, idea: string, host: string
 ipcRenderer.on('pty-data', (_event: any, payload: { sessionId: string; data: string }) => {
     const session = terminalSessions.get(payload.sessionId);
     if (session) session.term.write(payload.data);
+    noteOutput(payload.sessionId);
 });
 
 ipcRenderer.on('pty-exit', (_event: any, payload: { sessionId: string; exitCode: number }) => {
@@ -6442,6 +6459,7 @@ async function publishBusSessionsNow(): Promise<void> {
     // Names first, so an address in an incoming message can always be matched.
     await Promise.all([...new Set(live.map((s) => s.hostId))].map(busNameFor));
 
+    const hosts = [...new Set(live.map((s) => s.hostId))];
     const sessions = agentBusEnabled()
         ? await Promise.all(live.map(async (s) => ({
             project: s.project,
@@ -6452,7 +6470,8 @@ async function publishBusSessionsNow(): Promise<void> {
         })))
         : [];
     try {
-        await ipcRenderer.invoke('bus-set-sessions', sessions);
+        await ipcRenderer.invoke('bus-set-sessions', sessions,
+            { hosts, messaging: agentBusEnabled(), gui: agentGuiEnabled() });
     } catch (error) {
         console.error('Could not publish sessions to the agent bus:', error);
     }
@@ -7976,3 +7995,378 @@ document.addEventListener('click', function(event: Event) {
 (window as any).showAboutModal = showAboutModal;
 (window as any).closeAboutModal = closeAboutModal;
 (window as any).showModal = showModal;
+
+
+// ---------------------------------------------------------------------------
+// Agents asking the app for things (`zeltro gui`)
+//
+// The CLI half is `zeltro gui <action>`: an agent in any session, on any host,
+// can open a Settings tab, ask a question with buttons, ask for a secret, open
+// the project in the browser, or send a notification. The main process fetches
+// the requests off each host's bus; this is where they are shown and answered.
+//
+// The list is short on purpose. Nothing destructive is on it, anything that
+// leaves the app asks first, and every request says which project it came
+// from — an agent can be talked into asking for things by what it reads.
+//
+// Replies go to an agent, so their error text is English, like bus messages.
+// ---------------------------------------------------------------------------
+
+interface GuiRequest {
+    version: number;
+    id: string;
+    action: string;
+    args: Record<string, any>;
+    from: { project: string; host: string; session?: string };
+    sent_at: string;
+}
+
+const AGENT_GUI_KEY = 'zeltro-gui-agent-actions';
+const NOTIFY_KEYS = {
+    turn: 'zeltro-gui-notify-turn',
+    input: 'zeltro-gui-notify-input',
+    build: 'zeltro-gui-notify-build',
+    os: 'zeltro-gui-notify-os'
+} as const;
+type NotifyPref = keyof typeof NOTIFY_KEYS;
+
+function agentGuiEnabled(): boolean {
+    try { return localStorage.getItem(AGENT_GUI_KEY) !== 'off'; } catch { return true; }
+}
+
+function setAgentGuiEnabled(on: boolean): void {
+    try { localStorage.setItem(AGENT_GUI_KEY, on ? 'on' : 'off'); } catch { /* private mode */ }
+    void publishBusSessions();
+}
+
+function notifyPref(which: NotifyPref): boolean {
+    try { return localStorage.getItem(NOTIFY_KEYS[which]) !== 'off'; } catch { return true; }
+}
+
+function setNotifyPref(which: NotifyPref, on: boolean): void {
+    try { localStorage.setItem(NOTIFY_KEYS[which], on ? 'on' : 'off'); } catch { /* private mode */ }
+}
+
+function renderAgentGuiSettings(): void {
+    const box = document.getElementById('agent-gui-enabled') as HTMLInputElement | null;
+    if (box) box.checked = agentGuiEnabled();
+    for (const which of Object.keys(NOTIFY_KEYS) as NotifyPref[]) {
+        const el = document.getElementById(`notify-${which}`) as HTMLInputElement | null;
+        if (el) el.checked = notifyPref(which);
+    }
+}
+
+function guiReply(hostId: string, id: string, status: 'ok' | 'declined' | 'refused' | 'error',
+                  extra: { result?: Record<string, any>; error?: string } = {}): Promise<unknown> {
+    return ipcRenderer.invoke('gui-reply', hostId, { version: 1, id, status, ...extra });
+}
+
+// Which session asked: by the id the app gave it, else by project on that host.
+function guiSource(hostId: string, req: GuiRequest): { session?: TerminalSession | undefined; project: string; hostId: string; key: string } {
+    const session = (req.from.session ? terminalSessions.get(req.from.session) : undefined)
+        || sessionForProject(hostId, req.from.project);
+    const project = session?.project || req.from.project;
+    const host = session?.hostId || hostId;
+    return { session, project, hostId: host, key: projectKey(host, project) };
+}
+
+// Where a project can be opened from here — the address its row links to.
+function projectAddress(hostId: string, name: string): string {
+    const project = projects.find((p) => ((p as any).hostId || 'local') === hostId && p.name === name) as any;
+    if (!project) return '';
+    if (hostId === 'local') return project.localUrl || '';
+    if (hostId === WSL_HOST) return project.port ? `http://localhost:${project.port}` : '';
+    const profile = sshProfiles.find((p) => p.id === hostId);
+    return profile && project.port ? `http://${profile.host}:${project.port}` : '';
+}
+
+// --- The dialog -------------------------------------------------------------
+//
+// One window, used by ask, secret and "open this link?". Requests queue: two
+// agents asking at once get their answers in turn, never crossed.
+
+interface GuiDialogSpec {
+    project: string;
+    text: string;
+    reason?: string;
+    input?: { label: string };
+    buttons: Array<{ label: string; value: string; primary?: boolean }>;
+}
+
+let guiDialogChain: Promise<unknown> = Promise.resolve();
+
+function guiDialog(spec: GuiDialogSpec): Promise<{ value: string; input: string } | null> {
+    const run = () => new Promise<{ value: string; input: string } | null>((resolve) => {
+        const modal = document.getElementById('gui-dialog-modal');
+        if (!modal) { resolve(null); return; }
+        const set = (id: string, text: string) => {
+            const el = document.getElementById(id);
+            if (el) { el.textContent = text; el.style.display = text ? '' : 'none'; }
+        };
+        set('gui-dialog-title', tr('flow.gui.fromAgent', { project: spec.project }));
+        set('gui-dialog-text', spec.text);
+        set('gui-dialog-reason', spec.reason || '');
+        const group = document.getElementById('gui-dialog-input-group');
+        const input = document.getElementById('gui-dialog-input') as HTMLInputElement | null;
+        if (group) group.style.display = spec.input ? '' : 'none';
+        set('gui-dialog-input-label', spec.input?.label || '');
+        if (input) input.value = '';
+
+        let done = false;
+        const finish = (answer: { value: string; input: string } | null) => {
+            if (done) return;
+            done = true;
+            observer.disconnect();
+            modal.classList.remove('show');
+            if (input) input.value = '';
+            resolve(answer);
+        };
+        // Closed any other way (Escape, a stray closeModal) counts as dismissed,
+        // so the agent is answered rather than left to time out.
+        const observer = new MutationObserver(() => { if (!modal.classList.contains('show')) finish(null); });
+
+        const buttons = document.getElementById('gui-dialog-buttons');
+        if (buttons) {
+            buttons.innerHTML = '';
+            spec.buttons.forEach((b, i) => {
+                const el = document.createElement('button');
+                el.className = `btn ${b.primary ? 'btn-primary' : 'btn-secondary'}`;
+                el.dataset.testid = `gui-dialog-button-${i}`;
+                el.textContent = b.label;
+                el.onclick = () => finish({ value: b.value, input: input?.value || '' });
+                buttons.appendChild(el);
+            });
+        }
+        showModal('gui-dialog-modal');
+        observer.observe(modal, { attributes: true, attributeFilter: ['class'] });
+        if (spec.input && input) setTimeout(() => input.focus(), 50);
+        else (buttons?.querySelector('.btn-primary') as HTMLElement | null)?.focus();
+    });
+    const next = guiDialogChain.then(run, run);
+    guiDialogChain = next;
+    return next;
+}
+
+// --- Notifications ----------------------------------------------------------
+
+type GuiLevel = 'info' | 'warning' | 'danger';
+
+function agentToast(level: GuiLevel, title: string, message: string, key: string): void {
+    const host = document.getElementById('agent-toasts');
+    if (!host) return;
+    const el = document.createElement('div');
+    el.className = `agent-toast agent-toast-${level}`;
+    el.dataset.testid = `agent-toast-${level}`;
+    el.setAttribute('role', level === 'danger' ? 'alert' : 'status');
+    el.innerHTML = `
+        <div class="agent-toast-body">
+            <strong class="agent-toast-title"></strong>
+            <span class="agent-toast-message"></span>
+        </div>
+        <button class="agent-toast-close" aria-label="${escapeHtml(tr('common.close'))}">×</button>`;
+    (el.querySelector('.agent-toast-title') as HTMLElement).textContent = title;
+    const msg = el.querySelector('.agent-toast-message') as HTMLElement;
+    msg.textContent = message;
+    if (!message) msg.remove();
+    (el.querySelector('.agent-toast-close') as HTMLElement).onclick = (e) => { e.stopPropagation(); el.remove(); };
+    el.onclick = () => { el.remove(); if (document.querySelector(`.project-row[data-key="${CSS.escape(key)}"]`)) selectProject(key); };
+    host.appendChild(el);
+    // Danger stays until dismissed; the rest step aside on their own.
+    if (level !== 'danger') setTimeout(() => el.remove(), level === 'warning' ? 15000 : 8000);
+    while (host.children.length > 5) host.firstElementChild?.remove();
+}
+
+// A system notification, only when the app is not what the user is looking at.
+function osNotify(title: string, body: string, key: string): void {
+    if (!notifyPref('os') || document.hasFocus()) return;
+    try {
+        const n = new Notification(title, { body });
+        n.onclick = () => { void ipcRenderer.invoke('focus-window'); if (key) selectProject(key); };
+    } catch { /* notifications unavailable */ }
+}
+
+function notifyFromAgent(level: GuiLevel, title: string, message: string, key: string): void {
+    agentToast(level, title, message, key);
+    osNotify(title, message, key);
+}
+
+// --- Attention: a mark on a project row until it is looked at -----------------
+
+const attention = new Map<string, 'turn' | 'input'>();
+
+function attentionBadge(key: string): string {
+    const kind = attention.get(key);
+    if (!kind) return '';
+    return `<span class="row-attention ${kind}" data-testid="row-attention-${escapeHtml(splitProjectKey(key).name)}"
+                  title="${escapeHtml(kind === 'input' ? tr('flow.gui.needsInputBadge') : tr('flow.gui.turnDoneBadge'))}"></span>`;
+}
+
+function markAttention(key: string, kind: 'turn' | 'input'): void {
+    // "Needs you" outranks "finished".
+    if (attention.get(key) === 'input' && kind === 'turn') return;
+    attention.set(key, kind);
+    renderProjects();
+}
+
+function clearAttention(key: string): void {
+    if (!attention.delete(key)) return;
+    document.querySelector(`.project-row[data-key="${CSS.escape(key)}"] .row-attention`)?.remove();
+}
+
+// Is this session what the user is looking at right now?
+function sessionOnScreen(session?: TerminalSession): boolean {
+    return !!session && session.id === activeTerminalId && document.hasFocus();
+}
+
+function handleGuiEvent(src: { session?: TerminalSession | undefined; project: string; key: string }, event: string): void {
+    if (sessionOnScreen(src.session)) return;
+    if (event === 'turn-done') {
+        if (notifyPref('turn')) markAttention(src.key, 'turn');
+    } else if (event === 'needs-input') {
+        if (!notifyPref('input')) return;
+        markAttention(src.key, 'input');
+        notifyFromAgent('warning', tr('flow.gui.needsInputTitle', { project: src.project }), '', src.key);
+    } else if (event === 'build-done') {
+        if (!notifyPref('build')) return;
+        markAttention(src.key, 'turn');
+        notifyFromAgent('info', tr('flow.gui.buildDoneTitle', { project: src.project }), '', src.key);
+    }
+}
+
+// --- Requests ---------------------------------------------------------------
+
+const SETTINGS_TABS: Record<string, 'general' | 'appearance' | 'services' | 'hosts' | 'ai' | 'github'> = {
+    general: 'general', appearance: 'appearance', services: 'services', remotes: 'hosts', ai: 'ai', github: 'github'
+};
+
+async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> {
+    const src = guiSource(hostId, req);
+    const a = req.args || {};
+    const refuse = (error: string) => guiReply(hostId, req.id, 'refused', { error });
+
+    switch (req.action) {
+        case 'settings': {
+            const tab = SETTINGS_TABS[String(a.tab)];
+            if (!tab) { await refuse(`Unknown settings tab: ${a.tab}. Use one of ${Object.keys(SETTINGS_TABS).join(', ')}.`); return; }
+            await showSettings(tab);
+            const banner = document.getElementById('settings-agent-request');
+            if (banner) {
+                banner.textContent = a.reason
+                    ? tr('flow.gui.settingsBanner', { project: src.project, reason: String(a.reason) })
+                    : tr('flow.gui.settingsBannerNoReason', { project: src.project });
+                banner.style.display = '';
+            }
+            await guiReply(hostId, req.id, 'ok', { result: {} });
+            return;
+        }
+        case 'ask': {
+            const options = (Array.isArray(a.options) ? a.options : []).map(String).filter(Boolean).slice(0, 6);
+            if (!a.question || options.length === 0) { await refuse('ask needs a question and at least one --option.'); return; }
+            const choice = await guiDialog({
+                project: src.project, text: String(a.question),
+                buttons: [
+                    { label: tr('common.dismiss'), value: '' },
+                    ...options.map((o: string) => ({ label: o, value: o, primary: o === a.default }))
+                ]
+            });
+            await (choice && choice.value
+                ? guiReply(hostId, req.id, 'ok', { result: { answer: choice.value } })
+                : guiReply(hostId, req.id, 'declined'));
+            return;
+        }
+        case 'secret': {
+            const name = String(a.name || '');
+            const file = String(a.file || '.env');
+            if (!/^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(name)) { await refuse('secret needs a variable name like OPENAI_API_KEY.'); return; }
+            const answer = await guiDialog({
+                project: src.project,
+                text: tr('flow.gui.secretAsk', { name, file, project: src.project }),
+                reason: a.reason ? String(a.reason) : '',
+                input: { label: name },
+                buttons: [{ label: tr('common.cancel'), value: '' }, { label: tr('common.save'), value: 'save', primary: true }]
+            });
+            await (answer && answer.value === 'save' && answer.input
+                ? guiReply(hostId, req.id, 'ok', { result: { value: answer.input } })
+                : guiReply(hostId, req.id, 'declined'));
+            return;
+        }
+        case 'notify': {
+            const level: GuiLevel = ['info', 'warning', 'danger'].includes(a.level) ? a.level : 'info';
+            const title = String(a.title || '').slice(0, 200) || tr('flow.gui.fromAgent', { project: src.project });
+            notifyFromAgent(level, `${src.project}: ${title}`, String(a.message || '').slice(0, 1000), src.key);
+            return;
+        }
+        case 'open': {
+            const own = projectAddress(src.hostId, src.project);
+            if (a.project) {
+                if (!own) { await refuse('This project has no address to open. Is it running?'); return; }
+                openUrl(own);
+                await guiReply(hostId, req.id, 'ok', { result: { url: own } });
+                return;
+            }
+            const url = String(a.url || '');
+            if (!/^https?:\/\/[^\s]+$/i.test(url)) { await refuse('open takes an http:// or https:// URL, or --project.'); return; }
+            const sameSite = !!own && (url === own || url.startsWith(own.replace(/\/$/, '') + '/'));
+            if (!sameSite) {
+                const ok = await guiDialog({
+                    project: src.project, text: tr('flow.gui.openAsk', { url }),
+                    buttons: [{ label: tr('common.cancel'), value: '' }, { label: tr('flow.gui.open'), value: 'open', primary: true }]
+                });
+                if (!ok || ok.value !== 'open') { await guiReply(hostId, req.id, 'declined'); return; }
+            }
+            openUrl(url);
+            await guiReply(hostId, req.id, 'ok', { result: { url } });
+            return;
+        }
+        case 'event':
+            handleGuiEvent(src, String(a.event));
+            return;
+        default:
+            await refuse(`This Zeltro app does not support "${req.action}". Update the app, or do it another way.`);
+    }
+}
+
+ipcRenderer.on('gui-request', (_event: any, payload: { hostId: string; request: GuiRequest }) => {
+    void handleGuiRequest(payload.hostId, payload.request).catch((error) => {
+        console.error('gui request failed:', error);
+        void guiReply(payload.hostId, payload.request.id, 'error', { error: String((error as Error)?.message || error) });
+    });
+});
+
+// --- When an agent's own hooks cannot say "turn done" -------------------------
+//
+// Claude Code, Codex and Aider report it themselves through `zeltro gui event`
+// (the CLI wires their hooks; the host's probe says which). Gemini and Qwen
+// cannot, so for them the app watches: a turn starts when Enter goes in, and is
+// over once the terminal has been quiet for a while. It costs no tokens either
+// way.
+
+const turnWatch = new Map<string, { working: boolean; lastOutput: number }>();
+const TURN_QUIET_MS = 6000;
+
+function noteTurnStarted(sessionId: string): void {
+    turnWatch.set(sessionId, { working: true, lastOutput: Date.now() });
+}
+
+function noteOutput(sessionId: string): void {
+    const w = turnWatch.get(sessionId);
+    if (w) w.lastOutput = Date.now();
+}
+
+async function reportsOwnTurns(session: TerminalSession): Promise<boolean> {
+    const caps = await aiCapsFor(session.hostId);
+    const agent = session.agent || caps.agent || '';
+    return !!caps.gui && (caps.guiEventAgents || []).includes(agent);
+}
+
+setInterval(() => {
+    for (const [id, w] of turnWatch) {
+        if (!w.working || Date.now() - w.lastOutput < TURN_QUIET_MS) continue;
+        w.working = false;
+        const session = terminalSessions.get(id);
+        if (!session || session.exited) { turnWatch.delete(id); continue; }
+        void reportsOwnTurns(session).then((own) => {
+            if (!own) handleGuiEvent({ session, project: session.project, key: projectKey(session.hostId, session.project) }, 'turn-done');
+        });
+    }
+}, 1000);

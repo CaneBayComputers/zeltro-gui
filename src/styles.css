@@ -3265,3 +3265,57 @@ body { overflow: hidden; }
 }
 .git-identity h4 { margin: 0 0 0.25rem; }
 .git-identity .ssh-row { margin-top: 0.8rem; }
+
+/* Agents asking the app for things (`zeltro gui`). */
+.agent-request-banner {
+    margin: 0.8rem 1.5rem 0;
+    padding: 0.6rem 0.9rem;
+    border: 1px solid var(--accent-purple, #a855f7);
+    border-radius: 8px;
+    background: rgba(168, 85, 247, 0.10);
+    color: var(--text-primary);
+    font-size: 0.9rem;
+}
+.gui-dialog-text { margin: 0 0 0.6rem; white-space: pre-wrap; color: var(--text-primary); }
+#gui-dialog-buttons { flex-wrap: wrap; }
+
+.agent-toasts {
+    position: fixed;
+    right: 1rem;
+    bottom: 1rem;
+    z-index: 5000;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-width: min(380px, calc(100vw - 2rem));
+}
+.agent-toast {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    padding: 0.7rem 0.8rem 0.7rem 0.9rem;
+    border-radius: 10px;
+    border: 1px solid var(--border-subtle);
+    border-left-width: 4px;
+    background: var(--bg-secondary);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+}
+.agent-toast-info { border-left-color: #38bdf8; }
+.agent-toast-warning { border-left-color: #f59e0b; }
+.agent-toast-danger { border-left-color: #ef4444; background: color-mix(in srgb, var(--bg-secondary) 88%, #ef4444); }
+.agent-toast-body { display: flex; flex-direction: column; gap: 0.2rem; flex: 1; min-width: 0; }
+.agent-toast-title { color: var(--text-primary); font-size: 0.92rem; }
+.agent-toast-message { color: var(--text-secondary); font-size: 0.85rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-toast-close { background: none; border: 0; color: var(--text-muted); font-size: 1.1rem; cursor: pointer; line-height: 1; }
+
+/* A project whose agent finished a turn, or needs you, while you were elsewhere. */
+.row-attention {
+    width: 9px; height: 9px; border-radius: 50%;
+    flex: 0 0 auto;
+    margin-left: 0.2rem;
+    background: #38bdf8;
+    box-shadow: 0 0 6px #38bdf8;
+}
+.row-attention.input { background: #f59e0b; box-shadow: 0 0 6px #f59e0b; }
+.notify-prefs .checkbox-row { margin: 0.3rem 0; }

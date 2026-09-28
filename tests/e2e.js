@@ -3072,6 +3072,136 @@ async function run() {
           check('a message from one project arrives in another\'s terminal, marked with its sender',
             new RegExp(`GOT: \\[Zeltro message from ${first}@\\S+\\] hello over the bus`).test(got), got.slice(-400));
 
+          // --- Agents asking the app (`zeltro gui`) ----------------------------
+          //
+          // The suite plays the CLI: a request file in <bus>/gui/requests, as
+          // `zeltro gui` writes it, and the reply read back from gui/replies.
+          {
+            const fsG = require('fs');
+            const pathG = require('path');
+            const guiDir = pathG.join(TEST_BUS_DIR, 'gui');
+            let seq = 0;
+            const ask = async (action, args, session = '') => {
+              const id = `suite-${Date.now()}-${++seq}`;
+              fsG.mkdirSync(pathG.join(guiDir, 'requests'), { recursive: true });
+              const tmp = pathG.join(guiDir, 'requests', `.${id}.tmp`);
+              fsG.writeFileSync(tmp, JSON.stringify({ version: 1, id, action, args,
+                from: { project: first, host: 'suite', session }, sent_at: new Date().toISOString() }));
+              fsG.renameSync(tmp, pathG.join(guiDir, 'requests', `${id}.json`));
+              return id;
+            };
+            const reply = async (id, ms = 10000) => {
+              const f = pathG.join(guiDir, 'replies', `${id}.json`);
+              for (let i = 0; i < ms / 250; i++) {
+                if (fsG.existsSync(f)) { const r = JSON.parse(fsG.readFileSync(f, 'utf8')); fsG.unlinkSync(f); return r; }
+                await win.waitForTimeout(250);
+              }
+              return null;
+            };
+
+            let id = await ask('ask', { question: 'Push to the new repo now?', options: ['Yes', 'Not yet'], default: 'Yes' });
+            await win.waitForSelector('#gui-dialog-modal.show', { timeout: 8000 });
+            check('an agent\'s question opens a dialog naming the project that asked',
+              (await win.textContent('#gui-dialog-title')).includes(first)
+              && (await win.textContent(t('gui-dialog-text'))) === 'Push to the new repo now?');
+            await screenshot(win, '33-agent-ask');
+            await win.click(t('gui-dialog-button-1'));
+            let r = await reply(id);
+            check('the chosen answer goes back to the agent', r?.status === 'ok' && r.result?.answer === 'Yes', JSON.stringify(r));
+            const perm = (fsG.statSync(pathG.join(guiDir, 'replies')).mode & 0o777).toString(8);
+            check('replies are private to the user', perm === '700', perm);
+
+            id = await ask('ask', { question: 'Deploy?', options: ['Go'] });
+            await win.waitForSelector('#gui-dialog-modal.show', { timeout: 8000 });
+            await win.click(t('gui-dialog-button-0'));
+            r = await reply(id);
+            check('dismissing a question tells the agent it was declined', r?.status === 'declined', JSON.stringify(r));
+
+            id = await ask('secret', { name: 'STRIPE_KEY', file: '.env', reason: 'Payments need it' });
+            await win.waitForSelector('#gui-dialog-modal.show', { timeout: 8000 });
+            check('a secret is asked for in a masked field',
+              (await win.getAttribute(t('gui-dialog-input'), 'type')) === 'password');
+            await win.fill(t('gui-dialog-input'), 'sk_test_suite');
+            await win.click(t('gui-dialog-button-1'));
+            r = await reply(id);
+            check('the secret goes to the CLI in the reply, for it to write to the file', r?.status === 'ok' && r.result?.value === 'sk_test_suite');
+            check('the field is cleared once used', (await win.inputValue(t('gui-dialog-input'))) === '');
+
+            id = await ask('settings', { tab: 'github', reason: 'Sign in so I can create the repo' });
+            await win.waitForSelector('#settings-modal.show', { timeout: 8000 });
+            r = await reply(id);
+            const banner = await win.textContent(t('settings-agent-request'));
+            check('an agent can open a Settings tab, and says why',
+              r?.status === 'ok' && await win.isVisible('[data-settings-panel="github"]')
+              && banner.includes(first) && banner.includes('Sign in so I can create the repo'), banner);
+            await screenshot(win, '34-agent-settings');
+            await win.evaluate(() => window.closeAllModals());
+
+            await ask('notify', { level: 'danger', title: 'Deploy failed', message: 'The build exited with code 1.' });
+            await win.waitForSelector(t('agent-toast-danger'), { timeout: 8000 });
+            check('a danger notification shows, titled with the project',
+              (await win.textContent(t('agent-toast-danger'))).includes(`${first}: Deploy failed`));
+            await ask('notify', { level: 'warning', title: 'Low disk' });
+            await ask('notify', { level: 'info', title: 'Tests passed' });
+            await win.waitForSelector(t('agent-toast-info'), { timeout: 8000 });
+            check('info, warning and danger each look different',
+              await win.locator(t('agent-toast-warning')).count() === 1);
+            await screenshot(win, '35-agent-notifications');
+            await win.evaluate(() => document.querySelectorAll('.agent-toast').forEach((e) => e.remove()));
+
+            // Events only mark a project the user is not looking at.
+            await win.evaluate((n) => window.selectProject(window.projectKey('local', n)), second);
+            await ask('event', { event: 'needs-input' });
+            await win.waitForSelector(`[data-testid="row-attention-${first}"]`, { timeout: 8000 });
+            check('an agent that needs you marks its project', await win.getAttribute(`[data-testid="row-attention-${first}"]`, 'class') === 'row-attention input');
+            await win.evaluate((n) => window.selectProject(window.projectKey('local', n)), first);
+            check('looking at the project clears the mark', await win.locator(`[data-testid="row-attention-${first}"]`).count() === 0);
+            await win.evaluate(() => document.querySelectorAll('.agent-toast').forEach((e) => e.remove()));
+
+            id = await ask('open', { url: 'file:///etc/passwd' });
+            r = await reply(id);
+            check('open refuses anything but http and https', r?.status === 'refused', JSON.stringify(r));
+            id = await ask('delete-project', {});
+            r = await reply(id);
+            check('an action the app does not offer is refused, not guessed at', r?.status === 'refused', JSON.stringify(r));
+
+            // Both ends real: the CLI's own `zeltro gui`, run as the agent in
+            // that session would run it.
+            {
+              const sid = await win.evaluate((n) => [...terminalSessions.values()].find((s) => s.project === n)?.id, first);
+              const dir = await win.evaluate(() => require('electron').ipcRenderer.invoke('get-projects-dir-on', 'local'));
+              const env = { ...process.env, ZELTRO_BUS_DIR: TEST_BUS_DIR, ZELTRO_GUI_SESSION: sid };
+              const cwd = pathG.join(dir, first);
+              const child = require('child_process').spawn('zeltro',
+                ['gui', 'ask', 'Real CLI round trip?', '--option', 'Yes', '--option', 'No'], { cwd, env });
+              let out = '';
+              child.stdout.on('data', (d) => { out += d; });
+              const exited = new Promise((res) => child.on('close', res));
+              await win.waitForSelector('#gui-dialog-modal.show', { timeout: 10000 });
+              await win.click(t('gui-dialog-button-1'));
+              const code = await exited;
+              check('zeltro gui ask round-trips through the app and prints the answer', code === 0 && out.trim() === 'Yes',
+                `exit ${code}: ${out}`);
+              const note = require('child_process').spawnSync('zeltro',
+                ['gui', 'notify', '--level', 'warning', 'From the real CLI'], { cwd, env, encoding: 'utf8' });
+              await win.waitForSelector(t('agent-toast-warning'), { timeout: 8000 }).catch(() => {});
+              check('zeltro gui notify shows in the app', note.status === 0
+                && (await win.locator(t('agent-toast-warning')).allTextContents()).some((x) => x.includes('From the real CLI')),
+                note.stdout + note.stderr);
+              await win.evaluate(() => document.querySelectorAll('.agent-toast').forEach((e) => e.remove()));
+              const caps = await win.evaluate(() => require('electron').ipcRenderer.invoke('get-ai-caps', 'local'));
+              check('the host probe reports gui actions and which agents report their own turns',
+                caps.gui === true && Array.isArray(caps.guiEventAgents), JSON.stringify(caps));
+            }
+
+            await win.evaluate(() => window.setAgentGuiEnabled(false));
+            await win.waitForTimeout(500);
+            id = await ask('ask', { question: 'Anyone?', options: ['Yes'] });
+            r = await reply(id);
+            check('turned off in Settings, requests are refused at once', r?.status === 'refused' && !(await win.isVisible('#gui-dialog-modal.show')), JSON.stringify(r));
+            await win.evaluate(() => window.setAgentGuiEnabled(true));
+          }
+
           const many = await win.evaluate(([a, b]) => window.__formatBusMessage(
             { id: 'x', from: { project: 'hub', host: 'h' }, to: [`${a}@h`, `${b}@h`], body: 'all hands', sent_at: '' }, `${a}@h`), [first, second]);
           check('a one-to-many message names the group and gives a reply-all',
