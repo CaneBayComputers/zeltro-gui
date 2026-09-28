@@ -1404,7 +1404,11 @@ async function appUpdateStatus(sender: Electron.WebContents): Promise<RepoStatus
     appUpdate = { state: newer ? 'available' : 'none', version: latest, percent: 0, error: '' };
     return newer ? { ...base, remote: latest, behind: 1, appState: 'available' } : { ...base, remote: latest };
   } catch (error) {
-    return { ...base, error: t('sys.update.unreachable', { detail: String((error as Error).message).split('\n')[0] }) };
+    const message = String((error as Error).message);
+    // Before the first release there is nothing to compare against, which is
+    // not a failure: this copy is simply the newest there is.
+    if (/No published versions/i.test(message)) return base;
+    return { ...base, error: t('sys.update.unreachable', { detail: message.split('\n')[0] }) };
   }
 }
 

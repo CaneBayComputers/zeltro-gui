@@ -3743,6 +3743,19 @@ async function run() {
       check('a release carries what installed copies need to update',
         /artifacts\/\*\*\/latest\.yml/.test(wf) && /artifacts\/\*\*\/\*\.exe\.blockmap/.test(wf) && /artifacts\/\*\*\/\*\.exe/.test(wf));
       check('each package\'s version is the release tag\'s', (wf.match(/Version from the release tag/g) || []).length >= 3);
+      // A clean Windows machine has no Visual C++ runtime, and onnxruntime
+      // (dictation) cannot load without it. It ships app-local, beside the module.
+      check('the Windows build ships the Visual C++ runtime beside onnxruntime',
+        /msvcp140\.dll/.test(wf) && /vcruntime140\.dll/.test(wf) && /vcruntime140_1\.dll/.test(wf)
+        && /onnxruntime-node\/bin\/napi-v6\/win32\/x64/.test(wf));
+      const pkgU = JSON.parse(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8'));
+      check('native libraries are unpacked from the asar so the OS can load them',
+        ['node_modules/sharp/**', 'node_modules/@img/**', 'node_modules/onnxruntime-node/**']
+          .every((g) => (pkgU.build.asarUnpack || []).includes(g)));
+      check('each package carries only its own platform\'s onnxruntime',
+        (pkgU.build.win.files || []).some((f) => /onnxruntime-node.*linux/.test(f))
+        && (pkgU.build.linux.files || []).some((f) => /onnxruntime-node.*win32/.test(f))
+        && (pkgU.build.linux.files || []).some((f) => /providers_cuda/.test(f)));
 
       // The Updates panel for an installed copy: a version, a download, a restart.
       const rows = await win.evaluate(() => ({

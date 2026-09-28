@@ -140,6 +140,24 @@ jobs:
       # The installer: NSIS, unsigned. npmRebuild is off because every native
       # module here ships Windows prebuilds (node-pty's win32-x64, onnxruntime),
       # and a from-source rebuild of node-pty is what would need Visual Studio.
+      # onnxruntime (dictation) needs the Visual C++ runtime, which a clean
+      # Windows machine does not have — verified: the test laptop had none,
+      # and dictation failed with "the specified module could not be found".
+      # Chaining Microsoft's redistributable installer would need admin; the
+      # sanctioned alternative is app-local deployment, the three DLLs beside
+      # the module that loads them, where Windows looks first. Taken from
+      # Visual Studio's own redistributable folder on the runner.
+      - name: Ship the Visual C++ runtime beside onnxruntime
+        shell: bash
+        run: |
+          set -euo pipefail
+          vs=$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath)
+          crt=$(ls -d "$vs"/VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT | sort | tail -1)
+          echo "VC++ runtime from: $crt"
+          dest=node_modules/onnxruntime-node/bin/napi-v6/win32/x64
+          cp "$crt"/msvcp140.dll "$crt"/vcruntime140.dll "$crt"/vcruntime140_1.dll "$dest"/
+          ls -la "$dest"
+
       # bash, not the runner's default PowerShell: pwsh splits -c.npmRebuild
       # into "-c" and ".npmRebuild=false", and electron-builder then tries to
       # open the second as a config file.
