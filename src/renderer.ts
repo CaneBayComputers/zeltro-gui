@@ -195,7 +195,8 @@ document.addEventListener('DOMContentLoaded', (): void => {
         () => renderProjects(), () => renderFilterBar(), () => renderWorkspace(),
         () => renderThemePicker(), () => renderFontSizeControls(), () => applyUiZoom(),
         () => renderServices(), () => renderServiceManager(), () => renderDictationStatus(),
-        () => applyComposeLayout(),
+        () => applyComposeLayout(), () => renderWslSetup(),
+        () => { if (document.getElementById('settings-modal')?.classList.contains('show')) void renderWslCard(); },
         () => { if (document.getElementById('settings-modal')?.classList.contains('show')) void renderAiProfileList(); }
     );
     loadFilterState();
@@ -248,6 +249,7 @@ document.addEventListener('DOMContentLoaded', (): void => {
         setTimeout(() => {
             hideInitialLoading();
             maybeAskLanguage();
+            if (i18nState.chosen) void maybeResumeWslSetup();
         }, 1000);
     }).catch((error) => {
         console.error('Failed to initialize app:', error);
@@ -471,7 +473,7 @@ function toggleVersionGroups(): void {
 let dashboardHosts: Array<{ id: string; label: string }> = [];
 // Read once and kept, because rendering needs it synchronously — an empty state
 // that says the wrong thing for a second is worse than one that waits.
-let platformCaps: { platform: string; localZeltro: boolean; remoteOnly: boolean } | null = null;
+let platformCaps: { platform: string; localZeltro: boolean; remoteOnly: boolean; wslSupported: boolean; wsl: boolean } | null = null;
 // Hosts that failed their last poll, so a tile-less host is distinguishable
 // from a host that is simply empty.
 let hostErrors: Record<string, string> = {};
@@ -483,6 +485,7 @@ async function refreshDashboardHosts(): Promise<void> {
 
     dashboardHosts = [];
     if (caps.localZeltro) dashboardHosts.push({ id: 'local', label: tr('common.thisComputer') });
+    if (caps.wsl) dashboardHosts.push({ id: WSL_HOST, label: tr('wsl.hostLabel') });
     for (const p of sshProfiles) {
         if (p.host) dashboardHosts.push({ id: p.id, label: p.label || p.host });
     }
@@ -1247,6 +1250,10 @@ function projectUrls(project: Project): string {
         ].join('');
     }
 
+    // WSL forwards a published port to Windows' own localhost. The distro's
+    // address changes on every WSL restart, so it is never the one to use.
+    if (hostId === WSL_HOST) return project.port ? link(`http://localhost:${project.port}`) : '';
+
     const profile = sshProfiles.find((p) => p.id === hostId);
     if (!profile || !project.port) return '';
     return link(`http://${profile.host}:${project.port}`);
@@ -1317,8 +1324,11 @@ function renderProjects(): void {
             <div class="project-card placeholder" data-testid="no-hosts-placeholder">
                 <div class="project-icon">🖧</div>
                 <h3>${tr('dash.projects.noHostsTitle')}</h3>
-                <p>${tr('dash.projects.noHostsBody')}</p>
-                <button class="btn btn-primary" onclick="showSettings('hosts')">${tr('dash.projects.addHost')}</button>
+                <p>${platformCaps?.wslSupported ? tr('wsl.empty.body') : tr('dash.projects.noHostsBody')}</p>
+                ${platformCaps?.wslSupported
+                    ? `<button class="btn btn-primary" data-testid="wsl-setup-empty" onclick="showWslSetup()">${tr('wsl.card.setUp')}</button>`
+                    : ''}
+                <button class="btn ${platformCaps?.wslSupported ? 'btn-secondary' : 'btn-primary'}" onclick="showSettings('hosts')">${tr('dash.projects.addHost')}</button>
             </div>`
             : `
             <div class="project-card placeholder">
@@ -2052,6 +2062,7 @@ async function showProjectHostStep(): Promise<void> {
         options.push({ id: 'local', label: tr('common.thisComputer'),
                        note: tr('dash.newProject.localNote') });
     }
+    if (caps.wsl) options.push({ id: WSL_HOST, label: tr('wsl.hostLabel'), note: tr('wsl.hostNote') });
     for (const p of sshProfiles) {
         if (!p.host) continue;   // half-entered host
         // The username lives on the credential now. Reading it off the host
@@ -2072,11 +2083,17 @@ async function showProjectHostStep(): Promise<void> {
         hostEl.innerHTML = `
             <p class="app-list-empty" data-testid="no-hosts">
                 ${tr('dash.newProject.noHosts')}<br>
-                ${caps.remoteOnly
+                ${caps.wslSupported
+                    ? tr('wsl.empty.body')
+                    : caps.remoteOnly
                     ? tr('dash.newProject.noHostsWindows')
                     : tr('dash.newProject.noHostsOther')}
             </p>
-            <button class="btn btn-primary" data-testid="no-hosts-settings"
+            ${caps.wslSupported
+                ? `<button class="btn btn-primary" data-testid="no-hosts-wsl"
+                           onclick="closeModal(); showWslSetup()">${tr('wsl.card.setUp')}</button>`
+                : ''}
+            <button class="btn ${caps.wslSupported ? 'btn-secondary' : 'btn-primary'}" data-testid="no-hosts-settings"
                     onclick="closeModal(); showSettings('hosts')">${tr('dash.newProject.openHostSettings')}</button>`;
         return;
     }
@@ -2093,7 +2110,7 @@ async function showProjectHostStep(): Promise<void> {
     hostEl.innerHTML = options.map((o) => `
         <button type="button" class="kind-option" data-testid="host-${escapeHtml(o.id)}"
                 onclick="chooseProjectHost('${escapeHtml(o.id)}')">
-            <span class="kind-icon">${o.id === 'local' ? '💻' : '🖧'}</span>
+            <span class="kind-icon">${o.id === 'local' || o.id === WSL_HOST ? '💻' : '🖧'}</span>
             <strong>${escapeHtml(o.label)}</strong>
             <span class="kind-note">${escapeHtml(o.note)}</span>
         </button>`).join('');
@@ -3623,6 +3640,187 @@ async function removeSshCredential(index: number): Promise<void> {
     renderSshProfiles();
 }
 
+// --- This PC, through WSL2 (Windows) ----------------------------------------
+//
+// Windows cannot run Zeltro natively, so setup puts Ubuntu in WSL2 and Zeltro
+// in that, and from then on it is the "This PC (WSL)" host — driven through
+// wsl.exe the way an SSH host is driven over the network. The steps run in the
+// main process; this shows them. Closing the window does not stop setup: it
+// carries on, and reopening the window shows where it has got to.
+
+interface WslStatus {
+    supported: boolean;
+    host: { distro: string; user: string } | null;
+    pendingReboot: boolean;
+    rebooted: boolean;
+    running: boolean;
+    distro: string;
+    gitName: string;
+    gitEmail: string;
+}
+
+// The host id main.ts gives Zeltro in WSL (wsl.ts WSL_HOST_ID).
+const WSL_HOST = 'wsl';
+const WSL_STEPS = ['check', 'features', 'runtime', 'distro', 'account', 'zeltro', 'configure'];
+let wslStatus: WslStatus | null = null;
+let wslSteps: Record<string, { status: string; detail: string }> = {};
+let wslPhase: 'idle' | 'running' | 'reboot' | 'done' | 'failed' = 'idle';
+let wslMessage = '';
+
+async function loadWslStatus(): Promise<WslStatus> {
+    wslStatus = await ipcRenderer.invoke('wsl-status');
+    return wslStatus!;
+}
+
+async function renderWslCard(): Promise<void> {
+    const el = document.getElementById('wsl-host-card');
+    if (!el) return;
+    const s = await loadWslStatus();
+    if (!s.supported) { el.style.display = 'none'; el.innerHTML = ''; return; }
+    el.style.display = '';
+
+    let body: string;
+    let actions: string;
+    if (s.host) {
+        body = `<p class="ssh-status ok" data-testid="wsl-ready">${tr('wsl.card.ready', {
+            distro: escapeHtml(s.host.distro), user: escapeHtml(s.host.user) })}</p>`;
+        actions = `<button class="btn btn-danger btn-small" data-testid="wsl-forget"
+                           onclick="forgetWsl()">${tr('wsl.card.forget')}</button>`;
+    } else if (s.pendingReboot && !s.rebooted) {
+        body = `<p class="form-help" data-testid="wsl-reboot-pending">${tr('wsl.card.rebootPending')}</p>`;
+        actions = `<button class="btn btn-primary btn-small" data-testid="wsl-restart-card"
+                           onclick="restartForWsl()">${tr('wsl.card.restartNow')}</button>`;
+    } else {
+        body = `<p class="form-help">${tr('wsl.card.intro')}</p>`;
+        actions = `<button class="btn btn-primary btn-small" data-testid="wsl-setup-open"
+                           onclick="showWslSetup()">${s.pendingReboot || s.running
+                               ? tr('wsl.card.continue') : tr('wsl.card.setUp')}</button>`;
+    }
+    el.innerHTML = `
+        <div class="ssh-profile wsl-card" data-testid="wsl-card">
+            <h4>${tr('wsl.card.title')}</h4>
+            ${body}
+            <div class="ssh-actions">${actions}</div>
+        </div>`;
+}
+
+function wslStepIcon(status: string): string {
+    return ({ running: '⏳', done: '✓', skipped: '✓', warning: '⚠', failed: '✗' } as Record<string, string>)[status] || '○';
+}
+
+function renderWslSetup(): void {
+    const list = document.getElementById('wsl-setup-steps');
+    const distro = wslStatus?.distro || 'Ubuntu';
+    if (list) {
+        list.innerHTML = WSL_STEPS.map((id) => {
+            const s = wslSteps[id] || { status: 'pending', detail: '' };
+            // A failure's reason is in the message box below; once is enough.
+            const detail = s.status === 'skipped'
+                ? tr('wsl.step.already')
+                : (s.detail && s.detail !== distro && s.status !== 'failed' ? escapeHtml(s.detail) : '');
+            return `<li class="wsl-step ${s.status}" data-testid="wsl-step-${id}" data-status="${s.status}">
+                <span class="wsl-step-icon">${wslStepIcon(s.status)}</span>
+                <span class="wsl-step-text">${tr(`wsl.step.${id}`, { distro: escapeHtml(distro) })}
+                    ${detail ? `<span class="form-help">${detail}</span>` : ''}</span>
+            </li>`;
+        }).join('');
+    }
+
+    const form = document.getElementById('wsl-setup-form');
+    if (form) form.style.display = wslPhase === 'idle' || wslPhase === 'failed' ? '' : 'none';
+    const message = document.getElementById('wsl-setup-message');
+    if (message) {
+        message.style.display = wslMessage ? '' : 'none';
+        message.textContent = wslMessage;
+        message.classList.toggle('ok', wslPhase === 'done');
+    }
+    const start = document.getElementById('wsl-setup-start') as HTMLButtonElement | null;
+    if (start) {
+        start.style.display = wslPhase === 'done' || wslPhase === 'reboot' ? 'none' : '';
+        start.disabled = wslPhase === 'running';
+        start.textContent = wslPhase === 'running' ? tr('wsl.setup.running')
+            : wslPhase === 'failed' ? tr('wsl.setup.retry') : tr('wsl.setup.start');
+    }
+    const restart = document.getElementById('wsl-restart-btn');
+    if (restart) restart.style.display = wslPhase === 'reboot' ? '' : 'none';
+}
+
+async function showWslSetup(): Promise<void> {
+    const s = await loadWslStatus();
+    const name = document.getElementById('wsl-git-name') as HTMLInputElement | null;
+    const email = document.getElementById('wsl-git-email') as HTMLInputElement | null;
+    if (name && !name.value) name.value = s.gitName || '';
+    if (email && !email.value) email.value = s.gitEmail || '';
+    if (s.running) wslPhase = 'running';
+    renderWslSetup();
+    showModal('wsl-setup-modal');
+}
+
+async function startWslSetup(): Promise<void> {
+    if (wslPhase === 'running') return;
+    wslPhase = 'running';
+    wslSteps = {};
+    wslMessage = '';
+    const log = document.getElementById('wsl-setup-log');
+    if (log) log.textContent = '';
+    renderWslSetup();
+
+    const name = (document.getElementById('wsl-git-name') as HTMLInputElement | null)?.value || '';
+    const email = (document.getElementById('wsl-git-email') as HTMLInputElement | null)?.value || '';
+    const result = await ipcRenderer.invoke('wsl-setup-run', { gitName: name, gitEmail: email });
+
+    if (result.ok) {
+        wslPhase = 'done';
+        wslMessage = tr('wsl.setup.done');
+        await loadProjects();
+    } else if (result.reboot) {
+        wslPhase = 'reboot';
+        wslMessage = tr('wsl.setup.rebootBody');
+    } else {
+        wslPhase = 'failed';
+        wslMessage = tr('wsl.setup.failed', { detail: result.error || '' });
+    }
+    renderWslSetup();
+    void renderWslCard();
+}
+
+async function restartForWsl(): Promise<void> {
+    if (!confirm(tr('wsl.setup.restartConfirm'))) return;
+    await ipcRenderer.invoke('wsl-restart-windows');
+}
+
+async function forgetWsl(): Promise<void> {
+    if (!confirm(tr('wsl.card.forgetConfirm'))) return;
+    await ipcRenderer.invoke('wsl-forget');
+    wslPhase = 'idle';
+    wslSteps = {};
+    wslMessage = '';
+    await renderWslCard();
+    await loadProjects();
+}
+
+// Setup that stopped for a restart carries on by itself at the next launch.
+async function maybeResumeWslSetup(): Promise<void> {
+    const s = await loadWslStatus();
+    if (!s.supported || s.host || !s.pendingReboot || !s.rebooted || s.running) return;
+    await showWslSetup();
+    await startWslSetup();
+}
+
+ipcRenderer.on('wsl-setup-event', (_event: any, ev: { type: string; step?: string; status?: string; detail?: string; text?: string }) => {
+    if (ev.type === 'step' && ev.step) {
+        wslSteps[ev.step] = { status: ev.status || 'running', detail: ev.detail || '' };
+        renderWslSetup();
+    } else if (ev.type === 'log' && ev.text) {
+        const log = document.getElementById('wsl-setup-log');
+        if (log) {
+            // Capped: the Zeltro installer alone prints thousands of lines.
+            log.textContent = (log.textContent + ev.text).slice(-200000);
+            log.scrollTop = log.scrollHeight;
+        }
+    }
+});
+
 function renderSshProfiles(): void {
     const host = document.getElementById('ssh-profile-list');
     if (!host) return;
@@ -3771,6 +3969,7 @@ async function showSettings(tab: 'general' | 'appearance' | 'services' | 'hosts'
     await loadSshProfiles();
     renderSshCredentials();
     renderSshProfiles();
+    await renderWslCard();
 
     // Reflect the stored preference rather than the markup's default.
     const autoBox = document.getElementById('auto-update-check') as HTMLInputElement | null;

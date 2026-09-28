@@ -84,7 +84,9 @@ async function run() {
   // ~/.zeltro/bus — where a live Zeltro's agents would read test sessions as
   // peers. ZELTRO_BUS_DIR is the CLI's own override, and the app honours it.
   const TEST_BUS_DIR = require('path').join(require('os').tmpdir(), `zeltro-gui-test-bus-${process.pid}`);
-  const { app, win } = await launchApp({ env: { ZELTRO_BUS_DIR: TEST_BUS_DIR } });
+  // A stand-in wsl.exe, so the WSL host (Windows' "This PC") runs here too.
+  const FAKE_WSL = require('path').join(__dirname, 'fake-wsl.sh');
+  const { app, win } = await launchApp({ env: { ZELTRO_BUS_DIR: TEST_BUS_DIR, ZELTRO_WSL_EXE: FAKE_WSL } });
   // Uncaught errors in the page — an animation frame that throws dies
   // silently otherwise, and the backdrop just stops.
   const pageErrors = [];
@@ -3430,6 +3432,137 @@ async function run() {
         /if \(!caps\.overrides\)/.test(rendSrcP.slice(rendSrcP.indexOf('async function profileProblem'))));
       check('a remote key travels in a file, never on the command line',
         /writeSecretFile/.test(mainSrcP) && /apiKeyFile/.test(mainSrcP.slice(mainSrcP.indexOf('async function profileLaunch'))));
+    }
+
+    // --- Zeltro on this PC through WSL2 (Windows) -------------------------
+    //
+    // The decisions are pure and tested directly; the host itself is driven
+    // through fake-wsl.sh, which runs each command here the way wsl.exe runs it
+    // in a distro. What this cannot cover is Windows itself — features,
+    // elevation, the reboot — which is verified on a real machine.
+    console.log('\nwsl');
+    {
+      const pathW = require('path');
+      const fsW = require('fs');
+      const osW = require('os');
+      const W = require(pathW.join(require('./helpers').ROOT, 'dist/wsl.js'));
+
+      const utf16 = Buffer.from('Ubuntu-24.04\r\nError code: Wsl/InstallDistro/HCS_E_HYPERV_NOT_INSTALLED\r\n', 'utf16le');
+      const decoded = W.decodeWslOutput(utf16);
+      check('wsl.exe\'s UTF-16 output is decoded, so its errors can be matched',
+        W.classifyInstallFailure(decoded) === 'wsl.error.hypervisor' && W.distroListed(decoded, 'ubuntu-24.04')
+        && !decoded.includes('\0'), JSON.stringify(decoded.slice(0, 40)));
+      check('a Linux program\'s UTF-8 output is left as it is', W.decodeWslOutput(Buffer.from('héllo')) === 'héllo');
+      {
+        const dec = new W.WslStreamDecoder();
+        const whole = Buffer.from('Installing: Ubuntu 24.04 LTS', 'utf16le');
+        const text = dec.write(whole.subarray(0, 7)) + dec.write(whole.subarray(7));
+        check('a UTF-16 character split across chunks is not cut in half', text === 'Installing: Ubuntu 24.04 LTS', JSON.stringify(text));
+      }
+      check('installer colour codes and progress returns are cleaned for the log',
+        W.stripAnsi('\x1b[0;32m✓ Docker\x1b[0m\r 50%\r100%\n') === '✓ Docker\n 50%\n100%\n');
+
+      const b = (n) => W.assessBuild(n);
+      check('Windows builds are judged as the CLI\'s installer judges them',
+        b(18000).reason === 'wsl.check.tooOldForWsl2' && b(18363).reason === 'wsl.check.tooOldForInstall'
+        && b(19045).ok && b(19045).edition === 'Windows 10' && b(22631).edition === 'Windows 11'
+        && W.windowsBuild('10.0.22631') === 22631);
+      const v = W.assessVirtualization;
+      check('a running hypervisor passes even though the CPU flags then read false',
+        v({ hypervisor: true, vtFirmware: false, slat: false }).ok);
+      check('firmware virtualization off is refused; missing SLAT only warns',
+        v({ hypervisor: false, vtFirmware: false, slat: true }).reason === 'wsl.check.vtDisabled'
+        && v({ hypervisor: false, vtFirmware: true, slat: false }).warning === 'wsl.check.noSlat');
+      check('a Windows user name becomes a safe Linux one',
+        W.linuxUserName('John Smith') === 'johnsmith' && W.linuxUserName('1st') === 'u1st'
+        && W.linuxUserName('') === 'zeltro' && W.linuxUserName("o'brien; rm") === 'obrienrm');
+      check('declining UAC is recognised', W.uacDeclined('This command cannot be run due to the error: The operation was canceled by the user.'));
+      {
+        const script = `echo "it's" '$HOME' \\ done`;
+        const args = W.wslArgs('Ubuntu-24.04', 'shawn', script);
+        const last = args[args.length - 1];
+        const b64 = (last.match(/printf %s (\S+) \|/) || [])[1] || '';
+        check('commands reach bash through --exec, with nothing in them any layer can re-quote',
+          args.includes('--exec') && args.indexOf('--exec') < args.indexOf('bash')
+          && !/["'\\]/.test(last) && Buffer.from(b64, 'base64').toString('utf8') === script, last);
+      }
+      {
+        const tmp = fsW.mkdtempSync(pathW.join(osW.tmpdir(), 'zeltro-wsl-'));
+        const files = W.wslFiles(tmp);
+        W.writeSetupState(files, { stage: 'reboot', distro: 'Ubuntu-24.04', user: 'u', bootedAt: 1_000_000 });
+        const st = W.readSetupState(files);
+        check('setup remembers it is waiting on a restart, and knows when one happened',
+          st && !W.rebootedSince(st, 1_030_000) && W.rebootedSince(st, 1_000_000 + 10 * 60_000));
+        fsW.rmSync(tmp, { recursive: true, force: true });
+      }
+
+      // The host itself, through the stand-in.
+      const hostFile = pathW.join(require('./helpers').testUserDataDir(), 'wsl-host.json');
+      fsW.writeFileSync(hostFile, JSON.stringify({ distro: 'TestDistro', user: osW.userInfo().username }));
+      const ipcW = (ch, ...a) => win.evaluate(([c, args]) => require('electron').ipcRenderer.invoke(c, ...args), [ch, a]);
+      try {
+        const caps = await ipcW('get-platform-capabilities');
+        check('a set-up WSL distro is reported as a host', caps.wsl === true && caps.wslSupported === true);
+
+        const status = await ipcW('execute-zeltro-on', 'wsl', 'status', ['--all', '--json-output']);
+        let parsed = null;
+        try { parsed = JSON.parse(status.stdout); } catch { /* checked below */ }
+        check('zeltro runs in the distro through wsl.exe', status.code === 0 && parsed !== null,
+          `exit ${status.code}: ${(status.stderr || status.stdout || '').slice(0, 160)}`);
+        const names = await ipcW('bus-host-names', ['wsl']);
+        check('the agent bus can name the WSL host', names.wsl === osW.hostname().split('.')[0], JSON.stringify(names));
+        const aiCaps = await ipcW('get-ai-caps', 'wsl');
+        check('AI profiles can be probed on the WSL host', typeof aiCaps.overrides === 'boolean' && aiCaps.overrides === true);
+
+        // A terminal: node-pty running wsl.exe. The argument is every quoting
+        // hazard at once, and must arrive exactly as sent.
+        const tricky = `it's "quoted" $HOME \\ ; done`;
+        const pty = await app.evaluate(async ({ ipcMain }, arg) => {
+          const handler = ipcMain._invokeHandlers.get('pty-start-on');
+          let out = '';
+          let exited = null;
+          const sender = { isDestroyed: () => false, send: (ch, p) => {
+            if (ch === 'pty-data') out += p.data;
+            if (ch === 'pty-exit') exited = p.exitCode;
+          } };
+          const started = await handler({ sender }, 'wsl', 'suite-wsl-pty', '/tmp', 'printf', ['%s\\n', arg], '', 80, 24);
+          for (let i = 0; i < 50 && exited === null; i++) await new Promise((r) => setTimeout(r, 100));
+          return { started, out, exited };
+        }, tricky);
+        check('a terminal opens in the distro, and arguments arrive exactly as sent',
+          pty.started.ok && pty.exited === 0 && pty.out.includes(tricky), JSON.stringify(pty).slice(0, 200));
+
+        await win.evaluate(() => window.refreshDashboardHosts());
+        check('the dashboard lists "This PC (WSL)" as a host',
+          (await win.evaluate(() => window.__dashboardHosts())).some((h) => h.id === 'wsl' && h.label === 'This PC (WSL)'));
+
+        await win.evaluate(() => window.showSettings('hosts'));
+        await win.waitForSelector(t('wsl-card'), { state: 'visible', timeout: 8000 });
+        check('Settings shows the WSL host as ready', await win.isVisible(t('wsl-ready')));
+        await screenshot(win, '30-wsl-ready');
+        await win.evaluate(() => window.closeAllModals());
+      } finally {
+        fsW.rmSync(hostFile, { force: true });
+        await win.evaluate(() => window.refreshDashboardHosts());
+      }
+
+      // Not set up: the card offers setup, and setup refuses a machine that is
+      // not Windows at its first step — here, that is every machine.
+      await win.evaluate(() => window.showSettings('hosts'));
+      await win.waitForSelector(t('wsl-setup-open'), { state: 'visible', timeout: 8000 });
+      await win.click(t('wsl-setup-open'));
+      await win.waitForSelector('#wsl-setup-modal.show', { timeout: 8000 });
+      check('the setup window lists every step before it starts',
+        await win.locator('#wsl-setup-steps .wsl-step').count() === 7);
+      await win.click(t('wsl-setup-start'));
+      await win.waitForSelector(`${t('wsl-step-check')}[data-status="failed"]`, { timeout: 15000 });
+      const msg = await win.textContent(t('wsl-setup-message'));
+      check('a Windows build too old for WSL2 is refused before anything changes',
+        /1903/.test(msg || '') && await win.getAttribute(t('wsl-step-features'), 'data-status') === 'pending', msg || '');
+      await screenshot(win, '31-wsl-setup-refused');
+      await win.evaluate(() => window.closeAllModals());
+      check('WSL is dropped from the hosts once forgotten',
+        !(await win.evaluate(() => window.__dashboardHosts())).some((h) => h.id === 'wsl'));
     }
 
     // --- Installers -----------------------------------------------------
