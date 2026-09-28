@@ -195,6 +195,7 @@ document.addEventListener('DOMContentLoaded', (): void => {
         () => renderProjects(), () => renderFilterBar(), () => renderWorkspace(),
         () => renderThemePicker(), () => renderFontSizeControls(), () => applyUiZoom(),
         () => renderServices(), () => renderServiceManager(), () => renderDictationStatus(),
+        () => applyComposeLayout(),
         () => { if (document.getElementById('settings-modal')?.classList.contains('show')) void renderAiProfileList(); }
     );
     loadFilterState();
@@ -347,7 +348,7 @@ async function loadFrameworkCatalog(hostId: string = 'local'): Promise<void> {
     if (!list) return;
 
     if (frameworkCatalog.length === 0) {
-        list.innerHTML = `<p class="app-list-empty">Could not read the framework catalogue.<br><small>${escapeHtml(result.error || '')}</small></p>`;
+        list.innerHTML = `<p class="app-list-empty">${tr('dash.newProject.catalogueUnreadable')}<br><small>${escapeHtml(result.error || '')}</small></p>`;
         return;
     }
 
@@ -364,14 +365,14 @@ async function loadFrameworkCatalog(hostId: string = 'local'): Promise<void> {
     list.innerHTML = `
         <div class="ssh-row">
             <div class="form-group">
-                <label>Runtime</label>
+                <label>${tr('dash.newProject.runtime')}</label>
                 <select id="framework-runtime" data-testid="framework-runtime"
                         onchange="onRuntimeChange()">
                     ${runtimes.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('')}
                 </select>
             </div>
             <div class="form-group">
-                <label>Framework</label>
+                <label>${tr('dash.newProject.framework')}</label>
                 <select id="framework-choice" data-testid="framework-choice"
                         onchange="onFrameworkChange()"></select>
             </div>
@@ -420,7 +421,7 @@ function onFrameworkChange(): void {
     // per-framework rule rather than the GUI second-guessing it.
     const select = document.getElementById('project-database') as HTMLSelectElement;
     if (select) {
-        const options = ['<option value="">Auto — chosen by Zeltro</option>'];
+        const options = [`<option value="">${tr('dash.newProject.databaseAuto')}</option>`];
         for (const db of framework.databases) {
             options.push(`<option value="${escapeHtml(db)}">${escapeHtml(db)}</option>`);
         }
@@ -430,8 +431,8 @@ function onFrameworkChange(): void {
     const help = document.getElementById('project-database-help');
     if (help) {
         help.textContent = framework.databases.length === 1
-            ? `${framework.display} only works with ${framework.databases[0]}.`
-            : 'Only engines this framework supports are offered.';
+            ? tr('dash.newProject.databaseOnly', { framework: framework.display, database: framework.databases[0] })
+            : tr('dash.newProject.databaseSupported');
     }
 
     // The catalogue's note carries what the name alone cannot — in-house
@@ -481,7 +482,7 @@ async function refreshDashboardHosts(): Promise<void> {
     await loadSshProfiles();
 
     dashboardHosts = [];
-    if (caps.localZeltro) dashboardHosts.push({ id: 'local', label: 'This computer' });
+    if (caps.localZeltro) dashboardHosts.push({ id: 'local', label: tr('common.thisComputer') });
     for (const p of sshProfiles) {
         if (p.host) dashboardHosts.push({ id: p.id, label: p.label || p.host });
     }
@@ -518,7 +519,7 @@ async function loadProjects(): Promise<void> {
                 // Recorded rather than thrown away: a host that is down should
                 // say so, not silently contribute nothing and look like a host
                 // with no projects.
-                hostErrors[host.id] = (result.stderr || result.stdout || 'did not respond').split('\n')[0]!;
+                hostErrors[host.id] = (result.stderr || result.stdout || tr('dash.hosts.didNotRespond')).split('\n')[0]!;
                 return;
             }
             delete hostErrors[host.id];
@@ -550,7 +551,7 @@ async function loadProjects(): Promise<void> {
         if (projects.length === 0) {
             console.log('No projects found, not showing error notification');
         } else {
-            showError('Failed to load projects');
+            showError(tr('dash.projects.loadFailed'));
         }
     }
 }
@@ -690,7 +691,7 @@ function parseProjectStatusJSON(statusOutput: string, hostId: string = 'local',
         // Only show error if the directory exists but parsing failed
         // This prevents errors when services are simply stopped or directory is empty
         if (statusOutput.includes('Error:') || statusOutput.includes('Failed:')) {
-            showError('Failed to parse project status data');
+            showError(tr('dash.projects.parseFailed'));
         } else {
             console.log('Non-JSON output likely due to stopped services, not showing error');
         }
@@ -827,7 +828,7 @@ function applyComposeLayout(): void {
     root.style.setProperty('--compose-height', `${composeLayout.height}px`);
     root.classList.toggle('compose-collapsed', composeLayout.collapsed);
     document.querySelectorAll<HTMLElement>('.compose-toggle').forEach((b) => {
-        const label = composeLayout.collapsed ? 'Show the message box' : 'Hide the message box';
+        const label = composeLayout.collapsed ? tr('dash.compose.show') : tr('dash.compose.hide');
         b.setAttribute('aria-label', label);
         b.title = label;
         const chevron = b.querySelector('.compose-chevron');
@@ -1127,7 +1128,7 @@ function renderFilterBar(): void {
         .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
         .map(([e, n]) => `<button class="emoji-chip${emojiFilter.has(e) ? ' active' : ''}"
               data-testid="emoji-filter-${e}" onclick="toggleEmojiFilter('${e}')"
-              title="${n} project${n === 1 ? '' : 's'}">${e}<span class="emoji-count">${n}</span></button>`)
+              title="${tr('dash.filters.projectCount', { count: n })}">${e}<span class="emoji-count">${n}</span></button>`)
         .join('');
 
     // A persisted filter naming a host whose profile has since been removed
@@ -1138,7 +1139,7 @@ function renderFilterBar(): void {
     // would be a control that can never change anything.
     const hostSelect = dashboardHosts.length > 1
         ? `<select data-testid="filter-host" onchange="setHostFilter(this.value)">
-               <option value=""${hostFilter === '' ? ' selected' : ''}>All hosts (${dashboardHosts.length})</option>
+               <option value=""${hostFilter === '' ? ' selected' : ''}>${tr('dash.filters.allHosts', { count: dashboardHosts.length })}</option>
                ${dashboardHosts.map((h) => {
                    const n = projects.filter((p) => ((p as any).hostId || 'local') === h.id
                        && !isDisabled(p)).length;
@@ -1159,19 +1160,19 @@ function renderFilterBar(): void {
         <div class="filter-group">
             ${hostSelect}
             <select data-testid="filter-run" onchange="setRunFilter(this.value)">
-                <option value="all"${runFilter === 'all' ? ' selected' : ''}>All (${active.length})</option>
-                <option value="running"${runFilter === 'running' ? ' selected' : ''}>Running (${running})</option>
-                <option value="stopped"${runFilter === 'stopped' ? ' selected' : ''}>Stopped (${stopped})</option>
-                <option value="disabled"${runFilter === 'disabled' ? ' selected' : ''}>Disabled (${disabled})</option>
+                <option value="all"${runFilter === 'all' ? ' selected' : ''}>${tr('dash.filters.all', { count: active.length })}</option>
+                <option value="running"${runFilter === 'running' ? ' selected' : ''}>${tr('dash.filters.running', { count: running })}</option>
+                <option value="stopped"${runFilter === 'stopped' ? ' selected' : ''}>${tr('dash.filters.stopped', { count: stopped })}</option>
+                <option value="disabled"${runFilter === 'disabled' ? ' selected' : ''}>${tr('dash.filters.disabled', { count: disabled })}</option>
             </select>
             <select data-testid="filter-sort" onchange="setSortKey(this.value)">
-                <option value="name"${sortKey === 'name' ? ' selected' : ''}>Sort: Name</option>
-                <option value="newest"${sortKey === 'newest' ? ' selected' : ''}>Sort: Newest</option>
-                <option value="last-on"${sortKey === 'last-on' ? ' selected' : ''}>Sort: Last on</option>
+                <option value="name"${sortKey === 'name' ? ' selected' : ''}>${tr('dash.filters.sortName')}</option>
+                <option value="newest"${sortKey === 'newest' ? ' selected' : ''}>${tr('dash.filters.sortNewest')}</option>
+                <option value="last-on"${sortKey === 'last-on' ? ' selected' : ''}>${tr('dash.filters.sortLastOn')}</option>
             </select>
         </div>
         <div class="emoji-filters" data-testid="emoji-filters">${emojiButtons}</div>
-        ${emojiFilter.size ? `<button class="btn btn-secondary btn-small" data-testid="clear-emoji-filter" onclick="clearEmojiFilter()">Clear emoji</button>` : ''}
+        ${emojiFilter.size ? `<button class="btn btn-secondary btn-small" data-testid="clear-emoji-filter" onclick="clearEmojiFilter()">${tr('dash.filters.clearEmoji')}</button>` : ''}
     `;
 }
 
@@ -1237,9 +1238,9 @@ function projectUrls(project: Project): string {
         // One line each: side by side, the LAN label wrapped onto the end of
         // the LOCAL line and read as belonging to the wrong address.
         return [
-            project.localUrl ? `<div class="url-row"><span class="url-scope">LOCAL</span>${link(project.localUrl)}</div>` : '',
+            project.localUrl ? `<div class="url-row"><span class="url-scope">${tr('dash.projects.urlLocal')}</span>${link(project.localUrl)}</div>` : '',
             project.portMapped && project.lanUrl
-                ? `<div class="url-row"><span class="url-scope">LAN</span>${link(project.lanUrl)}</div>` : ''
+                ? `<div class="url-row"><span class="url-scope">${tr('dash.projects.urlLan')}</span>${link(project.lanUrl)}</div>` : ''
         ].join('');
     }
 
@@ -1289,11 +1290,8 @@ async function openProjectUrl(url: string, hostId: string): Promise<void> {
     // A timeout and a refusal are different facts and point at different fixes,
     // so they get different sentences rather than one vague failure.
     showError(probe.timedOut
-        ? `${url} did not respond within 2.5s. If ${label} is a cloud host, the port `
-          + `probably needs a firewall or security group rule — it is reachable on the `
-          + `machine itself but not from here.`
-        : `${url} could not be reached. ${label} may be asleep, off this network, or `
-          + `refusing the connection.`);
+        ? tr('dash.projects.urlTimedOut', { url, host: label })
+        : tr('dash.projects.urlUnreachable', { url, host: label }));
 }
 
 function renderProjects(): void {
@@ -1315,16 +1313,16 @@ function renderProjects(): void {
             ? `
             <div class="project-card placeholder" data-testid="no-hosts-placeholder">
                 <div class="project-icon">🖧</div>
-                <h3>No Zeltro hosts yet</h3>
-                <p>This machine runs projects on other computers. Add one to get started.</p>
-                <button class="btn btn-primary" onclick="showSettings('hosts')">Add a host</button>
+                <h3>${tr('dash.projects.noHostsTitle')}</h3>
+                <p>${tr('dash.projects.noHostsBody')}</p>
+                <button class="btn btn-primary" onclick="showSettings('hosts')">${tr('dash.projects.addHost')}</button>
             </div>`
             : `
             <div class="project-card placeholder">
                 <div class="project-icon">🚀</div>
-                <h3>Create Your First Project</h3>
-                <p>Get started by creating a new PHP, Laravel, or WordPress project</p>
-                <button class="btn btn-primary" onclick="showCreateProject()">Create Project</button>
+                <h3>${tr('dash.projects.firstTitle')}</h3>
+                <p>${tr('dash.projects.firstBody')}</p>
+                <button class="btn btn-primary" onclick="showCreateProject()">${tr('dash.projects.createProject')}</button>
             </div>`;
         renderWorkspace();
         return;
@@ -1336,7 +1334,7 @@ function renderProjects(): void {
         ? `<div class="host-errors" data-testid="host-errors">${
             Object.entries(hostErrors).map(([id, err]) => {
                 const label = dashboardHosts.find((h) => h.id === id)?.label || id;
-                return `<p>⚠️ <strong>${escapeHtml(label)}</strong> did not respond — ${escapeHtml(err)}</p>`;
+                return `<p>${tr('dash.projects.hostDidNotRespond_html', { host: escapeHtml(label), error: escapeHtml(err) })}</p>`;
             }).join('')}</div>`
         : '';
 
@@ -1347,9 +1345,9 @@ function renderProjects(): void {
         grid.innerHTML = `
             <div class="project-card placeholder" data-testid="no-matches">
                 <div class="project-icon">🔍</div>
-                <h3>No projects match</h3>
-                <p>${projects.length} project${projects.length === 1 ? '' : 's'} hidden by the current filter.</p>
-                <button class="btn btn-primary" onclick="resetFilters()">Show all</button>
+                <h3>${tr('dash.projects.noneMatch')}</h3>
+                <p>${tr('dash.projects.hiddenByFilter', { count: projects.length })}</p>
+                <button class="btn btn-primary" onclick="resetFilters()">${tr('dash.projects.showAll')}</button>
             </div>
         `;
         renderWorkspace();
@@ -1370,8 +1368,8 @@ function renderProjects(): void {
         // to come from the metadata.
         const disabled = isDisabled(parsed);
         const statusClass = disabled ? 'disabled' : project.status === 'running' ? 'running' : 'stopped';
-        const statusLabel = disabled ? 'Disabled — parked, not deleted'
-            : project.status === 'running' ? 'Running' : 'Stopped';
+        const statusLabel = disabled ? tr('dash.projects.statusDisabled')
+            : project.status === 'running' ? tr('common.running') : tr('common.stopped');
 
         // Which machine, shown only when there is more than one. On a
         // single-host dashboard the badge would be on every row and mean
@@ -1387,7 +1385,7 @@ function renderProjects(): void {
         const selected = selectedProjectKey === keyOf(parsed);
         const sessionBadge = session
             ? `<span class="row-session ${session.exited ? 'exited' : 'live'}" data-testid="row-session-${name}"
-                     title="${session.exited ? 'AI session finished' : 'AI session open'}">${icon('terminal')}</span>`
+                     title="${session.exited ? tr('dash.projects.sessionFinished') : tr('dash.projects.sessionOpen')}">${icon('terminal')}</span>`
             : '';
 
         // Every action is an icon with its name in title and aria-label, which
@@ -1401,16 +1399,16 @@ function renderProjects(): void {
             // greyed: the CLI refuses startup on a disabled project outright,
             // so offering the button would only produce an error. Trash stays —
             // parking is often the step before deleting.
-            ? act('unarchive', 'Enable — lifts the block, does not start it', `enableProject('${name}')`, 'icon-ok', `enable-${name}`)
-              + act('trash', 'Trash', `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`)
+            ? act('unarchive', tr('dash.projects.actEnable'), `enableProject('${name}')`, 'icon-ok', `enable-${name}`)
+              + act('trash', tr('common.trash'), `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`)
             : (project.status !== 'stopped'
-                ? act('stop', 'Stop', `stopProject('${name}')`, 'icon-warn', `stop-${name}`)
-                : act('play', 'Start', `startProject('${name}')`, 'icon-ok', `start-${name}`))
-              + act('sparkles', 'Modify with AI', `modifyWithAI('${name}')`, 'icon-ai', `modify-${name}`)
-              + act('edit', 'Edit', `editProject('${name}')`, '', `edit-${name}`)
-              + act('archive', 'Disable — park it: stops and hides it, keeping files, database and volumes',
+                ? act('stop', tr('common.stop'), `stopProject('${name}')`, 'icon-warn', `stop-${name}`)
+                : act('play', tr('common.start'), `startProject('${name}')`, 'icon-ok', `start-${name}`))
+              + act('sparkles', tr('dash.projects.actModify'), `modifyWithAI('${name}')`, 'icon-ai', `modify-${name}`)
+              + act('edit', tr('common.edit'), `editProject('${name}')`, '', `edit-${name}`)
+              + act('archive', tr('dash.projects.actDisable'),
                     `disableProject('${name}')`, '', `disable-${name}`)
-              + act('trash', 'Trash', `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`);
+              + act('trash', tr('common.trash'), `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`);
 
         return `
             <div class="project-card project-row ${getEmojiClass(projectIcon)}${disabled ? ' project-disabled' : ''}${selected ? ' selected' : ''}${session ? ' has-session' : ''}"
@@ -1590,9 +1588,9 @@ function setServiceRowBusy(slug: string, label: string): void {
 
 // The CLI's group names, in the order they should appear.
 const SERVICE_GROUPS: Array<[string, string]> = [
-    ['database', 'Databases'],
-    ['admin-ui', 'Admin interfaces'],
-    ['storage-search', 'Storage and search']
+    ['database', 'dash.services.groupDatabases'],
+    ['admin-ui', 'dash.services.groupAdmin'],
+    ['storage-search', 'dash.services.groupStorage']
 ];
 
 function renderServiceManager(): void {
@@ -1601,7 +1599,7 @@ function renderServiceManager(): void {
 
     if (serviceCatalogError) {
         host.innerHTML = `<p class="app-list-empty">${escapeHtml(serviceCatalogError)}<br>
-            <small>Run <code>zeltro update</code>, then reopen this window.</small></p>`;
+            <small>${tr('dash.services.runUpdate_html')}</small></p>`;
         return;
     }
 
@@ -1610,7 +1608,10 @@ function renderServiceManager(): void {
     // that is the drift this window was rewritten to stop having.
     const known = SERVICE_GROUPS.map(([g]) => g);
     const extras = [...new Set(optionalServices.map(s => s.group).filter(g => !known.includes(g)))];
-    const groups: Array<[string, string]> = [...SERVICE_GROUPS, ...extras.map(g => [g, g] as [string, string])];
+    const groups: Array<[string, string]> = [
+        ...SERVICE_GROUPS.map(([g, key]) => [g, tr(key)] as [string, string]),
+        ...extras.map(g => [g, g] as [string, string])
+    ];
 
     host.innerHTML = groups.map(([group, heading]) => {
         const members = optionalServices.filter(svc => svc.group === group);
@@ -1626,8 +1627,8 @@ function renderServiceManager(): void {
             // connect. The CLI is adding its own refusal; this stops the GUI
             // offering the button in the first place.
             const locked = on && users.length > 0;
-            const label = svc.state === 'running' ? 'running'
-                : svc.state === 'enabled_not_running' ? 'enabled, not running' : 'off';
+            const label = svc.state === 'running' ? tr('dash.services.stateRunning')
+                : svc.state === 'enabled_not_running' ? tr('dash.services.stateEnabledNotRunning') : tr('dash.services.stateOff');
 
             return `
                 <div class="service-row${locked ? ' locked' : ''}" data-testid="service-row-${svc.slug}">
@@ -1637,11 +1638,11 @@ function renderServiceManager(): void {
                         <span class="service-state ${running ? 'on' : on ? 'stale' : 'off'}">${label}</span>
                     </div>
                     <p class="service-note">${escapeHtml(svc.description || '')}</p>
-                    ${locked ? `<p class="service-note service-locked-note">In use by ${users.map(escapeHtml).join(', ')} — disabling would break ${users.length === 1 ? 'it' : 'them'}.</p>` : ''}
+                    ${locked ? `<p class="service-note service-locked-note">${tr('dash.services.inUseBy', { count: users.length, projects: users.map(escapeHtml).join(', ') })}</p>` : ''}
                     <button class="btn btn-small ${on ? 'btn-warning' : 'btn-success'}"
                             data-testid="toggle-${svc.slug}"
-                            ${locked ? 'disabled title="A project is using this"' : ''}
-                            onclick="toggleOptionalService('${svc.slug}')">${on ? 'Disable' : 'Enable'}</button>
+                            ${locked ? `disabled title="${tr('dash.services.inUseTitle')}"` : ''}
+                            onclick="toggleOptionalService('${svc.slug}')">${on ? tr('common.disable') : tr('common.enable')}</button>
                 </div>`;
         }).join('');
 
@@ -1651,8 +1652,7 @@ function renderServiceManager(): void {
     const always = document.getElementById('service-always-on');
     if (always) {
         always.textContent = alwaysOnServices.length
-            ? `Always on and not listed here: ${alwaysOnServices.join(', ')}. `
-              + `They are small, and their absence produces confusing failures rather than clear ones.`
+            ? tr('dash.services.alwaysOn', { services: alwaysOnServices.join(', ') })
             : '';
     }
 }
@@ -1665,13 +1665,15 @@ async function toggleOptionalService(name: string): Promise<void> {
     // Enabling pulls an image and starts a container — seconds at best, much
     // longer on a cold pull. Without this the row sits unchanged and the click
     // looks like it did nothing, so people click again.
-    setServiceRowBusy(name, on ? 'Stopping…' : 'Starting…');
+    setServiceRowBusy(name, on ? tr('dash.busy.stopping') : tr('dash.busy.starting'));
 
     const result = await ipcRenderer.invoke('execute-zeltro-on', servicesHost, command, [name, '--json-output']);
     if (result.code !== 0) {
-        showError(`Could not ${on ? 'disable' : 'enable'} ${name}: ${result.stderr || result.stdout}`);
+        const error = result.stderr || result.stdout;
+        showError(on ? tr('dash.services.disableFailed', { name, error })
+                     : tr('dash.services.enableFailed', { name, error }));
     } else {
-        showSuccess(`${name} ${on ? 'disabled' : 'enabled'}.`);
+        showSuccess(on ? tr('dash.services.disabled', { name }) : tr('dash.services.enabled', { name }));
     }
 
     // Re-read either way. A failed enable used to leave the service recorded as
@@ -1701,10 +1703,10 @@ function renderServices(): void {
         servicesGrid.innerHTML = `
             <div class="service-card">
                 <div class="service-status">⚪</div>
-                <h4>No Services</h4>
+                <h4>${tr('dash.services.none')}</h4>
                 <p>${platformCaps && !platformCaps.localZeltro
-                    ? 'Services belong to a host. Add one under Settings.'
-                    : 'Start Zeltro to see shared services'}</p>
+                    ? tr('dash.services.belongToHost')
+                    : tr('dash.services.startZeltro')}</p>
             </div>
         `;
         return;
@@ -1723,15 +1725,15 @@ function renderServices(): void {
         servicesGrid.innerHTML = `
             <div class="service-card">
                 <div class="service-status">⚪</div>
-                <h4>No Services</h4>
-                <p>Start Zeltro to see shared services</p>
+                <h4>${tr('dash.services.none')}</h4>
+                <p>${tr('dash.services.startZeltro')}</p>
             </div>
         `;
         return;
     }
 
     servicesGrid.innerHTML = visibleServices.map(([serviceName, service]: [string, SharedService]) => {
-        const statusText = service.status === 'running' ? 'Running' : 'Stopped';
+        const statusText = service.status === 'running' ? tr('common.running') : tr('common.stopped');
 
         // zeltro status keys these as `zeltro-<name>`. The action buttons below
         // compared the raw key against bare names, so NONE of them has ever
@@ -1771,7 +1773,7 @@ function renderServices(): void {
                 ipInfo = cleanIp;
             }
         } else if (service.port) {
-            ipInfo = `Port ${service.port}`;
+            ipInfo = tr('dash.services.port', { port: service.port });
         }
         
         return `
@@ -1788,11 +1790,11 @@ function renderServices(): void {
                 </div>
                 <div class="service-actions">
                     ${(slug === 'redis' || slug === 'memcached') && service.status === 'running' ?
-                        `<button class="btn btn-secondary btn-sm" onclick="showManageModal('${slug}')">Manage</button>` :
+                        `<button class="btn btn-secondary btn-sm" onclick="showManageModal('${slug}')">${tr('dash.services.manage')}</button>` :
                         ''
                     }
                     ${webUi && service.status === 'running' ?
-                        `<button class="btn btn-primary btn-sm" data-testid="open-${slug}" onclick="openUrl('${escapeHtml(webUi)}')">🌐 Open Web UI</button>` :
+                        `<button class="btn btn-primary btn-sm" data-testid="open-${slug}" onclick="openUrl('${escapeHtml(webUi)}')">${tr('dash.services.openWebUi')}</button>` :
                         ''
                     }
                 </div>
@@ -1832,7 +1834,7 @@ function zeltroFor(projectName: string, subcommand: string, args: string[] = [])
 
 async function startProject(projectName: string): Promise<void> {
     try {
-        setTileBusy(projectName, 'Starting…');
+        setTileBusy(projectName, tr('dash.busy.starting'));
         // In a finally, not after the await: a throw here would otherwise leave
         // the tile blocked for the rest of the session with its own buttons
         // disabled, and nothing to un-stick it but a restart.
@@ -1844,15 +1846,15 @@ async function startProject(projectName: string): Promise<void> {
         }
         
         if (result.code === 0) {
-            showSuccess(`Project ${projectName} started successfully`);
+            showSuccess(tr('dash.projects.started', { name: projectName }));
         } else if (startupErrorCode(result.stdout) === 'project_disabled') {
             // Key on the error CODE, not the message text, as the CLI asked.
             // Reaching this means the grid was stale rather than that the user
             // did something wrong, so say what to do instead of showing a
             // failure they cannot act on.
-            showError(`${projectName} is disabled. Enable it first — it is under the "Disabled" filter.`);
+            showError(tr('dash.projects.isDisabled', { name: projectName }));
         } else {
-            showError(`Failed to start project: ${result.stderr || result.stdout}`);
+            showError(tr('dash.projects.startFailed', { error: result.stderr || result.stdout }));
         }
         
         // Refresh project list
@@ -1862,13 +1864,13 @@ async function startProject(projectName: string): Promise<void> {
         }, 2000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error starting project: ' + (error as Error).message);
+        showError(tr('dash.projects.startError', { error: (error as Error).message }));
     }
 }
 
 async function stopProject(projectName: string): Promise<void> {
     try {
-        setTileBusy(projectName, 'Stopping…');
+        setTileBusy(projectName, tr('dash.busy.stopping'));
         // In a finally, not after the await: a throw here would otherwise leave
         // the tile blocked for the rest of the session with its own buttons
         // disabled, and nothing to un-stick it but a restart.
@@ -1880,9 +1882,9 @@ async function stopProject(projectName: string): Promise<void> {
         }
         
         if (result.code === 0) {
-            showSuccess(`Project ${projectName} stopped successfully`);
+            showSuccess(tr('dash.projects.stopped', { name: projectName }));
         } else {
-            showError(`Failed to stop project: ${result.stderr || result.stdout}`);
+            showError(tr('dash.projects.stopFailed', { error: result.stderr || result.stdout }));
         }
         
         // Refresh project list
@@ -1892,13 +1894,13 @@ async function stopProject(projectName: string): Promise<void> {
         }, 2000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error stopping project: ' + (error as Error).message);
+        showError(tr('dash.projects.stopError', { error: (error as Error).message }));
     }
 }
 
 async function removeProject(projectName: string): Promise<void> {
     // First confirmation
-    if (!confirm(`Are you sure you want to remove project "${projectName}"?\n\nThis will remove the project files and Docker container.`)) {
+    if (!confirm(tr('dash.projects.removeConfirm', { name: projectName }))) {
         return;
     }
 
@@ -1913,15 +1915,11 @@ async function removeProject(projectName: string): Promise<void> {
     // project's named volumes as well as its database (CLI 77484a0), which for
     // most apps is uploads, config and media. Saying only "database" would
     // promise less than the flag destroys.
-    const deleteData = confirm(
-        `Also delete the stored data for "${projectName}"?\n\n`
-        + `This drops its database AND its Docker volumes — uploads, configuration `
-        + `and media are destroyed and cannot be recovered.\n\n`
-        + `OK to delete everything. Cancel to keep the data.`);
+    const deleteData = confirm(tr('dash.projects.removeDataConfirm', { name: projectName }));
     const preserveDatabase = !deleteData;
 
     try {
-        showLoadingOverlay('Removing Project', `Removing project ${projectName}...`);
+        showLoadingOverlay(tr('dash.projects.removingTitle'), tr('dash.projects.removingDetails', { name: projectName }));
         
         // zeltro remove PRESERVES the database by default; --force-db-delete is
         // what drops it. (The legacy --force flag is an alias for
@@ -1935,12 +1933,11 @@ async function removeProject(projectName: string): Promise<void> {
         hideLoadingOverlay();
         
         if (result.code === 0) {
-            const dbMessage = preserveDatabase
-                ? ' (database and stored data kept)'
-                : ' (database and stored data deleted)';
-            showSuccess(`Project ${projectName} removed successfully${dbMessage}`);
+            showSuccess(preserveDatabase
+                ? tr('dash.projects.removedKept', { name: projectName })
+                : tr('dash.projects.removedDeleted', { name: projectName }));
         } else {
-            showError(`Failed to remove project: ${result.stderr || result.stdout}`);
+            showError(tr('dash.projects.removeFailed', { error: result.stderr || result.stdout }));
         }
         
         // Refresh project list
@@ -1950,7 +1947,7 @@ async function removeProject(projectName: string): Promise<void> {
         }, 2000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error removing project: ' + (error as Error).message);
+        showError(tr('dash.projects.removeError', { error: (error as Error).message }));
     }
 }
 
@@ -1959,13 +1956,9 @@ async function removeProject(projectName: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 async function disableProject(projectName: string): Promise<void> {
-    if (!confirm(`Disable "${projectName}"?\n\n`
-        + `It stops, disappears from the project list, and cannot be started or `
-        + `edited until you enable it again.\n\n`
-        + `Files, database and volumes are all kept — nothing is deleted.\n\n`
-        + `Find it again with the "Disabled" filter.`)) return;
+    if (!confirm(tr('dash.projects.disableConfirm', { name: projectName }))) return;
 
-    setTileBusy(projectName, 'Disabling…');
+    setTileBusy(projectName, tr('dash.busy.disabling'));
     let result;
     try {
         result = await zeltroFor(projectName, 'disable', [projectName, '--json-output']);
@@ -1975,16 +1968,16 @@ async function disableProject(projectName: string): Promise<void> {
     if (result.code === 0) {
         // Say where it went. A project vanishing from the grid with only a
         // "done" toast is indistinguishable from having deleted it.
-        showSuccess(`${projectName} disabled — find it under the "Disabled" filter.`);
+        showSuccess(tr('dash.projects.disabled', { name: projectName }));
     } else {
-        showError(`Could not disable ${projectName}: ${result.stderr || result.stdout}`);
+        showError(tr('dash.projects.disableFailed', { name: projectName, error: result.stderr || result.stdout }));
     }
     await loadProjects();
     renderFilterBar();
 }
 
 async function enableProject(projectName: string): Promise<void> {
-    setTileBusy(projectName, 'Enabling…');
+    setTileBusy(projectName, tr('dash.busy.enabling'));
     let result;
     try {
         result = await zeltroFor(projectName, 'enable', [projectName, '--json-output']);
@@ -1993,9 +1986,9 @@ async function enableProject(projectName: string): Promise<void> {
     }
     if (result.code === 0) {
         // enable deliberately does not start it, so do not imply that it did.
-        showSuccess(`${projectName} enabled. Start it when you are ready.`);
+        showSuccess(tr('dash.projects.enabled', { name: projectName }));
     } else {
-        showError(`Could not enable ${projectName}: ${result.stderr || result.stdout}`);
+        showError(tr('dash.projects.enableFailed', { name: projectName, error: result.stderr || result.stdout }));
     }
     await loadProjects();
     renderFilterBar();
@@ -2006,7 +1999,7 @@ function refreshProjects(): void {
     
     // Show completion notification after a brief delay
     setTimeout(() => {
-        showNotification('✅ Projects refreshed', 'success', 2000);
+        showNotification(tr('dash.projects.refreshed'), 'success', 2000);
     }, 1000);
 }
 
@@ -2053,8 +2046,8 @@ async function showProjectHostStep(): Promise<void> {
     // there at all rather than offered and failing.
     const options: Array<{ id: string; label: string; note: string }> = [];
     if (caps.localZeltro) {
-        options.push({ id: 'local', label: 'This computer',
-                       note: 'The Zeltro install on this machine.' });
+        options.push({ id: 'local', label: tr('common.thisComputer'),
+                       note: tr('dash.newProject.localNote') });
     }
     for (const p of sshProfiles) {
         if (!p.host) continue;   // half-entered host
@@ -2075,13 +2068,13 @@ async function showProjectHostStep(): Promise<void> {
         if (choice) choice.style.display = 'none';
         hostEl.innerHTML = `
             <p class="app-list-empty" data-testid="no-hosts">
-                No Zeltro hosts available.<br>
+                ${tr('dash.newProject.noHosts')}<br>
                 ${caps.remoteOnly
-                    ? 'Windows runs projects on a remote host. Add one under Settings → SSH Hosts.'
-                    : 'Add an SSH host under Settings, or install Zeltro on this machine.'}
+                    ? tr('dash.newProject.noHostsWindows')
+                    : tr('dash.newProject.noHostsOther')}
             </p>
             <button class="btn btn-primary" data-testid="no-hosts-settings"
-                    onclick="closeModal(); showSettings('hosts')">Open SSH Hosts settings</button>`;
+                    onclick="closeModal(); showSettings('hosts')">${tr('dash.newProject.openHostSettings')}</button>`;
         return;
     }
 
@@ -2205,7 +2198,7 @@ function stopAutoRefresh(): void {
 // Manual refresh function
 function manualRefresh(): void {
     console.log('Manual refresh triggered');
-    showNotification('🔄 Refreshing...', 'info', 2000);
+    showNotification(tr('dash.projects.refreshing'), 'info', 2000);
     loadProjects();
     loadServices();
 }
@@ -2220,8 +2213,8 @@ startAutoRefresh();
 let overlayStreaming = false;
 
 function showLoadingOverlay(
-    message: string = 'Please wait...',
-    details: string = 'Processing your request',
+    message: string = tr('dash.overlay.pleaseWait'),
+    details: string = tr('dash.overlay.processing'),
     streamOutput: boolean = false
 ): void {
     const overlay = document.getElementById('loading-overlay');
@@ -2401,7 +2394,7 @@ async function testStartProject(projectName: string): Promise<void> {
 // Service management functions
 async function startServices(): Promise<void> {
     try {
-        showLoadingOverlay('Starting Services', 'Starting all shared services...');
+        showLoadingOverlay(tr('dash.services.startingTitle'), tr('dash.services.startingDetails'));
         // No flags: the zeltro dispatcher invokes start_services.sh/stop_services.sh
         // without forwarding arguments, so --json-output never reaches them.
         // Success is judged by the exit code.
@@ -2410,9 +2403,9 @@ async function startServices(): Promise<void> {
         hideLoadingOverlay();
         
         if (result.code === 0) {
-            showSuccess('Shared services started successfully');
+            showSuccess(tr('dash.services.started'));
         } else {
-            showError(`Failed to start services: ${result.stderr || result.stdout}`);
+            showError(tr('dash.services.startFailed', { error: result.stderr || result.stdout }));
         }
         
         // Refresh both services and projects status
@@ -2422,21 +2415,21 @@ async function startServices(): Promise<void> {
         }, 2000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error starting services: ' + (error as Error).message);
+        showError(tr('dash.services.startError', { error: (error as Error).message }));
     }
 }
 
 async function stopServices(): Promise<void> {
     try {
-        showLoadingOverlay('Stopping Services', 'Stopping all shared services...');
+        showLoadingOverlay(tr('dash.services.stoppingTitle'), tr('dash.services.stoppingDetails'));
         const result = await ipcRenderer.invoke('execute-zeltro-on', servicesHost, 'stop-services', []);
         
         hideLoadingOverlay();
         
         if (result.code === 0) {
-            showSuccess('Shared services stopped successfully');
+            showSuccess(tr('dash.services.stopped'));
         } else {
-            showError(`Failed to stop services: ${result.stderr || result.stdout}`);
+            showError(tr('dash.services.stopFailed', { error: result.stderr || result.stdout }));
         }
         
         // Refresh both services and projects status
@@ -2446,13 +2439,13 @@ async function stopServices(): Promise<void> {
         }, 2000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error stopping services: ' + (error as Error).message);
+        showError(tr('dash.services.stopError', { error: (error as Error).message }));
     }
 }
 
 async function startAllProjects(): Promise<void> {
     if (projects.length === 0) {
-        showNotification('No projects to start', 'info', 3000);
+        showNotification(tr('dash.bulk.noneToStart'), 'info', 3000);
         return;
     }
     
@@ -2461,12 +2454,12 @@ async function startAllProjects(): Promise<void> {
         const stoppedProjects = projects.filter(p => p.status === 'stopped');
         
         if (stoppedProjects.length === 0) {
-            showNotification('All projects are already running', 'info', 3000);
+            showNotification(tr('dash.bulk.allRunning'), 'info', 3000);
             return;
         }
         
         // Show loading overlay
-        showLoadingOverlay('Starting All Projects', `Starting ${stoppedProjects.length} project(s)...`);
+        showLoadingOverlay(tr('dash.bulk.startingTitle'), tr('dash.bulk.startingCount', { count: stoppedProjects.length }));
         
         let successCount = 0;
         let failCount = 0;
@@ -2477,8 +2470,8 @@ async function startAllProjects(): Promise<void> {
             
             // Update progress
             showLoadingOverlay(
-                'Starting All Projects', 
-                `Starting ${project.name} (${i + 1} of ${stoppedProjects.length})...`
+                tr('dash.bulk.startingTitle'), 
+                tr('dash.bulk.startingOne', { name: project.name, index: i + 1, total: stoppedProjects.length })
             );
             
             try {
@@ -2499,11 +2492,11 @@ async function startAllProjects(): Promise<void> {
         hideLoadingOverlay();
         
         if (failCount === 0) {
-            showSuccess(`Successfully started ${successCount} projects`);
+            showSuccess(tr('dash.bulk.started', { count: successCount }));
         } else if (successCount > 0) {
-            showNotification(`Started ${successCount} projects, ${failCount} failed`, 'info', 5000);
+            showNotification(tr('dash.bulk.startedPartly', { count: successCount, failed: failCount }), 'info', 5000);
         } else {
-            showError(`Failed to start all ${failCount} projects`);
+            showError(tr('dash.bulk.startFailed', { count: failCount }));
         }
         
         // Refresh project list
@@ -2513,13 +2506,13 @@ async function startAllProjects(): Promise<void> {
         }, 3000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error starting projects: ' + (error as Error).message);
+        showError(tr('dash.bulk.startError', { error: (error as Error).message }));
     }
 }
 
 async function stopAllProjects(): Promise<void> {
     if (projects.length === 0) {
-        showNotification('No projects to stop', 'info', 3000);
+        showNotification(tr('dash.bulk.noneToStop'), 'info', 3000);
         return;
     }
     
@@ -2528,12 +2521,12 @@ async function stopAllProjects(): Promise<void> {
         const runningProjects = projects.filter(p => p.status === 'running' || p.status === 'starting');
         
         if (runningProjects.length === 0) {
-            showNotification('All projects are already stopped', 'info', 3000);
+            showNotification(tr('dash.bulk.allStopped'), 'info', 3000);
             return;
         }
         
         // Show loading overlay
-        showLoadingOverlay('Stopping All Projects', `Stopping ${runningProjects.length} project(s)...`);
+        showLoadingOverlay(tr('dash.bulk.stoppingTitle'), tr('dash.bulk.stoppingCount', { count: runningProjects.length }));
         
         let successCount = 0;
         let failCount = 0;
@@ -2544,8 +2537,8 @@ async function stopAllProjects(): Promise<void> {
             
             // Update progress
             showLoadingOverlay(
-                'Stopping All Projects', 
-                `Stopping ${project.name} (${i + 1} of ${runningProjects.length})...`
+                tr('dash.bulk.stoppingTitle'), 
+                tr('dash.bulk.stoppingOne', { name: project.name, index: i + 1, total: runningProjects.length })
             );
             
             try {
@@ -2566,11 +2559,11 @@ async function stopAllProjects(): Promise<void> {
         hideLoadingOverlay();
         
         if (failCount === 0) {
-            showSuccess(`Successfully stopped ${successCount} projects`);
+            showSuccess(tr('dash.bulk.stopped', { count: successCount }));
         } else if (successCount > 0) {
-            showNotification(`Stopped ${successCount} projects, ${failCount} failed`, 'info', 5000);
+            showNotification(tr('dash.bulk.stoppedPartly', { count: successCount, failed: failCount }), 'info', 5000);
         } else {
-            showError(`Failed to stop all ${failCount} projects`);
+            showError(tr('dash.bulk.stopFailed', { count: failCount }));
         }
         
         // Refresh project list
@@ -2580,7 +2573,7 @@ async function stopAllProjects(): Promise<void> {
         }, 3000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error stopping projects: ' + (error as Error).message);
+        showError(tr('dash.bulk.stopError', { error: (error as Error).message }));
     }
 }
 
@@ -2602,7 +2595,7 @@ function handleCreateProject(): void {
     console.log('DEBUG: handleCreateProject called');
     submitNewProject().catch(error => {
         console.error('Error creating project:', error);
-        showError(`Failed to create project: ${error.message}`);
+        showError(tr('dash.newProject.createFailed', { error: error.message }));
     });
 }
 
