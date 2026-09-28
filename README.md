@@ -79,7 +79,7 @@ Zeltro itself is Docker plus shell scripts, so where it can run differs by platf
 
 **Linux and macOS** — the installer puts Zeltro CLI on the same machine if it is not already there. The GUI is a front end for the CLI and is useless without it, so it is never installed alone. Projects live locally; on first launch the GUI collects what `zeltro configure` needs and runs it for you.
 
-**Windows** — Zeltro runs in Ubuntu under WSL2, the real Linux built into Windows. On first launch, **Set up Zeltro on this PC** turns WSL on, installs Ubuntu and Zeltro in it, and adds it as the **This PC (WSL)** host. It downloads about 1.5 GB, asks for administrator permission, and needs one restart, after which setup carries on by itself when Zeltro is opened again. It needs Windows 10 version 2004 (build 19041) or newer, or Windows 11, with virtualization turned on in the BIOS; WSL2 does not run inside a VirtualBox virtual machine.
+**Windows** — Zeltro runs in Ubuntu under WSL2, the real Linux built into Windows. *This is new and still being tested on real hardware; remote hosts, below, are the proven route today.* On first launch, **Set up Zeltro on this PC** turns WSL on, installs Ubuntu and Zeltro in it, and adds it as the **This PC (WSL)** host. It downloads about 1.5 GB, asks for administrator permission, and needs one restart, after which setup carries on by itself when Zeltro is opened again. It needs Windows 10 version 2004 (build 19041) or newer, or Windows 11, with virtualization turned on in the BIOS; WSL2 does not run inside a VirtualBox virtual machine.
 
 WSL shuts down when nothing is using it, and the projects in it stop too. Zeltro keeps it running while the app is open.
 
