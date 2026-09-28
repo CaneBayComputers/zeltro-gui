@@ -8095,10 +8095,17 @@ interface GuiDialogSpec {
 
 let guiDialogChain: Promise<unknown> = Promise.resolve();
 
-function guiDialog(spec: GuiDialogSpec): Promise<{ value: string; input: string } | null> {
-    const run = () => new Promise<{ value: string; input: string } | null>((resolve) => {
+// An agent can withdraw a request it stopped waiting for. Its dialog closes
+// (or never opens, if still queued), and no reply is written.
+const WITHDRAWN = { withdrawn: true } as const;
+const withdrawnRequests = new Set<string>();
+const openDialogCancels = new Map<string, () => void>();
+
+function guiDialog(spec: GuiDialogSpec, requestId = ''): Promise<{ value: string; input: string } | null | typeof WITHDRAWN> {
+    const run = () => new Promise<{ value: string; input: string } | null | typeof WITHDRAWN>((resolve) => {
         const modal = document.getElementById('gui-dialog-modal');
         if (!modal) { resolve(null); return; }
+        if (requestId && withdrawnRequests.delete(requestId)) { resolve(WITHDRAWN); return; }
         const set = (id: string, text: string) => {
             const el = document.getElementById(id);
             if (el) { el.textContent = text; el.style.display = text ? '' : 'none'; }
@@ -8113,14 +8120,16 @@ function guiDialog(spec: GuiDialogSpec): Promise<{ value: string; input: string 
         if (input) input.value = '';
 
         let done = false;
-        const finish = (answer: { value: string; input: string } | null) => {
+        const finish = (answer: { value: string; input: string } | null | typeof WITHDRAWN) => {
             if (done) return;
             done = true;
+            if (requestId) openDialogCancels.delete(requestId);
             observer.disconnect();
             modal.classList.remove('show');
             if (input) input.value = '';
             resolve(answer);
         };
+        if (requestId) openDialogCancels.set(requestId, () => finish(WITHDRAWN));
         // Closed any other way (Escape, a stray closeModal) counts as dismissed,
         // so the agent is answered rather than left to time out.
         const observer = new MutationObserver(() => { if (!modal.classList.contains('show')) finish(null); });
@@ -8268,7 +8277,8 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
                     { label: tr('common.dismiss'), value: '' },
                     ...options.map((o: string) => ({ label: o, value: o, primary: o === a.default }))
                 ]
-            });
+            }, req.id);
+            if (choice && 'withdrawn' in choice) return;
             await (choice && choice.value
                 ? guiReply(hostId, req.id, 'ok', { result: { answer: choice.value } })
                 : guiReply(hostId, req.id, 'declined'));
@@ -8284,7 +8294,8 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
                 reason: a.reason ? String(a.reason) : '',
                 input: { label: name },
                 buttons: [{ label: tr('common.cancel'), value: '' }, { label: tr('common.save'), value: 'save', primary: true }]
-            });
+            }, req.id);
+            if (answer && 'withdrawn' in answer) return;
             await (answer && answer.value === 'save' && answer.input
                 ? guiReply(hostId, req.id, 'ok', { result: { value: answer.input } })
                 : guiReply(hostId, req.id, 'declined'));
@@ -8311,7 +8322,8 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
                 const ok = await guiDialog({
                     project: src.project, text: tr('flow.gui.openAsk', { url }),
                     buttons: [{ label: tr('common.cancel'), value: '' }, { label: tr('flow.gui.open'), value: 'open', primary: true }]
-                });
+                }, req.id);
+                if (ok && 'withdrawn' in ok) return;
                 if (!ok || ok.value !== 'open') { await guiReply(hostId, req.id, 'declined'); return; }
             }
             openUrl(url);
@@ -8325,6 +8337,12 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
             await refuse(`This Zeltro app does not support "${req.action}". Update the app, or do it another way.`);
     }
 }
+
+ipcRenderer.on('gui-cancel', (_event: any, payload: { hostId: string; id: string }) => {
+    const close = openDialogCancels.get(payload.id);
+    if (close) close();
+    else withdrawnRequests.add(payload.id);   // still queued: skipped when its turn comes
+});
 
 ipcRenderer.on('gui-request', (_event: any, payload: { hostId: string; request: GuiRequest }) => {
     void handleGuiRequest(payload.hostId, payload.request).catch((error) => {

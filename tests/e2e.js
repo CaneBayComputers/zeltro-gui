@@ -3117,6 +3117,18 @@ async function run() {
             r = await reply(id);
             check('dismissing a question tells the agent it was declined', r?.status === 'declined', JSON.stringify(r));
 
+            // Withdrawn: the CLI gave up waiting after the app had picked the
+            // request up, and left gui/cancel/<id>. The dialog closes, unanswered.
+            id = await ask('ask', { question: 'Still there?', options: ['Yes'] });
+            await win.waitForSelector('#gui-dialog-modal.show', { timeout: 8000 });
+            fsG.mkdirSync(pathG.join(guiDir, 'cancel'), { recursive: true });
+            fsG.writeFileSync(pathG.join(guiDir, 'cancel', id), '');
+            await win.waitForSelector('#gui-dialog-modal.show', { state: 'hidden', timeout: 8000 }).catch(() => {});
+            r = await reply(id, 2500);
+            check('a request the agent withdrew closes its dialog, and gets no reply',
+              !(await win.isVisible('#gui-dialog-modal.show')) && r === null
+              && !fsG.existsSync(pathG.join(guiDir, 'cancel', id)), JSON.stringify(r));
+
             id = await ask('secret', { name: 'STRIPE_KEY', file: '.env', reason: 'Payments need it' });
             await win.waitForSelector('#gui-dialog-modal.show', { timeout: 8000 });
             check('a secret is asked for in a masked field',

@@ -2858,6 +2858,10 @@ async function pollBus(sender: Electron.WebContents): Promise<void> {
         }
         if (!sender.isDestroyed()) sender.send('gui-request', { hostId, request });
       }
+      while (guiCancelled.length) {
+        const c = guiCancelled.shift()!;
+        if (!sender.isDestroyed()) sender.send('gui-cancel', c);
+      }
     } catch (error) {
       debugLog('Bus poll failed', { hostId, error: (error as Error).message });
     } finally {
@@ -2898,6 +2902,11 @@ function parseGuiRequest(raw: string): GuiRequest | null {
 
 let guiSweepAt = 0;
 
+// Requests an agent withdrew (the CLI timed out or was interrupted after the
+// app had already picked the request up). Collected with the requests and
+// handed over separately, so the renderer can close the matching dialog.
+const guiCancelled: Array<{ hostId: string; id: string }> = [];
+
 async function drainGuiRequests(hostId: string): Promise<string[]> {
   // Anything left over ten minutes is from a CLI that gave up waiting, or a
   // reply nobody collected. Swept at most once a minute per poll round.
@@ -2907,7 +2916,7 @@ async function drainGuiRequests(hostId: string): Promise<string[]> {
   if (hostId === 'local') {
     const dir = path.join(localBusDir(), 'gui');
     if (sweep) {
-      for (const sub of ['requests', 'replies']) {
+      for (const sub of ['requests', 'replies', 'cancel']) {
         let names: string[] = [];
         try { names = fs.readdirSync(path.join(dir, sub)); } catch { continue; }
         for (const n of names) {
@@ -2916,6 +2925,12 @@ async function drainGuiRequests(hostId: string): Promise<string[]> {
         }
       }
     }
+    try {
+      for (const n of fs.readdirSync(path.join(dir, 'cancel'))) {
+        try { fs.unlinkSync(path.join(dir, 'cancel', n)); } catch { /* taken */ }
+        guiCancelled.push({ hostId, id: n });
+      }
+    } catch { /* no cancel dir */ }
     let names: string[] = [];
     try { names = fs.readdirSync(path.join(dir, 'requests')); } catch { return []; }
     const found: string[] = [];
@@ -2931,12 +2946,18 @@ async function drainGuiRequests(hostId: string): Promise<string[]> {
 
   const executor = executorFor(hostId) as any;
   if (typeof executor.execRaw !== 'function') return [];
+  // Cancel markers first, each as \035<id>, then the requests separated by \036.
   const result = await executor.execRaw(
     'd="${ZELTRO_BUS_DIR:-$HOME/.zeltro/bus}/gui"; [ -d "$d/requests" ] || exit 0; '
-    + (sweep ? 'find "$d/requests" "$d/replies" -type f -mmin +10 -delete 2>/dev/null; ' : '')
+    + (sweep ? 'find "$d/requests" "$d/replies" "$d/cancel" -type f -mmin +10 -delete 2>/dev/null; ' : '')
+    + 'for f in "$d/cancel"/*; do [ -f "$f" ] || continue; printf \'\\035%s\' "${f##*/}"; rm -f "$f"; done; '
     + 'for f in "$d/requests"/*.json; do [ -f "$f" ] || continue; cat "$f" && printf \'\\036\' && rm -f "$f"; done');
   if (result.code !== 0 || !result.stdout) return [];
-  return result.stdout.split('\x1e').map((x: string) => x.trim()).filter(Boolean);
+  let out: string = result.stdout;
+  const cancels = out.match(/\x1d[^\x1d\x1e{]+/g) || [];
+  for (const c of cancels) guiCancelled.push({ hostId, id: c.slice(1).trim() });
+  out = out.replace(/\x1d[^\x1d\x1e{]+/g, '');
+  return out.split('\x1e').map((x: string) => x.trim()).filter(Boolean);
 }
 
 interface GuiReply {
