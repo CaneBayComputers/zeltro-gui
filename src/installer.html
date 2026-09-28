@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Zeltro Setup</title>
+    <title data-i18n="setup.pageTitle">Zeltro Setup</title>
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="installer.css">
 </head>
@@ -14,7 +14,7 @@
             <div class="header-content">
                 <div class="logo">
                     <h1>Zeltro</h1>
-                    <span class="tagline">Professional PHP Development Platform</span>
+                    <span class="tagline" data-i18n="setup.tagline">Professional PHP Development Platform</span>
                 </div>
             </div>
         </header>
@@ -24,46 +24,57 @@
             <!-- Welcome Step -->
             <div id="step-welcome" class="installer-step active">
                 <div class="step-content">
+                    <!-- First thing on the first screen: everything after it is
+                         in whichever language is picked here. Pre-selected to
+                         the OS language, so the usual answer is no click at all.
+                         Filled by installer.ts from the i18n state. -->
+                    <div class="language-choice">
+                        <label for="setup-language">
+                            <span class="language-choice-icon" aria-hidden="true">🌐</span>
+                            <span data-i18n="settings.language.label">Language</span>
+                        </label>
+                        <select id="setup-language" data-testid="setup-language" data-language-picker
+                                onchange="chooseSetupLanguage(this.value)"></select>
+                        <p class="language-choice-help" data-i18n="language.firstRun.intro">You can change this any time in Settings.</p>
+                    </div>
+
                     <div class="welcome-icon">🚀</div>
-                    <h2>Welcome to Zeltro</h2>
-                    <p class="step-description">
-                        Zeltro will set up a complete PHP development environment on your machine.
-                        This includes Docker, development tools, and everything needed for Laravel and WordPress development.
-                    </p>
-                    
+                    <h2 data-i18n="setup.welcome.title">Welcome to Zeltro</h2>
+                    <p class="step-description" data-i18n="setup.welcome.description">Zeltro will set up a complete PHP development environment on your machine. This includes Docker, development tools, and everything needed for Laravel and WordPress development.</p>
+
                     <div class="feature-highlights">
                         <div class="feature">
                             <span class="feature-icon">🏗️</span>
                             <div>
-                                <strong>Multi-Project Management</strong>
-                                <p>Run Laravel, WordPress, and PHP projects simultaneously</p>
+                                <strong data-i18n="setup.welcome.projectsTitle">Multi-Project Management</strong>
+                                <p data-i18n="setup.welcome.projectsText">Run Laravel, WordPress, and PHP projects simultaneously</p>
                             </div>
                         </div>
                         <div class="feature">
                             <span class="feature-icon">🌐</span>
                             <div>
-                                <strong>Easy Team Access</strong>
-                                <p>Share projects via LAN for demos and collaboration</p>
+                                <strong data-i18n="setup.welcome.teamTitle">Easy Team Access</strong>
+                                <p data-i18n="setup.welcome.teamText">Share projects via LAN for demos and collaboration</p>
                             </div>
                         </div>
                         <div class="feature">
                             <span class="feature-icon">🛠️</span>
                             <div>
-                                <strong>Professional Tools</strong>
-                                <p>Containerized Composer, Artisan, WP-CLI, and more</p>
+                                <strong data-i18n="setup.welcome.toolsTitle">Professional Tools</strong>
+                                <p data-i18n="setup.welcome.toolsText">Containerized Composer, Artisan, WP-CLI, and more</p>
                             </div>
                         </div>
                         <div class="feature">
                             <span class="feature-icon">⌨️</span>
                             <div>
-                                <strong>Powerful CLI Interface</strong>
-                                <p>Full command-line access via 'zeltro' command for automation and advanced workflows</p>
+                                <strong data-i18n="setup.welcome.cliTitle">Powerful CLI Interface</strong>
+                                <p data-i18n="setup.welcome.cliText">Full command-line access via 'zeltro' command for automation and advanced workflows</p>
                             </div>
                         </div>
                     </div>
 
                     <div class="step-actions">
-                        <button class="btn btn-primary btn-large" onclick="nextStep()">Get Started</button>
+                        <button class="btn btn-primary btn-large" onclick="nextStep()" data-i18n="setup.welcome.getStarted">Get Started</button>
                     </div>
                 </div>
             </div>
@@ -73,21 +84,21 @@
             <!-- Configuration Step -->
             <div id="step-configuration" class="installer-step">
                 <div class="step-content">
-                    <h2>Configuration</h2>
-                    <p class="step-description">Configure Git and your projects directory</p>
-                    
+                    <h2 data-i18n="setup.config.title">Configuration</h2>
+                    <p class="step-description" data-i18n="setup.config.description">Configure Git and your projects directory</p>
+
                     <div class="config-sections">
 
 
                         <div class="config-section">
-                            <h3>🔧 Git Configuration</h3>
+                            <h3 data-i18n="setup.config.gitTitle">🔧 Git Configuration</h3>
                             <div class="form-group">
-                                <label for="git-name">Full Name:</label>
-                                <input type="text" id="git-name" placeholder="Your Name" />
+                                <label for="git-name" data-i18n="setup.config.gitName">Full Name:</label>
+                                <input type="text" id="git-name" placeholder="Your Name" data-i18n-placeholder="setup.config.gitNamePlaceholder" />
                             </div>
                             <div class="form-group">
-                                <label for="git-email">Email Address:</label>
-                                <input type="email" id="git-email" placeholder="your.email@example.com" />
+                                <label for="git-email" data-i18n="setup.config.gitEmail">Email Address:</label>
+                                <input type="email" id="git-email" placeholder="your.email@example.com" data-i18n-placeholder="setup.config.gitEmailPlaceholder" />
                             </div>
                         </div>
 
@@ -101,21 +112,21 @@
                         -->
 
                         <div class="config-section">
-                            <h3>📁 Projects Directory</h3>
-                            <p class="section-description">Choose where your development projects will be stored</p>
+                            <h3 data-i18n="setup.config.projectsTitle">📁 Projects Directory</h3>
+                            <p class="section-description" data-i18n="setup.config.projectsDescription">Choose where your development projects will be stored</p>
                             <div class="form-group">
-                                <label for="projects-dir">Projects Directory:</label>
+                                <label for="projects-dir" data-i18n="setup.config.projectsDir">Projects Directory:</label>
                                 <div class="directory-input">
                                     <input type="text" id="projects-dir" placeholder="~/podium-projects" />
-                                    <button type="button" class="btn btn-secondary" onclick="browseProjectsDir()">Browse</button>
+                                    <button type="button" class="btn btn-secondary" onclick="browseProjectsDir()" data-i18n="setup.config.browse">Browse</button>
                                 </div>
                             </div>
                         </div>
                     </div>
-                    
+
                     <div class="step-actions">
-                        <button class="btn btn-secondary" onclick="previousStep()">Back</button>
-                        <button class="btn btn-primary" onclick="nextStep()">Start Installation</button>
+                        <button class="btn btn-secondary" onclick="previousStep()" data-i18n="setup.back">Back</button>
+                        <button class="btn btn-primary" onclick="nextStep()" data-i18n="setup.config.startInstallation">Start Installation</button>
                     </div>
                 </div>
             </div>
@@ -123,24 +134,24 @@
             <!-- Installation Step -->
             <div id="step-installation" class="installer-step">
                 <div class="step-content">
-                    <h2>Configuring Zeltro</h2>
-                    <p class="step-description">Setting up your development environment...</p>
-                    
+                    <h2 data-i18n="setup.install.title">Configuring Zeltro</h2>
+                    <p class="step-description" data-i18n="setup.install.description">Setting up your development environment...</p>
+
                     <div class="installation-progress">
                         <div class="progress-bar">
                             <div class="progress-fill" id="progress-fill"></div>
                         </div>
-                        <div class="progress-text" id="progress-text">Preparing installation...</div>
+                        <div class="progress-text" id="progress-text" data-i18n="setup.install.preparing">Preparing installation...</div>
                     </div>
 
                     <!-- Debug output goes to console only -->
                     <div class="debug-info">
-                        <p><small>💡 Debug information is logged to the console. Open Developer Tools (F12) to view detailed logs.</small></p>
+                        <p><small data-i18n="setup.install.debugInfo">💡 Debug information is logged to the console. Open Developer Tools (F12) to view detailed logs.</small></p>
                     </div>
 
                     <div class="step-actions">
-                        <button class="btn btn-secondary" onclick="previousStep()" id="back-btn">Back</button>
-                        <button class="btn btn-primary" onclick="nextStep()" id="finish-btn" disabled style="display: none;">Continue</button>
+                        <button class="btn btn-secondary" onclick="previousStep()" id="back-btn" data-i18n="setup.back">Back</button>
+                        <button class="btn btn-primary" onclick="nextStep()" id="finish-btn" disabled style="display: none;" data-i18n="common.continue">Continue</button>
                     </div>
                 </div>
             </div>
@@ -149,39 +160,36 @@
             <div id="step-complete" class="installer-step">
                 <div class="step-content">
                     <div class="success-icon">🎉</div>
-                    <h2>Configuration Complete!</h2>
-                    <p class="step-description">
-                        Zeltro has been successfully configured on your system.<br>
-                        You're ready to start creating amazing PHP projects!
-                    </p>
+                    <h2 data-i18n="setup.complete.title">Configuration Complete!</h2>
+                    <p class="step-description" data-i18n-html="setup.complete.description_html">Zeltro has been successfully configured on your system.<br>You're ready to start creating amazing PHP projects!</p>
 
                     <div class="next-steps">
-                        <h3>What's Next?</h3>
+                        <h3 data-i18n="setup.complete.whatsNext">What's Next?</h3>
                         <div class="next-step-item">
                             <span class="step-number">1</span>
                             <div>
-                                <strong>Create Your First Project</strong>
-                                <p>Choose Laravel or WordPress and get coding immediately</p>
+                                <strong data-i18n="setup.complete.firstProjectTitle">Create Your First Project</strong>
+                                <p data-i18n="setup.complete.firstProjectText">Choose Laravel or WordPress and get coding immediately</p>
                             </div>
                         </div>
                         <div class="next-step-item">
                             <span class="step-number">2</span>
                             <div>
-                                <strong>Explore the Dashboard</strong>
-                                <p>Manage multiple projects, check status, and share with your team</p>
+                                <strong data-i18n="setup.complete.dashboardTitle">Explore the Dashboard</strong>
+                                <p data-i18n="setup.complete.dashboardText">Manage multiple projects, check status, and share with your team</p>
                             </div>
                         </div>
                         <div class="next-step-item">
                             <span class="step-number">3</span>
                             <div>
-                                <strong>Show the Boss Your Work</strong>
-                                <p>Use LAN access to demo projects from any device on your network</p>
+                                <strong data-i18n="setup.complete.demoTitle">Show the Boss Your Work</strong>
+                                <p data-i18n="setup.complete.demoText">Use LAN access to demo projects from any device on your network</p>
                             </div>
                         </div>
                     </div>
 
                     <div class="step-actions">
-                        <button class="btn btn-primary btn-large" onclick="openDashboard()">Open Zeltro Dashboard</button>
+                        <button class="btn btn-primary btn-large" onclick="openDashboard()" data-i18n="setup.complete.openDashboard">Open Zeltro Dashboard</button>
                     </div>
                 </div>
             </div>

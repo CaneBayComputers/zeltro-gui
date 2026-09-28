@@ -1,5 +1,5 @@
 import { CLI_BIN, PRODUCT, CLI_CONFIG_DIR } from './branding';
-import { t, setLanguage, getLanguage, isLanguage, matchLanguage, LANGUAGES } from './i18n';
+import { t, setLanguage, getLanguage, isLanguage, matchLanguage, intlLocale, LANGUAGES } from './i18n';
 import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage } from 'electron';
 import * as path from 'path';
 import { spawn, ChildProcess, execSync } from 'child_process';
@@ -473,7 +473,7 @@ function connectOptionsFor(profile: SshProfile): {
 } {
   const cred = credentialFor(profile);
   if (!cred) {
-    return { error: 'No credential is set for this host. Choose one in Settings.', stage: 'credential' };
+    return { error: t('sys.ssh.noCredential'), stage: 'credential' };
   }
 
   const base = {
@@ -489,13 +489,13 @@ function connectOptionsFor(profile: SshProfile): {
     if (!password) {
       // A credential set to password auth with nothing stored would otherwise
       // fail as a rejected login, sending someone to check the wrong thing.
-      return { error: `No password is saved for "${cred.label}".`, stage: 'credential' };
+      return { error: t('sys.ssh.noPassword', { label: cred.label }), stage: 'credential' };
     }
     return { options: { ...base, password } };
   }
 
   if (!cred.keyPath) {
-    return { error: `No key is selected for "${cred.label}".`, stage: 'credential' };
+    return { error: t('sys.ssh.noKey', { label: cred.label }), stage: 'credential' };
   }
   try {
     const privateKey = fs.readFileSync(cred.keyPath.replace(/^~/, os.homedir()));
@@ -504,7 +504,7 @@ function connectOptionsFor(profile: SshProfile): {
   } catch (error) {
     // Distinguished from a connection failure: the fix is a different path, not
     // a different host.
-    return { error: `Cannot read key: ${(error as Error).message}`, stage: 'key' };
+    return { error: t('sys.ssh.cannotReadKey', { detail: (error as Error).message }), stage: 'key' };
   }
 }
 
@@ -780,14 +780,14 @@ ipcMain.handle('save-ai-profile', async (_event: IpcMainInvokeEvent, input: {
   apiKey?: string; clearKey?: boolean;
 }): Promise<{ ok: boolean; id?: string; error?: string }> => {
   const name = String(input?.name || '').trim();
-  if (!name) return { ok: false, error: 'Give the profile a name.' };
-  if (!AI_AGENTS.includes(input.agent)) return { ok: false, error: `Unknown agent: ${input.agent}` };
+  if (!name) return { ok: false, error: t('sys.profiles.nameRequired') };
+  if (!AI_AGENTS.includes(input.agent)) return { ok: false, error: t('sys.profiles.unknownAgent', { agent: input.agent }) };
 
   const store = readAiProfiles();
   const existing = input.id ? store.profiles.find((p) => p.id === input.id) : undefined;
-  if (input.id && !existing) return { ok: false, error: 'That profile no longer exists.' };
+  if (input.id && !existing) return { ok: false, error: t('sys.profiles.gone') };
   if (store.profiles.some((p) => p.name.toLowerCase() === name.toLowerCase() && p.id !== input.id)) {
-    return { ok: false, error: `There is already a profile called "${name}".` };
+    return { ok: false, error: t('sys.profiles.duplicateName', { name }) };
   }
 
   // The key field is write-only, like the settings panel's: blank keeps what
@@ -870,7 +870,7 @@ async function profileLaunch(hostId: string, profileId: string): Promise<Profile
   if (!profileId || profileId === HOST_DEFAULT_PROFILE) return none;
 
   const profile = readAiProfiles().profiles.find((p) => p.id === profileId);
-  if (!profile) throw new Error('That AI profile no longer exists.');
+  if (!profile) throw new Error(t('sys.profiles.aiProfileGone'));
 
   const env: CommandEnv = {
     ...agentLanguageEnv(),
@@ -889,7 +889,7 @@ async function profileLaunch(hostId: string, profileId: string): Promise<Profile
 
   const executor = executorFor(hostId) as any;
   if (typeof executor.writeSecretFile !== 'function') {
-    throw new Error(`Cannot hand an API key to ${hostId}.`);
+    throw new Error(t('sys.profiles.cannotHandKey', { host: hostId }));
   }
   const file: string = await executor.writeSecretFile(key);
   env[AI_OVERRIDE_ENV.apiKeyFile] = file;
@@ -1020,15 +1020,24 @@ ipcMain.handle('save-ssh-store', async (
 // them.
 ipcMain.handle('browse-for-key', async (): Promise<string> => {
   const result = await dialog.showOpenDialog({
-    title: 'Select a private key',
+    title: t('sys.dialogs.selectKey'),
     defaultPath: path.join(os.homedir(), '.ssh'),
     properties: ['openFile', 'showHiddenFiles'],
-    buttonLabel: 'Use this key'
+    buttonLabel: t('sys.dialogs.useThisKey')
   });
   return result.canceled ? '' : (result.filePaths[0] || '');
 });
 
 const REMOTE_ZELTRO_CANDIDATES = ['/usr/local/bin/zeltro', '/usr/bin/zeltro'];
+
+// "A or B" in the interface language — the joining word is translated text too.
+function listOr(items: string[]): string {
+  try {
+    return new Intl.ListFormat(intlLocale(), { type: 'disjunction' }).format(items);
+  } catch {
+    return items.join(' or ');
+  }
+}
 
 // Zeltro's own scripts shell out to docker, git and sed. A non-interactive ssh
 // command inherits a PATH those are not on - verified on the Mac rig, where
@@ -1066,14 +1075,14 @@ ipcMain.handle('test-ssh-profile', async (
 
     const built = connectOptionsFor(profile);
     if (!built.options) {
-      return resolve({ ok: false, stage: built.stage || 'key', detail: built.error || 'Cannot connect' });
+      return resolve({ ok: false, stage: built.stage || 'key', detail: built.error || t('sys.ssh.cannotConnect') });
     }
 
     const conn = new Client();
 
     // A host that is off does not refuse, it goes silent — without this the
     // dialog sits on "Testing..." indefinitely.
-    const timer = setTimeout(() => done(false, 'connect', 'Timed out after 12s'), 12000);
+    const timer = setTimeout(() => done(false, 'connect', t('sys.ssh.timedOut', { seconds: 12 })), 12000);
 
     conn.on('ready', () => {
       // Probe absolute paths rather than `command -v zeltro`, which needs a
@@ -1107,13 +1116,13 @@ ipcMain.handle('test-ssh-profile', async (
 
           if (!bin) {
             return done(false, 'zeltro',
-              `Not found at ${REMOTE_ZELTRO_CANDIDATES.join(' or ')} — set the path in the host's settings.`);
+              t('sys.ssh.zeltroNotFound', { paths: listOr(REMOTE_ZELTRO_CANDIDATES) }));
           }
           if (!configured) {
             // Distinct from "not installed": the fix is a command on that host,
             // not an install, and saying so is the whole value of the message.
             return done(false, 'configure',
-              'Zeltro is installed but not configured. Run `zeltro configure` on that host.');
+              t('sys.ssh.notConfigured'));
           }
           resolvedPath = bin;
           runStatus(bin);
@@ -1131,7 +1140,7 @@ ipcMain.handle('test-ssh-profile', async (
         stream.on('close', (code: number) => {
           clearTimeout(timer);
           if (code !== 0) {
-            return done(false, 'zeltro', errOut.trim() || `zeltro exited ${code}`);
+            return done(false, 'zeltro', errOut.trim() || t('sys.ssh.zeltroExited', { code }));
           }
           // Parse it, rather than trusting exit 0. The executor will parse this
           // exact output, so a host that connects but returns something
@@ -1139,9 +1148,9 @@ ipcMain.handle('test-ssh-profile', async (
           try {
             const parsed = JSON.parse(out);
             const projects = Array.isArray(parsed.projects) ? parsed.projects.length : 0;
-            done(true, 'ok', `${projects} project${projects === 1 ? '' : 's'} · ${resolvedPath}`);
+            done(true, 'ok', t('sys.ssh.ok', { count: projects, path: resolvedPath }));
           } catch {
-            done(false, 'parse', 'zeltro ran but its output was not JSON');
+            done(false, 'parse', t('sys.ssh.notJson'));
           }
         });
       });
@@ -1304,7 +1313,7 @@ ipcMain.handle('check-updates', async (): Promise<RepoStatus[]> => {
     // Fetch touches remote-tracking refs only; the working tree is untouched.
     const fetched = git(dir, ['fetch', '--quiet', 'origin', branch]);
     if (fetched.code !== 0) {
-      return { ...base, error: `Could not reach the remote: ${fetched.out.split('\n')[0]}` };
+      return { ...base, error: t('sys.update.unreachable', { detail: fetched.out.split('\n')[0] }) };
     }
 
     const local = git(dir, ['rev-parse', '--short', 'HEAD']).out;
@@ -1325,15 +1334,13 @@ ipcMain.handle('update-repo', async (
   repoId: string
 ): Promise<{ ok: boolean; detail: string }> => {
   const repo = repoPaths().find((r) => r.id === repoId);
-  if (!repo) return { ok: false, detail: `No checkout found for ${repoId}.` };
+  if (!repo) return { ok: false, detail: t('sys.update.noCheckout', { repo: repoId }) };
 
   // A dirty tree is the case where a pull can destroy work, and it is also the
   // case where the fix is a human decision — commit, stash or discard — not
   // something to guess at.
   if (git(repo.dir, ['status', '--porcelain']).out !== '') {
-    return { ok: false, detail:
-      `${repo.label} has uncommitted changes. Commit or stash them first — `
-      + `pulling over them could lose work.` };
+    return { ok: false, detail: t('sys.update.uncommitted', { repo: repo.label }) };
   }
 
   const branch = git(repo.dir, ['rev-parse', '--abbrev-ref', 'HEAD']).out;
@@ -1341,7 +1348,7 @@ ipcMain.handle('update-repo', async (
   // or a conflicted tree that the person then has to unpick by hand.
   const pulled = git(repo.dir, ['pull', '--ff-only', 'origin', branch]);
   if (pulled.code !== 0) {
-    return { ok: false, detail: pulled.out.split('\n').slice(0, 4).join(' ') || 'git pull failed' };
+    return { ok: false, detail: pulled.out.split('\n').slice(0, 4).join(' ') || t('sys.update.pullFailed') };
   }
 
   // The GUI is TypeScript and dist/ is gitignored, so a pull on its own changes
@@ -1352,8 +1359,7 @@ ipcMain.handle('update-repo', async (
     const built = runNpm(repo.dir, ['run', 'build-ts']);
     if (built.code !== 0) {
       return { ok: false, detail:
-        'Updated, but the build failed, so the previous version is still what runs. '
-        + built.out.split('\n').slice(0, 3).join(' ') };
+        t('sys.update.buildFailed', { detail: built.out.split('\n').slice(0, 3).join(' ') }) };
     }
 
     // Best effort, and deliberately not fatal: the update itself succeeded, and
@@ -1362,13 +1368,11 @@ ipcMain.handle('update-repo', async (
       const shortcuts = refreshWindowsShortcuts(repo.dir);
       if (!shortcuts.ok) {
         // The renderer adds the restart notice, so this must not repeat it.
-        return { ok: true, detail:
-          'Updated, but the Desktop and Start Menu shortcuts could not be '
-          + 'refreshed — re-run install-windows.bat to get them.' };
+        return { ok: true, detail: t('sys.update.shortcutsFailed') };
       }
     }
   }
-  return { ok: true, detail: pulled.out.split('\n')[0] || 'Updated.' };
+  return { ok: true, detail: pulled.out.split('\n')[0] || t('sys.update.updated') };
 });
 
 // --- GitHub ----------------------------------------------------------------
@@ -1406,7 +1410,7 @@ async function ghOn(hostId: string, command: string): Promise<CommandResult> {
     });
   }
   if (typeof exec.execRaw !== 'function') {
-    return { code: 1, stdout: '', stderr: `Cannot run commands on ${hostId}` };
+    return { code: 1, stdout: '', stderr: t('sys.github.cannotRun', { host: hostId }) };
   }
   return exec.execRaw(`${REMOTE_PATH_PREFIX} ${command}`);
 }
@@ -1449,7 +1453,7 @@ ipcMain.handle('get-github-status', async (
       missingScopes: GH_REQUIRED_SCOPES.filter((need) => !scopes.includes(need))
     };
   } catch (error) {
-    return { installed: true, loggedIn: false, error: 'Could not read gh auth status.' };
+    return { installed: true, loggedIn: false, error: t('sys.github.statusUnreadable') };
   }
 });
 
@@ -1469,7 +1473,7 @@ ipcMain.handle('github-login', async (
   if (!/^gh[pousr]_[A-Za-z0-9]{20,}$/.test(token.trim())) {
     // Checked before it is sent anywhere, so a pasted password or a truncated
     // copy fails here rather than as an opaque gh error.
-    return { ok: false, detail: 'That does not look like a GitHub token. They start with ghp_, gho_, ghu_, ghs_ or ghr_.' };
+    return { ok: false, detail: t('sys.github.notAToken') };
   }
 
   const exec = executorFor(hostId) as any;
@@ -1481,20 +1485,20 @@ ipcMain.handle('github-login', async (
       let err = '';
       child.stderr?.on('data', (d) => { err += d.toString(); });
       child.on('close', (code) => resolve(code === 0
-        ? { ok: true, detail: 'Signed in.' }
-        : { ok: false, detail: err.trim().split('\n')[0] || `gh exited ${code}` }));
+        ? { ok: true, detail: t('sys.github.signedIn') }
+        : { ok: false, detail: err.trim().split('\n')[0] || t('sys.github.ghExited', { code }) }));
       child.on('error', (e) => resolve({ ok: false, detail: e.message }));
       child.stdin?.end(token.trim() + '\n');
     });
   }
 
   if (typeof exec.execRawWithInput !== 'function') {
-    return { ok: false, detail: `Cannot sign in on ${hostId}.` };
+    return { ok: false, detail: t('sys.github.cannotSignIn', { host: hostId }) };
   }
   const result = await exec.execRawWithInput(`${REMOTE_PATH_PREFIX} ${command}`, token.trim() + '\n');
   return result.code === 0
-    ? { ok: true, detail: 'Signed in.' }
-    : { ok: false, detail: (result.stderr || result.stdout).split('\n')[0] || 'gh refused the token' };
+    ? { ok: true, detail: t('sys.github.signedIn') }
+    : { ok: false, detail: (result.stderr || result.stdout).split('\n')[0] || t('sys.github.refusedToken') };
 });
 
 ipcMain.handle('github-logout', async (
@@ -1503,8 +1507,8 @@ ipcMain.handle('github-logout', async (
 ): Promise<{ ok: boolean; detail: string }> => {
   const r = await ghOn(hostId, 'gh auth logout --hostname github.com');
   return r.code === 0
-    ? { ok: true, detail: 'Signed out.' }
-    : { ok: false, detail: (r.stderr || r.stdout).split('\n')[0] || 'gh refused' };
+    ? { ok: true, detail: t('sys.github.signedOut') }
+    : { ok: false, detail: (r.stderr || r.stdout).split('\n')[0] || t('sys.github.refused') };
 });
 
 // --- Attaching files to a project ------------------------------------------
@@ -1537,7 +1541,7 @@ ipcMain.handle('attach-files', async (
   filePaths: string[]
 ): Promise<{ ok: boolean; attached: string[]; error?: string }> => {
   if (!Array.isArray(filePaths) || filePaths.length === 0) {
-    return { ok: false, attached: [], error: 'No files selected.' };
+    return { ok: false, attached: [], error: t('sys.attach.noFiles') };
   }
 
   try {
@@ -1558,13 +1562,13 @@ ipcMain.handle('attach-files', async (
     const dirResult = await executor.exec(['projects-dir']);
     const projectsDir = (dirResult.stdout || '').trim();
     if (dirResult.code !== 0 || !projectsDir) {
-      return { ok: false, attached: [], error: `Could not find the projects directory on ${hostId}.` };
+      return { ok: false, attached: [], error: t('sys.attach.noProjectsDir', { host: hostId }) };
     }
 
     const remoteDir = `${projectsDir}/${projectName}/${UPLOAD_DIR}`;
     const mk = await executor.execRaw(`mkdir -p ${JSON.stringify(remoteDir)}`);
     if (mk.code !== 0) {
-      return { ok: false, attached: [], error: `Could not create ${remoteDir}: ${mk.stderr}` };
+      return { ok: false, attached: [], error: t('sys.attach.cannotCreate', { dir: remoteDir, detail: mk.stderr }) };
     }
 
     const conn = await executor.connect();
@@ -1594,9 +1598,9 @@ ipcMain.handle('attach-files', async (
 // what it can make sense of, and a filter here would only be a guess at that.
 ipcMain.handle('choose-files', async (): Promise<string[]> => {
   const result = await dialog.showOpenDialog({
-    title: 'Attach files to this project',
+    title: t('sys.dialogs.attachFiles'),
     properties: ['openFile', 'multiSelections'],
-    buttonLabel: 'Attach'
+    buttonLabel: t('sys.dialogs.attach')
   });
   return result.canceled ? [] : result.filePaths;
 });
@@ -1628,16 +1632,14 @@ ipcMain.handle('configure-ssh-host', async (
     // "timed out" for what is really "this host needs a password".
     const probe = await exec.execRaw('sudo -n true');
     if (probe.code !== 0) {
-      return { ok: false, detail:
-        'That host needs a password for sudo, which cannot be answered from here. '
-        + 'Run `zeltro configure` on it directly, once.' };
+      return { ok: false, detail: t('sys.configure.sudoNeedsPassword') };
     }
 
     const result = await exec.exec(['configure', '--non-interactive', '--json-output']);
     if (result.code !== 0) {
-      return { ok: false, detail: result.stderr || result.stdout || `configure exited ${result.code}` };
+      return { ok: false, detail: result.stderr || result.stdout || t('sys.configure.exited', { code: result.code }) };
     }
-    return { ok: true, detail: 'Configured.' };
+    return { ok: true, detail: t('sys.configure.done') };
   } finally {
     exec.dispose();
   }
@@ -1802,7 +1804,7 @@ ipcMain.handle('execute-zeltro', async (event: IpcMainInvokeEvent, subcommand: s
         resolve({
           code: 1,
           stdout: '',
-          stderr: 'Failed to authenticate for hosts file modification. Please run the command from terminal.'
+          stderr: t('sys.zeltro.sudoFailed')
         });
         return;
       }
@@ -1865,7 +1867,7 @@ ipcMain.handle('get-app-catalog', async (): Promise<{ apps: CatalogApp[]; error?
 
   try {
     if (!fs.existsSync(catalogPath)) {
-      return { apps: [], error: `App catalogue not found at ${catalogPath}` };
+      return { apps: [], error: t('sys.catalog.appsMissing', { path: catalogPath }) };
     }
 
     const parsed = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
@@ -1944,13 +1946,13 @@ ipcMain.handle('get-framework-catalog', async (
   if (hostId !== 'local') {
     const raw = await readRemoteCatalog(hostId, 'frameworks.json');
     if (!raw) {
-      return { frameworks: [], error: `Could not read the framework catalogue from ${hostId}.` };
+      return { frameworks: [], error: t('sys.catalog.frameworksUnreadable', { host: hostId }) };
     }
     try {
       const parsed = JSON.parse(raw);
       return { frameworks: normaliseFrameworks(parsed) };
     } catch (error) {
-      return { frameworks: [], error: `Framework catalogue from ${hostId} did not parse.` };
+      return { frameworks: [], error: t('sys.catalog.frameworksUnparsable', { host: hostId }) };
     }
   }
 
@@ -1958,7 +1960,7 @@ ipcMain.handle('get-framework-catalog', async (
 
   try {
     if (!fs.existsSync(catalogPath)) {
-      return { frameworks: [], error: `Framework catalogue not found at ${catalogPath}` };
+      return { frameworks: [], error: t('sys.catalog.frameworksMissing', { path: catalogPath }) };
     }
 
     const parsed = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
@@ -2210,11 +2212,11 @@ ipcMain.handle('get-service-catalog', async (
     if (!Array.isArray(parsed.services)) {
       // An older CLI prints usage text here rather than JSON. Say so instead of
       // rendering an empty manager that looks like "no services exist".
-      return { always_on: [], services: [], error: 'This Zeltro CLI has no machine-readable service listing.' };
+      return { always_on: [], services: [], error: t('sys.services.noListing') };
     }
     return { always_on: parsed.always_on || [], services: parsed.services };
   } catch (error) {
-    return { always_on: [], services: [], error: 'Could not read the service listing from the CLI.' };
+    return { always_on: [], services: [], error: t('sys.services.listingUnreadable') };
   }
 });
 
@@ -2454,7 +2456,7 @@ ipcMain.handle('pty-start-on', async (
   const executor = executorFor(hostId) as any;
   if (typeof executor.openPty !== 'function') {
     await launch.cleanup();
-    return { ok: false, error: `Host ${hostId} cannot open a terminal.` };
+    return { ok: false, error: t('sys.terminal.cannotOpen', { host: hostId }) };
   }
 
   try {
@@ -2767,7 +2769,7 @@ ipcMain.handle('classify-idea', async (event: IpcMainInvokeEvent, idea: string,
   });
 
   if (!idea || idea.trim() === '') {
-    return failure('Describe what you want to build first.');
+    return failure(t('sys.classify.emptyIdea'));
   }
 
   // Confirm the CLI actually supports --classify-only before using it.
@@ -2782,11 +2784,7 @@ ipcMain.handle('classify-idea', async (event: IpcMainInvokeEvent, idea: string,
   if (!classifyOnlyHosts.has(hostId)) {
     const help = await executor.exec(['create', '--help']);
     if (!/--classify-only/.test(help.stdout + help.stderr)) {
-      return failure(
-        'This Zeltro CLI is too old to classify an idea safely — it has no ' +
-        '--classify-only flag, and running create would build a project ' +
-        'straight away. Update the CLI, then try again.'
-      );
+      return failure(t('sys.classify.cliTooOld'));
     }
     classifyOnlyHosts.add(hostId);
   }
@@ -2818,7 +2816,7 @@ ipcMain.handle('classify-idea', async (event: IpcMainInvokeEvent, idea: string,
     } catch (error) {
       // fall through to the generic message
     }
-    return failure(result.stderr || 'Could not work out a stack for that description.');
+    return failure(result.stderr || t('sys.classify.failed'));
   }
 
   try {
@@ -2826,7 +2824,7 @@ ipcMain.handle('classify-idea', async (event: IpcMainInvokeEvent, idea: string,
     debugLog('Classified idea', { idea, candidates: parsed.candidates?.length });
     return parsed as Classification;
   } catch (error) {
-    return failure('The classifier returned something unreadable.');
+    return failure(t('sys.classify.unreadable'));
   }
 });
 
@@ -2895,7 +2893,7 @@ ipcMain.handle('select-zeltro-directory', async (): Promise<string | null> => {
   
   const result = await dialog.showOpenDialog(mainWindow, {
     properties: ['openDirectory'],
-    title: 'Select Zeltro CLI Directory'
+    title: t('sys.dialogs.selectCliDir')
   });
   
   if (!result.canceled && result.filePaths.length > 0) {
@@ -3158,7 +3156,7 @@ ipcMain.handle('select-directory', async (event: IpcMainInvokeEvent, options: Se
   
   const dialogOptions: Electron.OpenDialogOptions = {
     properties: ['openDirectory'],
-    title: options.title || 'Select Directory'
+    title: options.title || t('sys.dialogs.selectDirectory')
   };
   
   if (options.defaultPath) {
@@ -3192,7 +3190,7 @@ ipcMain.handle('show-directory-dialog', async (event: IpcMainInvokeEvent, option
   
   const dialogOptions: Electron.OpenDialogOptions = {
     properties: ['openDirectory'],
-    title: options.title || 'Select Projects Directory'
+    title: options.title || t('sys.dialogs.selectProjectsDir')
   };
   
   if (options.defaultPath) {
@@ -3367,7 +3365,7 @@ class SshExecutor implements Executor {
       const built = connectOptionsFor(this.profile);
       if (!built.options) {
         this.connecting = null;
-        return reject(new Error(built.error || 'Cannot connect'));
+        return reject(new Error(built.error || t('sys.ssh.cannotConnect')));
       }
 
       const conn = new Client();
@@ -3476,7 +3474,8 @@ class SshExecutor implements Executor {
       + `&& f="$HOME/.zeltro/keys/${name}" && cat > "$f" && printf %s "$f"`,
       secret);
     if (result.code !== 0 || !result.stdout.trim()) {
-      throw new Error(`Could not write the key file on ${this.label}: ${result.stderr || 'no path returned'}`);
+      throw new Error(t('sys.profiles.keyFileFailed', {
+        host: this.label, detail: result.stderr || t('sys.profiles.noPathReturned') }));
     }
     return result.stdout.trim();
   }
@@ -3556,7 +3555,7 @@ function executorFor(hostId: string): Executor {
     // that says so rather than silently falling back to local, which would run
     // a command against the wrong machine.
     const missing = async () => ({
-      code: 1, stdout: '', stderr: `No SSH host configured with id ${hostId}`
+      code: 1, stdout: '', stderr: t('sys.ssh.unknownHost', { host: hostId })
     });
     return { label: hostId, exec: missing, execStream: missing, dispose: () => { /* nothing */ } };
   }
@@ -3689,7 +3688,7 @@ ipcMain.handle('update-project-metadata', async (
 
   const result = await runZeltro(args);
   if (result.code !== 0) {
-    return { success: false, error: result.stderr || result.stdout || 'set-metadata failed' };
+    return { success: false, error: result.stderr || result.stdout || t('sys.metadata.failed') };
   }
   return { success: true };
 });
@@ -3700,19 +3699,19 @@ ipcMain.handle("get-service-stats", async (event: IpcMainInvokeEvent, serviceNam
     if (serviceName === "memcached") {
       const memcached = await runZeltro(["memcache-stats"]);
       if (memcached.code !== 0) {
-        return { success: false, error: memcached.stderr || "Failed to get stats" };
+        return { success: false, error: memcached.stderr || t('sys.services.statsFailed') };
       }
       return { success: true, stats: parseMemcachedStats(memcached.stdout) };
     }
 
     if (serviceName !== "redis") {
-      return { success: false, error: "Unsupported service" };
+      return { success: false, error: t('sys.services.unsupported') };
     }
 
     const result = await runZeltro(["redis", "INFO"]);
     
     if (result.code !== 0) {
-      return { success: false, error: result.stderr || "Failed to get stats" };
+      return { success: false, error: result.stderr || t('sys.services.statsFailed') };
     }
     
     let stats: any = {};
@@ -3754,13 +3753,13 @@ ipcMain.handle("get-service-stats", async (event: IpcMainInvokeEvent, serviceNam
 ipcMain.handle("flush-service-data", async (event: IpcMainInvokeEvent, serviceName: string): Promise<{ success: boolean; error?: string }> => {
   try {
     if (serviceName !== "redis" && serviceName !== "memcached") {
-      return { success: false, error: "Unsupported service" };
+      return { success: false, error: t('sys.services.unsupported') };
     }
 
     const result = await runZeltro([serviceName === "redis" ? "redis-flush" : "memcache-flush"]);
 
     if (result.code !== 0) {
-      return { success: false, error: result.stderr || "Failed to flush data" };
+      return { success: false, error: result.stderr || t('sys.services.flushFailed') };
     }
     
     debugLog("Service data flushed", { serviceName });
