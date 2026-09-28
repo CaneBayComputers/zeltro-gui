@@ -1,6 +1,97 @@
 // Using lazy-loaded requires to avoid module initialization issues
 
+// The whole page script runs in its own function scope. installer.ts and
+// renderer.ts are both classic scripts in one TypeScript program, so their
+// top-level names share a single global scope at compile time — and this page
+// needs its own tr(), applyI18n() and i18n, which the renderer already
+// declares. Everything the markup calls is exported to window at the bottom.
+(() => {
+
 const Convert = require('ansi-to-html');
+
+// ---------------------------------------------------------------------------
+// LANGUAGE
+//
+// The same arrangement as the dashboard (see the LANGUAGE block in
+// renderer.ts): static markup is tagged with data-i18n and friends and
+// rewritten by applyI18n(); text built here goes through tr().
+//
+// This page is the first thing a new user sees, so it is also where the
+// language is first chosen: the welcome step leads with a picker, pre-selected
+// to the OS language.
+// ---------------------------------------------------------------------------
+// Relative to the PAGE (src/installer.html), not to this compiled file.
+const i18n = require('../dist/i18n.js');
+const { ipcRenderer: i18nIpc } = require('electron');
+
+interface SetupI18nState {
+    language: string;
+    chosen: boolean;
+    suggested: string;
+    languages: Array<{ code: string; name: string; native: string }>;
+}
+
+// Synchronously, so the first paint is already in the right language. When
+// nothing has been chosen yet, the main process has applied the OS language.
+const i18nState: SetupI18nState = (() => {
+    try { return i18nIpc.sendSync('i18n-state'); } catch {
+        return { language: 'en', chosen: true, suggested: 'en', languages: [] };
+    }
+})();
+i18n.setLanguage(i18nState.language);
+
+function tr(key: string, vars?: Record<string, unknown>): string {
+    return i18n.t(key, vars);
+}
+
+// Plain text by default; data-i18n-html only for keys that end in _html.
+function applyI18n(root: ParentNode = document): void {
+    root.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
+        el.textContent = tr(el.dataset.i18n!);
+    });
+    root.querySelectorAll<HTMLElement>('[data-i18n-html]').forEach((el) => {
+        el.innerHTML = tr(el.dataset.i18nHtml!);
+    });
+    for (const attr of ['title', 'placeholder', 'aria-label']) {
+        const data = `data-i18n-${attr}`;
+        root.querySelectorAll<HTMLElement>(`[${data}]`).forEach((el) => {
+            el.setAttribute(attr, tr(el.getAttribute(data)!));
+        });
+    }
+    document.documentElement.lang = i18n.intlLocale();
+}
+
+function renderLanguagePicker(): void {
+    const options = i18nState.languages.map((l) => {
+        const option = document.createElement('option');
+        option.value = l.code;
+        option.textContent = l.native !== l.name ? `${l.native} — ${l.name}` : l.native;
+        option.selected = l.code === i18nState.language;
+        return option;
+    });
+    document.querySelectorAll<HTMLSelectElement>('select[data-language-picker]').forEach((sel) => {
+        sel.replaceChildren(...options.map((o) => o.cloneNode(true)));
+        sel.value = i18nState.language;
+    });
+}
+
+// Saved at once rather than on "Get Started": the choice is the answer to the
+// first-run question, so the dashboard does not ask it again afterwards.
+async function chooseSetupLanguage(code: string): Promise<void> {
+    const result = await i18nIpc.invoke('i18n-set-language', code);
+    if (!result?.ok) return;
+    i18nState.language = code;
+    i18nState.chosen = true;
+    i18n.setLanguage(code);
+    // Everything on this page that is not built by code is tagged, including
+    // the not-configured welcome variant (see DOMContentLoaded), so this one
+    // call re-renders the whole page.
+    applyI18n();
+    renderLanguagePicker();
+}
+
+applyI18n();
+renderLanguagePicker();
 
 // Docker progress parsing function
 function parseDockerProgress(logContent: string): { overall_percent: number; message: string } | null {
@@ -101,30 +192,30 @@ function parseDockerProgress(logContent: string): { overall_percent: number; mes
     console.log(`🔍 Extractions: ${extractingLayers.size} layers, ${extractPercent.toFixed(1)}%`);
     
     let percent = 0;
-    let message = 'Starting services...';
+    let message = tr('setup.progress.startingServices');
     
     if (downloadPercent < 100 && layerProgress.size > 0) {
         // Phase 1: Downloading (0-100%)
         percent = Math.min(Math.round(downloadPercent), 100);
         const currentMB = (currentDownloadBytes / 1000000).toFixed(1);
         const totalMB = (totalDownloadBytes / 1000000).toFixed(1);
-        message = `Downloading images: ${percent}% (${currentMB}MB/${totalMB}MB)`;
+        message = tr('setup.progress.downloading', { percent, current: currentMB, total: totalMB });
         console.log(`📊 DOWNLOAD PHASE: ${percent}% (${currentMB}MB/${totalMB}MB)`);
     } else if (extractingLayers.size > 0) {
         // Phase 2: Extracting (continue from where downloads left off)
         percent = Math.min(Math.round(extractPercent), 100);
         const currentMB = (currentExtractBytes / 1000000).toFixed(1);
         const totalMB = (totalExtractBytes / 1000000).toFixed(1);
-        message = `Extracting images: ${percent}% (${currentMB}MB/${totalMB}MB)`;
+        message = tr('setup.progress.extracting', { percent, current: currentMB, total: totalMB });
         console.log(`📊 EXTRACT PHASE: ${percent}% (${currentMB}MB/${totalMB}MB)`);
     } else if (pullingCount > 0) {
         // Fallback: estimate progress based on pulling vs downloaded count
         percent = downloadedCount > 0 ? Math.min(Math.round((downloadedCount / pullingCount) * 100), 90) : 10;
-        message = `Pulling Docker images... (${downloadedCount}/${pullingCount} completed)`;
+        message = tr('setup.progress.pulling', { done: downloadedCount, total: pullingCount });
         console.log(`📊 FALLBACK: ${percent}% based on completed pulls`);
     } else if (lines.some(line => line.includes('Creating') || line.includes('Starting'))) {
         percent = 95;
-        message = 'Starting containers...';
+        message = tr('setup.progress.startingContainers');
         console.log(`📊 CONTAINERS: Starting containers...`);
     }
     
@@ -199,11 +290,12 @@ document.addEventListener('DOMContentLoaded', async (): Promise<void> => {
         const descriptionElement = document.querySelector('#step-welcome .step-description') as HTMLElement;
         const buttonElement = document.querySelector('#step-welcome .btn') as HTMLElement;
         
-        if (titleElement) titleElement.textContent = 'Configure Zeltro';
-        if (descriptionElement) {
-            descriptionElement.textContent = 'Zeltro CLI is installed but needs configuration. Let\'s set up your development environment.';
-        }
-        if (buttonElement) buttonElement.textContent = 'Configure Now';
+        // Retagged rather than given text, so a language change re-renders
+        // this variant along with the rest of the page.
+        if (titleElement) titleElement.dataset.i18n = 'setup.welcome.configureTitle';
+        if (descriptionElement) descriptionElement.dataset.i18n = 'setup.welcome.configureDescription';
+        if (buttonElement) buttonElement.dataset.i18n = 'setup.welcome.configureNow';
+        applyI18n(document.getElementById('step-welcome')!);
         
         // CLI is already installed, we can skip directly to configuration
     }
@@ -284,6 +376,13 @@ async function nextStep(): Promise<void> {
     }
     
     console.log('🔄 NEXTSTEP: currentStep is:', currentStep);
+
+    // Moving on from the welcome step with the pre-selected language is an
+    // answer too: save it, so the dashboard does not ask the question again.
+    if (currentStep === 0 && !i18nState.chosen) {
+        await chooseSetupLanguage(i18nState.language);
+    }
+
     if (currentStep < 3) {
         const nextStepIndex: number = currentStep + 1;
         console.log('Moving to step:', nextStepIndex);
@@ -315,17 +414,17 @@ async function startInstallation(): Promise<void> {
     try {
         // Hide back button once installation starts
         const backBtn = document.querySelector('.btn-secondary') as HTMLButtonElement;
-        if (backBtn && backBtn.textContent?.includes('Back')) {
+        if (backBtn && backBtn.dataset.i18n === 'setup.back') {
             backBtn.style.display = 'none';
         }
         
         // The deb/mac installer should have already installed Zeltro CLI globally
         // Run configuration (now includes service startup)
-        updateProgress(10, 'Configuring Zeltro environment...');
+        updateProgress(10, tr('setup.progress.configuring'));
         await runZeltroConfig();
         
         // Installation complete
-        updateProgress(100, 'Installation complete!');
+        updateProgress(100, tr('setup.progress.complete'));
         console.log('Installation process completed successfully');
         
         const finishBtn = document.getElementById('finish-btn') as HTMLButtonElement;
@@ -335,7 +434,7 @@ async function startInstallation(): Promise<void> {
         }
         
     } catch (error) {
-        showErrorMessage(`Installation failed: ${(error as Error).message}`);
+        showErrorMessage(tr('setup.errors.installFailed', { detail: (error as Error).message }));
         const logOutput = document.getElementById('installation-log') as HTMLElement;
         if (logOutput) {
             logOutput.textContent += `\n\nERROR: ${(error as Error).message}`;
@@ -363,7 +462,7 @@ async function startServicesAfterConfig(): Promise<void> {
 
         
         // Update progress text to show we're starting services
-        updateProgress(80, 'Starting services...');
+        updateProgress(80, tr('setup.progress.startingServices'));
         
         let serviceStarted = false;
         let progressInterval: NodeJS.Timeout;
@@ -391,7 +490,7 @@ async function startServicesAfterConfig(): Promise<void> {
                         const installerProgress = 80 + Math.round((dockerPercent / 100) * 14);
                         
                         console.log(`🐳 Docker progress: ${dockerPercent}% -> installer: ${installerProgress}%`);
-                        updateProgress(installerProgress, progressData.message || 'Starting services...');
+                        updateProgress(installerProgress, progressData.message || tr('setup.progress.startingServices'));
                     }
                 }
             } catch (error) {
@@ -412,12 +511,12 @@ async function startServicesAfterConfig(): Promise<void> {
             }
             
             if (result.code === 0) {
-                updateProgress(95, 'Services started successfully!');
+                updateProgress(95, tr('setup.progress.servicesStarted'));
                 resolve();
             } else {
                 // Don't fail the installation if services don't start - just log it
                 console.warn('Services failed to start, but continuing...', result.stderr);
-                updateProgress(95, 'Services startup completed (some may have failed)');
+                updateProgress(95, tr('setup.progress.servicesPartial'));
                 resolve();
             }
         }).catch((error: Error) => {
@@ -429,7 +528,7 @@ async function startServicesAfterConfig(): Promise<void> {
                 clearInterval(progressInterval);
             }
             
-            updateProgress(95, 'Services startup completed');
+            updateProgress(95, tr('setup.progress.servicesDone'));
             resolve();
         });
         
@@ -444,7 +543,7 @@ async function startServicesAfterConfig(): Promise<void> {
                     clearInterval(progressInterval);
                 }
                 
-                updateProgress(95, 'Services startup completed (timeout)');
+                updateProgress(95, tr('setup.progress.servicesTimeout'));
                 resolve();
             }
         }, 300000); // 5 minute timeout (Docker can take a while)
@@ -459,16 +558,16 @@ async function runZeltroConfig(): Promise<void> {
             const { ipcRenderer } = require('electron');
             
             // Step 1: Ensure sudo is authenticated using timeout approach
-            updateProgress(15, 'Authenticating system access...');
+            updateProgress(15, tr('setup.progress.authenticating'));
             const sudoCheck = await ipcRenderer.invoke('execute-command', 'sudo', ['-n', 'true']);
             
             if (sudoCheck.code !== 0) {
                 // Need to authenticate - this will prompt for password
-                updateProgress(15, 'System authentication required...');
+                updateProgress(15, tr('setup.progress.authRequired'));
                 const sudoAuth = await ipcRenderer.invoke('execute-command', 'sudo', ['-v']);
                 
                 if (sudoAuth.code !== 0) {
-                    throw new Error('System authentication failed. Please check your password and try again.');
+                    throw new Error(tr('setup.errors.authFailed'));
                 }
             }
             
@@ -489,7 +588,7 @@ async function runZeltroConfig(): Promise<void> {
             if (projectsDir) configArgs.push('--projects-dir', projectsDir);
 
             // Step 4: Run zeltro configure (now includes service startup)
-            updateProgress(20, 'Configuring Zeltro environment and starting services...');
+            updateProgress(20, tr('setup.progress.configuringAndStarting'));
             console.log('Running zeltro configure with args:', configArgs);
             
             // Start Docker progress monitoring immediately since configure now starts services
@@ -506,7 +605,7 @@ async function runZeltroConfig(): Promise<void> {
                             const installerProgress = 20 + Math.round((dockerPercent / 100) * 70);
                             
                             console.log(`🐳 Docker progress: ${dockerPercent}% -> installer: ${installerProgress}%`);
-                            updateProgress(installerProgress, progressData.message || 'Configuring and starting services...');
+                            updateProgress(installerProgress, progressData.message || tr('setup.progress.configuringServices'));
                         }
                     }
                 } catch (error) {
@@ -522,10 +621,10 @@ async function runZeltroConfig(): Promise<void> {
             console.log('Config finished with result:', result);
             
             if (result.code === 0) {
-                updateProgress(95, 'Configuration and services completed successfully!');
+                updateProgress(95, tr('setup.progress.configured'));
                 resolve();
             } else {
-                throw new Error(`Configuration failed with code ${result.code}: ${result.stderr}`);
+                throw new Error(tr('setup.errors.configFailed', { code: result.code, detail: result.stderr }));
             }
             
         } catch (error) {
@@ -674,7 +773,7 @@ async function browseProjectsDir(): Promise<void> {
             stack: (error as Error).stack
         });
         // Fallback: show error message to user
-        showErrorMessage('Could not open directory browser. Please enter the path manually.');
+        showErrorMessage(tr('setup.errors.browseFailed'));
     }
 }
 
@@ -698,3 +797,6 @@ function showErrorMessage(message: string): void {
 (window as any).toggleOutput = toggleOutput;
 (window as any).openDashboard = openDashboard;
 (window as any).browseProjectsDir = browseProjectsDir;
+(window as any).chooseSetupLanguage = chooseSetupLanguage;
+
+})();
