@@ -309,6 +309,36 @@ CLI bugs, two of which were only ever reproducible through the GUI.
 
 ---
 
+## 7a. Every string a person reads is translated
+
+The GUI ships in English, Spanish, Portuguese, French, German, Simplified
+Chinese, Japanese and Hinglish (`hi-Latn`). The CLI's own output stays English
+(Shawn's call). **Adding or changing UI text means changing the catalogues,
+not just the code** — the suite fails otherwise.
+
+- Catalogues: `src/i18n/<code>.json`, flat `"area.thing": "text"`. `en.json` is
+  the source and the fallback. `src/i18n.ts` is the lookup, shared by the main
+  process (`t()`) and both pages (`tr()` — not `t`, which is a local name in
+  several callbacks). Pages `require('../dist/i18n.js')`: a page's require
+  resolves from the HTML's directory.
+- Static markup: `data-i18n="key"` (and `-html`, `-title`, `-placeholder`,
+  `-aria-label`), with the English left in place. Code-built markup: `tr()` in
+  the template. Anything built once and kept (a session's bar) uses the
+  attributes, so `applyI18n()` can relabel it on a language change.
+- One key per whole sentence, `{placeholders}` for values, `_one`/`_other`
+  plurals with a `count`. Only keys ending `_html` may carry markup, and user
+  data going into them is still escaped by the caller.
+- Text that is typed into an AI agent's terminal (the agent bus) stays English:
+  it is a protocol the CLI documents.
+- Add the English to `en.json` **and** a translation to every other catalogue.
+  The suite checks every language has every key with the same placeholders and
+  tags, and switches to a pseudo-language (`qps`, every string bracketed ⟦…⟧)
+  to find visible text that never went through `tr()`. Data (project names,
+  versions, container names) is marked `data-no-i18n`.
+- The chosen language also asks agents to reply in it: `ZELTRO_AI_LANGUAGE`
+  (zeltro-cli#78) is sent with every launch. Gemini only gets it when a session
+  starts, not on resume.
+
 ## 8. Getting work onto `master`
 
 `master` is protected by repository ruleset `protect-default` (id `20205352`),

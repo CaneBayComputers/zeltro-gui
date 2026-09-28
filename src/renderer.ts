@@ -1781,7 +1781,7 @@ function renderServices(): void {
                 <div class="service-header">
                     <div class="service-title">
                         <div class="status-indicator ${service.status === 'running' ? 'running' : 'stopped'}"></div>
-                        <h3>${service.name}</h3>
+                        <h3 data-no-i18n>${service.name}</h3>
                     </div>
                 </div>
                 <div class="service-info">
@@ -5108,7 +5108,7 @@ function renderGithubStatus(): void {
             ? `<p class="ssh-status bad" data-testid="github-scopes">
                  ${tr('flow.github.missingScopes', { scopes: escapeHtml(missing.join(', ')) })}</p>`
             : ''}
-        <p class="settings-note gh-version">${escapeHtml(st.version || '')}</p>
+        <p class="settings-note gh-version" data-no-i18n>${escapeHtml(st.version || '')}</p>
         <div class="github-actions">
             <button class="btn btn-secondary btn-small" onclick="loadGithubStatus()">${tr('flow.github.checkAgain')}</button>
             <button class="btn btn-danger btn-small" data-testid="github-signout"
@@ -5239,18 +5239,19 @@ async function setDictationEnabled(on: boolean): Promise<void> {
     // asked for and can be watched.
     if (!whisperPipeline) {
         dictationState = 'downloading';
-        dictationDetail = tr('flow.dictation.downloading');
+        dictationDetail = () => tr('flow.dictation.downloading');
         renderDictationStatus();
         try {
             await loadWhisper((msg) => {
                 dictationState = msg ? 'downloading' : 'starting';
-                dictationDetail = msg;
+                dictationDetail = () => msg;
                 renderDictationStatus();
             });
             dictationState = 'ready';
         } catch (error) {
             dictationState = 'error';
-            dictationDetail = tr('flow.dictation.loadFailed', { error: (error as Error).message });
+            const reason = (error as Error).message;
+            dictationDetail = () => tr('flow.dictation.loadFailed', { error: reason });
         }
     } else {
         dictationState = 'ready';
@@ -5282,14 +5283,15 @@ async function restoreDictation(): Promise<void> {
         await loadWhisper((msg) => {
             // A download here means the cache was cleared since last time.
             dictationState = msg ? 'downloading' : 'starting';
-            dictationDetail = msg;
+            dictationDetail = () => msg;
             renderDictationStatus();
         });
         dictationState = 'ready';
         await listMicrophones();
     } catch (error) {
         dictationState = 'error';
-        dictationDetail = tr('flow.dictation.loadFailed', { error: (error as Error).message });
+        const reason = (error as Error).message;
+        dictationDetail = () => tr('flow.dictation.loadFailed', { error: reason });
     }
     renderDictationStatus();
     refreshMicButtons();
@@ -5385,7 +5387,10 @@ function stopLevelMeter(): void {
 // changed. It read as stuck because there was nothing left to say otherwise.
 type DictationState = 'off' | 'downloading' | 'starting' | 'ready' | 'error';
 let dictationState: DictationState = 'off';
-let dictationDetail = '';
+// How to say the current status, not the words themselves: kept as text, a
+// language change left an error sitting in the old language until the next
+// state change.
+let dictationDetail: () => string = () => '';
 
 function renderDictationStatus(): void {
     const el = document.getElementById('dictation-status');
@@ -5397,10 +5402,10 @@ function renderDictationStatus(): void {
     const line: Record<DictationState, string> = {
         off: '',
         // Percentage included so a slow connection still looks like movement.
-        downloading: `<p class="ssh-status testing" data-testid="dictation-progress">${escapeHtml(dictationDetail)}</p>`,
+        downloading: `<p class="ssh-status testing" data-testid="dictation-progress">${escapeHtml(dictationDetail())}</p>`,
         starting: `<p class="ssh-status testing" data-testid="dictation-progress">${tr('flow.dictation.starting')}</p>`,
         ready: `<p class="ssh-status ok" data-testid="dictation-ready">${tr('flow.dictation.ready')}</p>`,
-        error: `<p class="ssh-status bad" data-testid="dictation-error">${escapeHtml(dictationDetail)}</p>`
+        error: `<p class="ssh-status bad" data-testid="dictation-error">${escapeHtml(dictationDetail())}</p>`
     };
     el.innerHTML = line[dictationState];
 }
@@ -5818,6 +5823,9 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     activeTerminalId = id;
     renderWorkspace();
     term.open(pane);
+    // xterm labels its hidden input for screen readers itself, in English.
+    term.textarea?.setAttribute('data-i18n-aria-label', 'panel.session.terminalInput');
+    term.textarea?.setAttribute('aria-label', tr('panel.session.terminalInput'));
     term.onData((data: string) => ipcRenderer.invoke('pty-input', id, data));
     watchWorkspaceSize();
     renderProjects();
@@ -7253,6 +7261,8 @@ async function submitEditProject(): Promise<void> {
 (window as any).maybeAskLanguage = maybeAskLanguage;
 (window as any).__i18n = () => ({ ...i18nState, current: i18n.getLanguage() });
 (window as any).__tr = tr;
+// Test hook: behave as if no language had been chosen yet.
+(window as any).__forgetLanguageChoice = () => { i18nState.chosen = false; };
 (window as any).__zeltroGlitch = () => zeltroPainter.glitchNow();
 (window as any).__themeBackground = () => ({
     canvas: !!bgCanvas && bgCanvas.style.display !== 'none', theme: bgCanvas?.dataset.theme || '',
@@ -7442,8 +7452,9 @@ async function submitEditProject(): Promise<void> {
 // Test-only: drive the panel through each state without a 150MB download.
 (window as any).__setDictationState = (st: DictationState) => {
     dictationState = st;
-    dictationDetail = st === 'downloading' ? 'Downloading speech model 42%'
-        : st === 'error' ? 'Could not load the model: test' : '';
+    // The same keys the real code path uses, so the panel reads as it would.
+    dictationDetail = () => st === 'downloading' ? tr('flow.dictation.downloadingPercent', { percent: 42 })
+        : st === 'error' ? tr('flow.dictation.loadFailed', { error: 'test' }) : '';
     renderDictationStatus();
 };
 (window as any).refreshMicButtons = refreshMicButtons;

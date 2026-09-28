@@ -116,7 +116,9 @@ const PSEUDO_MAP: Record<string, string> = {
 
 function pseudo(text: string): string {
   // Accent letters but leave {placeholders} and <markup> intact.
-  const accented = text.replace(/(\{[^}]*\}|<[^>]*>)|./gs, (m, keep) =>
+  // <code> content is a command or a name, never translated, so it is left
+  // exactly as it is — accenting it would pass text that must stay literal.
+  const accented = text.replace(/(\{[^}]*\}|<code>[\s\S]*?<\/code>|<[^>]*>)|./gs, (m, keep) =>
     keep ? keep : (PSEUDO_MAP[m] || m));
   const pad = '·'.repeat(Math.max(1, Math.round(text.length * 0.33)));
   return `⟦${accented}${pad}⟧`;
