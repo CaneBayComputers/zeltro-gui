@@ -53,7 +53,7 @@ cd zeltro-gui
 
 **Windows**
 
-Download **`Zeltro-Setup-<version>.exe`** from the [latest release](https://github.com/CaneBayComputers/zeltro-gui/releases/latest) and run it. It installs for your account only, needs no administrator rights, and adds Zeltro to the Start Menu and the desktop.
+Download **[Zeltro-Setup.exe](https://github.com/CaneBayComputers/zeltro-gui/releases/latest/download/Zeltro-Setup.exe)** (always the newest, also on the [latest release](https://github.com/CaneBayComputers/zeltro-gui/releases/latest) page) and run it. It installs for your account only, needs no administrator rights, and adds Zeltro to the Start Menu and the desktop.
 
 The installer is not code-signed, so Windows shows **"Windows protected your PC"** the first time. Click **More info**, then **Run anyway**. Zeltro updates itself from the same releases afterwards: **Updates**, in the footer, then **Update** and **Restart and install**.
 
@@ -95,7 +95,7 @@ MIT — see [LICENSE](LICENSE). Same as [Zeltro CLI](https://github.com/CaneBayC
 
 - 📧 canebaycomputers@gmail.com
 - 🐛 [Issues](https://github.com/CaneBayComputers/zeltro-gui/issues)
-- 📖 [Zeltro documentation](https://podiumcli.com/guide/) <!-- flips to zeltro.build once the site is serving -->
+- 📖 [Zeltro documentation](https://zeltro.build/guide/)
 
 ---
 

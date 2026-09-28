@@ -637,7 +637,7 @@ function buildAppMenu(): void {
         { label: L('about'), click: () => { mainWindow?.webContents.executeJavaScript('openAboutModal()'); } },
         { type: 'separator' },
         { label: 'Patreon', click: () => { shell.openExternal('https://patreon.com/canebaycomputers'); } },
-        { label: L('donate'), click: () => { shell.openExternal('https://donate.zeltro.build'); } }
+        { label: L('donate'), click: () => { shell.openExternal('https://zeltro.build/donate'); } }
       ]
     }
   ];
