@@ -1,4 +1,5 @@
 import { CLI_BIN, PRODUCT, CLI_CONFIG_DIR } from './branding';
+import { t, setLanguage, getLanguage, isLanguage, matchLanguage, LANGUAGES } from './i18n';
 import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage } from 'electron';
 import * as path from 'path';
 import { spawn, ChildProcess, execSync } from 'child_process';
@@ -127,128 +128,7 @@ function createWindow(): void {
     }
   });
 
-  // Set up custom application menu
-  const template: any[] = [
-    {
-      label: 'File',
-      submenu: [
-        {
-          label: 'New Project',
-          accelerator: 'CmdOrCtrl+N',
-          click: () => {
-            mainWindow?.webContents.executeJavaScript('createNewProject()');
-          }
-        },
-        {
-          label: 'Clone Project',
-          accelerator: 'CmdOrCtrl+Shift+N',
-          click: () => {
-            mainWindow?.webContents.executeJavaScript('cloneProject()');
-          }
-        },
-        { type: 'separator' },
-        {
-          label: 'Quit',
-          accelerator: process.platform === 'darwin' ? 'Cmd+Q' : 'Ctrl+Q',
-          click: () => {
-            app.quit();
-          }
-        }
-      ]
-    },
-    {
-      label: 'Edit',
-      submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
-        { type: 'separator' },
-        { role: 'cut' },
-        { role: 'copy' },
-        { role: 'paste' },
-        { role: 'selectall' }
-      ]
-    },
-    {
-      label: 'View',
-      submenu: [
-        { role: 'reload' },
-        { role: 'forceReload' },
-        { role: 'toggleDevTools' },
-        { type: 'separator' },
-        // Interface size, not Chromium's own zoom roles. The page owns the
-        // setting — it remembers it and shows it in Appearance — so the menu
-        // asks the page to change it rather than changing it underneath.
-        { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: () => sendUiZoom(0) },
-        { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: () => sendUiZoom(1) },
-        // The same, for keyboards where + is its own key or needs Shift.
-        { label: 'Zoom In', accelerator: 'CmdOrCtrl+Plus', visible: false, click: () => sendUiZoom(1) },
-        { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => sendUiZoom(-1) },
-        { type: 'separator' },
-        { role: 'togglefullscreen' }
-      ]
-    },
-    {
-      label: 'Window',
-      submenu: [
-        { role: 'minimize' },
-        { role: 'close' }
-      ]
-    },
-    {
-      label: 'Help',
-      submenu: [
-        {
-          label: 'About',
-          click: () => {
-            mainWindow?.webContents.executeJavaScript('openAboutModal()');
-          }
-        },
-        { type: 'separator' },
-        {
-          label: 'Patreon',
-          click: () => {
-            shell.openExternal('https://patreon.com/canebaycomputers');
-          }
-        },
-        {
-          label: 'Donate',
-          click: () => {
-            shell.openExternal('https://donate.zeltro.build');
-          }
-        }
-      ]
-    }
-  ];
-
-  // macOS specific menu adjustments
-  if (process.platform === 'darwin') {
-    template.unshift({
-      label: app.getName(),
-      submenu: [
-        { role: 'about' },
-        { type: 'separator' },
-        { role: 'services', submenu: [] },
-        { type: 'separator' },
-        { role: 'hide' },
-        { role: 'hideothers' },
-        { role: 'unhide' },
-        { type: 'separator' },
-        { role: 'quit' }
-      ]
-    });
-
-    // Window menu
-    template[5].submenu = [
-      { role: 'close' },
-      { role: 'minimize' },
-      { role: 'zoom' },
-      { type: 'separator' },
-      { role: 'front' }
-    ];
-  }
-
-  const menu = Menu.buildFromTemplate(template);
-  Menu.setApplicationMenu(menu);
+  buildAppMenu();
 
   // Ctrl+scroll anywhere the page did not claim it (the terminal claims it for
   // its own text size). Electron reports the request and applies nothing, so
@@ -678,6 +558,168 @@ function decryptSecret(secret: string | undefined): string {
 // "host-default" is not stored — it is the absence of a profile, meaning the
 // host's own `zeltro ai-set` configuration.
 
+// The application menu, in the current language. Rebuilt whenever the
+// language changes, since a menu cannot relabel itself. Role items get explicit
+// labels: Electron's own are English on Linux and Windows.
+function buildAppMenu(): void {
+  const L = (key: string) => t(`menu.${key}`);
+  const template: any[] = [
+    {
+      label: L('file'),
+      submenu: [
+        { label: L('newProject'), accelerator: 'CmdOrCtrl+N',
+          click: () => { mainWindow?.webContents.executeJavaScript('createNewProject()'); } },
+        { label: L('cloneProject'), accelerator: 'CmdOrCtrl+Shift+N',
+          click: () => { mainWindow?.webContents.executeJavaScript('cloneProject()'); } },
+        { type: 'separator' },
+        { label: L('quit'), accelerator: process.platform === 'darwin' ? 'Cmd+Q' : 'Ctrl+Q',
+          click: () => { app.quit(); } }
+      ]
+    },
+    {
+      label: L('edit'),
+      submenu: [
+        { role: 'undo', label: L('undo') },
+        { role: 'redo', label: L('redo') },
+        { type: 'separator' },
+        { role: 'cut', label: L('cut') },
+        { role: 'copy', label: L('copy') },
+        { role: 'paste', label: L('paste') },
+        { role: 'selectall', label: L('selectAll') }
+      ]
+    },
+    {
+      label: L('view'),
+      submenu: [
+        { role: 'reload', label: L('reload') },
+        { role: 'forceReload', label: L('forceReload') },
+        { role: 'toggleDevTools', label: L('toggleDevTools') },
+        { type: 'separator' },
+        // Interface size, not Chromium's own zoom roles. The page owns the
+        // setting — it remembers it and shows it in Appearance — so the menu
+        // asks the page to change it rather than changing it underneath.
+        { label: L('actualSize'), accelerator: 'CmdOrCtrl+0', click: () => sendUiZoom(0) },
+        { label: L('zoomIn'), accelerator: 'CmdOrCtrl+=', click: () => sendUiZoom(1) },
+        // The same, for keyboards where + is its own key or needs Shift.
+        { label: L('zoomIn'), accelerator: 'CmdOrCtrl+Plus', visible: false, click: () => sendUiZoom(1) },
+        { label: L('zoomOut'), accelerator: 'CmdOrCtrl+-', click: () => sendUiZoom(-1) },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: L('toggleFullScreen') }
+      ]
+    },
+    {
+      label: L('window'),
+      submenu: [
+        { role: 'minimize', label: L('minimize') },
+        { role: 'close', label: L('close') }
+      ]
+    },
+    {
+      label: L('help'),
+      submenu: [
+        { label: L('about'), click: () => { mainWindow?.webContents.executeJavaScript('openAboutModal()'); } },
+        { type: 'separator' },
+        { label: 'Patreon', click: () => { shell.openExternal('https://patreon.com/canebaycomputers'); } },
+        { label: L('donate'), click: () => { shell.openExternal('https://donate.zeltro.build'); } }
+      ]
+    }
+  ];
+
+  // macOS specific menu adjustments
+  if (process.platform === 'darwin') {
+    template.unshift({
+      label: app.getName(),
+      submenu: [
+        { role: 'about', label: L('about') },
+        { type: 'separator' },
+        { role: 'services', label: L('services'), submenu: [] },
+        { type: 'separator' },
+        { role: 'hide', label: L('hide') },
+        { role: 'hideothers', label: L('hideOthers') },
+        { role: 'unhide', label: L('showAll') },
+        { type: 'separator' },
+        { role: 'quit', label: L('quit') }
+      ]
+    });
+
+    // Window menu
+    template[5].submenu = [
+      { role: 'close', label: L('close') },
+      { role: 'minimize', label: L('minimize') },
+      { role: 'zoom', label: L('zoom') },
+      { type: 'separator' },
+      { role: 'front', label: L('bringAllToFront') }
+    ];
+  }
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// --- Interface language ------------------------------------------------------
+//
+// Stored here rather than in the page's localStorage because the main process
+// needs it too — for the menu, and for the error messages it sends up — and it
+// has to be known before either page paints. `chosen` records that someone
+// actually picked it, so the first-run question is asked exactly once.
+
+interface UiSettings { language?: string; languageChosen?: boolean; agentLanguage?: boolean; }
+
+function uiSettingsPath(): string {
+  return path.join(app.getPath('userData'), 'ui-settings.json');
+}
+
+function readUiSettings(): UiSettings {
+  try { return JSON.parse(fs.readFileSync(uiSettingsPath(), 'utf8')) || {}; } catch { return {}; }
+}
+
+function writeUiSettings(patch: UiSettings): UiSettings {
+  const next = { ...readUiSettings(), ...patch };
+  try {
+    fs.mkdirSync(path.dirname(uiSettingsPath()), { recursive: true });
+    fs.writeFileSync(uiSettingsPath(), JSON.stringify(next, null, 2));
+  } catch (error) {
+    debugLog('Could not save UI settings', { error: (error as Error).message });
+  }
+  return next;
+}
+
+// What the OS is set to, as our closest language. Only a suggestion: the
+// first-run screen pre-selects it and asks.
+function suggestedLanguage(): string {
+  try { return matchLanguage(app.getPreferredSystemLanguages?.()[0] || app.getLocale()); } catch { return 'en'; }
+}
+
+function applyStoredLanguage(): void {
+  const stored = readUiSettings();
+  setLanguage(isLanguage(stored.language) ? stored.language : suggestedLanguage());
+}
+
+// Synchronous on purpose: each page asks before it first paints, so it never
+// shows a frame of English and then switches.
+ipcMain.on('i18n-state', (event) => {
+  const stored = readUiSettings();
+  event.returnValue = {
+    language: getLanguage(),
+    chosen: stored.languageChosen === true,
+    suggested: suggestedLanguage(),
+    agentLanguage: stored.agentLanguage !== false,
+    languages: LANGUAGES
+  };
+});
+
+ipcMain.handle('i18n-set-language', async (_event, code: string) => {
+  if (!isLanguage(code)) return { ok: false };
+  setLanguage(code);
+  writeUiSettings({ language: code, languageChosen: true });
+  buildAppMenu();
+  return { ok: true, language: code };
+});
+
+ipcMain.handle('i18n-set-agent-language', async (_event, on: boolean) => {
+  writeUiSettings({ agentLanguage: !!on });
+  return { ok: true };
+});
+
 function sendUiZoom(direction: -1 | 0 | 1): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ui-zoom', direction);
 }
@@ -811,14 +853,27 @@ interface ProfileLaunch {
 // re-reads that file for nested `zeltro` calls an agent makes, so it has to
 // outlive the launch — cleanup is called when the session ENDS, not when it
 // starts.
+// The language to ask an agent to reply in, as a per-session variable. Sent
+// with every launch, profile or not. Harmless to a CLI that predates it: an
+// unknown variable is just ignored, unlike the agent overrides, which an old
+// CLI ignores by running the WRONG agent. English sends nothing, since that is
+// what the agents do anyway.
+function agentLanguageEnv(): CommandEnv {
+  const code = getLanguage();
+  if (readUiSettings().agentLanguage === false || code === 'en') return {};
+  const language = LANGUAGES.find((l) => l.code === code);
+  return language ? { ZELTRO_AI_LANGUAGE: language.agentName } : {};
+}
+
 async function profileLaunch(hostId: string, profileId: string): Promise<ProfileLaunch> {
-  const none: ProfileLaunch = { env: {}, cleanup: async () => { /* nothing written */ } };
+  const none: ProfileLaunch = { env: agentLanguageEnv(), cleanup: async () => { /* nothing written */ } };
   if (!profileId || profileId === HOST_DEFAULT_PROFILE) return none;
 
   const profile = readAiProfiles().profiles.find((p) => p.id === profileId);
   if (!profile) throw new Error('That AI profile no longer exists.');
 
   const env: CommandEnv = {
+    ...agentLanguageEnv(),
     [AI_OVERRIDE_ENV.agent]: profile.agent,
     [AI_OVERRIDE_ENV.model]: profile.model,
     [AI_OVERRIDE_ENV.apiBase]: profile.apiBase,
@@ -1639,7 +1694,8 @@ function checkZeltroStatus(): ZeltroStatus {
   }
 }
 
-app.whenReady().then(createWindow);
+// The language has to be known before the menu is built or a page paints.
+app.whenReady().then(() => { applyStoredLanguage(); createWindow(); });
 
 app.on('window-all-closed', (): void => {
   if (process.platform !== 'darwin') {

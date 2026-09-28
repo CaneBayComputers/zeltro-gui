@@ -425,6 +425,20 @@
 
                 <div class="modal-body" data-settings-panel="general" style="display: none;">
                     <div class="form-group">
+                        <label for="settings-language" data-i18n="settings.language.label">Language</label>
+                        <select id="settings-language" data-testid="settings-language" data-language-picker
+                                onchange="setUiLanguage(this.value)"></select>
+                    </div>
+                    <div class="form-group">
+                        <label class="checkbox-row">
+                            <input type="checkbox" id="agent-language" data-testid="agent-language"
+                                   onchange="setAgentLanguage(this.checked)" checked>
+                            <span data-i18n="settings.language.agent">AI agents reply in this language</span>
+                        </label>
+                        <span class="form-help" data-i18n="settings.language.agentHelp">Applies to sessions opened from now on. Zeltro's own terminal output stays in English.</span>
+                    </div>
+
+                    <div class="form-group">
                         <label class="checkbox-row">
                             <input type="checkbox" id="auto-update-check" data-testid="auto-update-check"
                                    onchange="setAutoUpdateCheck(this.checked)" checked>
@@ -801,6 +815,25 @@
             with the choice — an old CLI, an agent missing on that host — is
             explained here, where a different profile is one click away.
         -->
+        <!-- Asked once, on first launch, with the OS language pre-selected. The
+             window previews each language as it is picked. -->
+        <div id="language-modal" class="modal" data-testid="language-modal">
+            <div class="modal-content" style="max-width: 460px;">
+                <div class="modal-header">
+                    <h3 data-i18n="language.firstRun.title">Choose your language</h3>
+                </div>
+                <div class="modal-body">
+                    <p class="stage-intro" data-i18n="language.firstRun.intro">You can change this any time in Settings.</p>
+                    <select id="first-language" data-testid="first-language" data-language-picker
+                            onchange="previewFirstLanguage(this.value)"></select>
+                </div>
+                <div class="form-actions">
+                    <button class="btn btn-primary" data-testid="first-language-confirm"
+                            onclick="confirmFirstLanguage()" data-i18n="language.firstRun.continue">Continue</button>
+                </div>
+            </div>
+        </div>
+
         <div id="profile-chooser-modal" class="modal" data-testid="profile-chooser">
             <div class="modal-content" style="max-width: 560px;">
                 <div class="modal-header">

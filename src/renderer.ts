@@ -1,5 +1,119 @@
 const { ipcRenderer, shell } = require('electron');
 
+// ---------------------------------------------------------------------------
+// LANGUAGE
+//
+// Every string a person reads goes through tr(). The catalogues and the
+// lookup live in i18n.ts, shared with the main process; this file is a classic
+// script (its functions are onclick handlers), so it requires rather than
+// imports. Named tr, not t: `t` is already a parameter name in several
+// callbacks here, where a call to t() would silently call the parameter.
+//
+// Two kinds of markup, and they are updated differently on a language change:
+// - Built once and kept (index.html, a session's bar): tagged with
+//   data-i18n="key" and friends, and applyI18n() rewrites them in place.
+// - Rebuilt on every poll (project rows, the filter bar): written with tr()
+//   inside the template, and simply re-rendered.
+// ---------------------------------------------------------------------------
+// Relative to the PAGE (src/index.html), not to this compiled file: a page's
+// require resolves from the HTML's directory, where ./i18n is the catalogue
+// folder rather than the module.
+const i18n = require('../dist/i18n.js');
+
+interface I18nState {
+    language: string;
+    chosen: boolean;
+    suggested: string;
+    agentLanguage: boolean;
+    languages: Array<{ code: string; name: string; native: string; agentName: string }>;
+}
+
+// Synchronously, so the first paint is already in the right language.
+const i18nState: I18nState = (() => {
+    try { return ipcRenderer.sendSync('i18n-state'); } catch {
+        return { language: 'en', chosen: true, suggested: 'en', agentLanguage: true, languages: [] };
+    }
+})();
+i18n.setLanguage(i18nState.language);
+
+function tr(key: string, vars?: Record<string, unknown>): string {
+    return i18n.t(key, vars);
+}
+
+// The attribute-driven half. Plain text by default; data-i18n-html only for
+// keys that end in _html, whose values carry their own markup.
+function applyI18n(root: ParentNode = document): void {
+    root.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
+        el.textContent = tr(el.dataset.i18n!);
+    });
+    root.querySelectorAll<HTMLElement>('[data-i18n-html]').forEach((el) => {
+        el.innerHTML = tr(el.dataset.i18nHtml!);
+    });
+    for (const attr of ['title', 'placeholder', 'aria-label']) {
+        const data = `data-i18n-${attr}`;
+        root.querySelectorAll<HTMLElement>(`[${data}]`).forEach((el) => {
+            el.setAttribute(attr, tr(el.getAttribute(data)!));
+        });
+    }
+    document.documentElement.lang = i18n.intlLocale();
+}
+
+// Every part of the window that is built by code rather than tagged. Called
+// after a language change; each is safe to call at any time.
+const i18nRerenders: Array<() => void> = [];
+
+async function setUiLanguage(code: string): Promise<void> {
+    const result = await ipcRenderer.invoke('i18n-set-language', code);
+    if (!result?.ok) return;
+    i18nState.language = code;
+    i18nState.chosen = true;
+    i18n.setLanguage(code);
+    applyI18n();
+    for (const rerender of i18nRerenders) {
+        try { rerender(); } catch (error) { console.error('Re-render after language change failed:', error); }
+    }
+    renderLanguagePicker();
+}
+
+function renderLanguagePicker(): void {
+    const options = i18nState.languages.map((l) =>
+        `<option value="${l.code}"${l.code === i18nState.language ? ' selected' : ''}>${l.native}${
+            l.native !== l.name ? ` — ${l.name}` : ''}</option>`).join('');
+    document.querySelectorAll<HTMLSelectElement>('select[data-language-picker]').forEach((sel) => {
+        sel.innerHTML = options;
+    });
+    const agentBox = document.getElementById('agent-language') as HTMLInputElement | null;
+    if (agentBox) agentBox.checked = i18nState.agentLanguage;
+}
+
+async function setAgentLanguage(on: boolean): Promise<void> {
+    i18nState.agentLanguage = on;
+    await ipcRenderer.invoke('i18n-set-agent-language', on);
+}
+
+// First launch: ask once, with the OS language already selected, so the usual
+// answer is a single click.
+function maybeAskLanguage(): void {
+    if (i18nState.chosen) return;
+    const sel = document.getElementById('first-language') as HTMLSelectElement | null;
+    if (sel) sel.value = i18nState.suggested;
+    showModal('language-modal');
+}
+
+async function confirmFirstLanguage(): Promise<void> {
+    const sel = document.getElementById('first-language') as HTMLSelectElement | null;
+    await setUiLanguage(sel?.value || i18nState.suggested);
+    closeModal();
+}
+
+// Preview as the list is browsed: choosing a language you cannot read the
+// window in is easier when the window changes as you pick.
+async function previewFirstLanguage(code: string): Promise<void> {
+    i18n.setLanguage(code);
+    applyI18n();
+}
+
+
 
 // Global state interfaces
 interface Project {
@@ -73,6 +187,16 @@ document.addEventListener('DOMContentLoaded', (): void => {
     // renders the picker.
     loadTheme();
     renderThemePicker();
+    // Before anything is drawn: tagged markup first, then the pickers.
+    applyI18n();
+    renderLanguagePicker();
+    // What to redraw when the language changes — everything built by code.
+    i18nRerenders.push(
+        () => renderProjects(), () => renderFilterBar(), () => renderWorkspace(),
+        () => renderThemePicker(), () => renderFontSizeControls(), () => applyUiZoom(),
+        () => renderServices(), () => renderServiceManager(), () => renderDictationStatus(),
+        () => { if (document.getElementById('settings-modal')?.classList.contains('show')) void renderAiProfileList(); }
+    );
     loadFilterState();
     loadTerminalFontSize();
     loadUiZoom();
@@ -118,9 +242,11 @@ document.addEventListener('DOMContentLoaded', (): void => {
         
         console.log('DEBUG: DOMContentLoaded initialization complete');
         
-        // Hide initial loading screen after a brief delay
+        // Hide initial loading screen after a brief delay, then — on a first
+        // launch only — ask which language to use.
         setTimeout(() => {
             hideInitialLoading();
+            maybeAskLanguage();
         }, 1000);
     }).catch((error) => {
         console.error('Failed to initialize app:', error);
@@ -7135,6 +7261,13 @@ async function submitEditProject(): Promise<void> {
 };
 (window as any).setTerminalFontSize = setTerminalFontSize;
 (window as any).setUiZoom = setUiZoom;
+(window as any).setUiLanguage = setUiLanguage;
+(window as any).setAgentLanguage = setAgentLanguage;
+(window as any).confirmFirstLanguage = confirmFirstLanguage;
+(window as any).previewFirstLanguage = previewFirstLanguage;
+(window as any).maybeAskLanguage = maybeAskLanguage;
+(window as any).__i18n = () => ({ ...i18nState, current: i18n.getLanguage() });
+(window as any).__tr = tr;
 (window as any).__zeltroGlitch = () => zeltroPainter.glitchNow();
 (window as any).__themeBackground = () => ({
     canvas: !!bgCanvas && bgCanvas.style.display !== 'none', theme: bgCanvas?.dataset.theme || '',
