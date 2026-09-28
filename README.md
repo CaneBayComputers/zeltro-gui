@@ -53,13 +53,23 @@ cd zeltro-gui
 
 **Windows**
 
+Download **`Zeltro-Setup-<version>.exe`** from the [latest release](https://github.com/CaneBayComputers/zeltro-gui/releases/latest) and run it. It installs for your account only, needs no administrator rights, and adds Zeltro to the Start Menu and the desktop.
+
+The installer is not code-signed, so Windows shows **"Windows protected your PC"** the first time. Click **More info**, then **Run anyway**. Zeltro updates itself from the same releases afterwards: **Updates**, in the footer, then **Update** and **Restart and install**.
+
+<details>
+<summary>Installing from source instead (developers, and machines Zeltro should be able to drive over SSH)</summary>
+
 Open PowerShell **as Administrator** and paste:
 
 ```powershell
 irm https://raw.githubusercontent.com/CaneBayComputers/zeltro-gui/master/scripts/install-windows.ps1 | iex
 ```
 
-Every installer sets up from source, so the checkout you install from is the one that runs. Updating is a `git pull`, and re-running an installer is safe.
+This sets up from a git checkout, updates with `git pull`, and can optionally turn on the SSH server so the machine can be reached remotely.
+</details>
+
+The Linux and macOS installers set up from source, so the checkout you install from is the one that runs. Updating is a `git pull`, and re-running an installer is safe.
 
 ---
 
