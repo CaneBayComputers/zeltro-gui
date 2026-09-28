@@ -3215,3 +3215,36 @@ body { overflow: hidden; }
 :root[data-theme="retro"] .project-row.selected {
     box-shadow: inset 3px 0 0 var(--neon-cyan), 0 0 18px rgba(0, 240, 255, 0.35) !important;
 }
+
+/* Zeltro on this PC through WSL2 (Windows): the Settings card and setup steps. */
+.wsl-card h4 { margin: 0 0 0.4rem; }
+.wsl-card p { margin: 0 0 0.7rem; }
+
+.wsl-steps {
+    list-style: none;
+    margin: 0.8rem 0 0;
+    padding: 0;
+}
+.wsl-step {
+    display: flex;
+    gap: 0.6rem;
+    align-items: baseline;
+    padding: 0.35rem 0;
+    color: var(--text-muted);
+}
+.wsl-step .form-help { display: block; }
+.wsl-step-icon { width: 1.2rem; text-align: center; flex: 0 0 auto; }
+.wsl-step.running { color: var(--text-primary); font-weight: 600; }
+.wsl-step.done, .wsl-step.skipped { color: var(--text-secondary); }
+.wsl-step.done .wsl-step-icon, .wsl-step.skipped .wsl-step-icon { color: #10b981; }
+.wsl-step.warning .wsl-step-icon { color: var(--neon-orange); }
+.wsl-step.failed { color: var(--text-primary); }
+.wsl-step.failed .wsl-step-icon { color: var(--neon-pink); }
+
+#wsl-setup-message.ok {
+    border-color: #10b981;
+    background: rgba(16, 185, 129, 0.08);
+}
+.wsl-log { margin-top: 0.8rem; }
+.wsl-log summary { cursor: pointer; color: var(--text-muted); font-size: 0.85rem; }
+.wsl-log .install-output { margin-top: 0.5rem; max-height: 30vh; }

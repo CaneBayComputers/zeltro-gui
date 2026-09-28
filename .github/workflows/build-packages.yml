@@ -39,6 +39,17 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools zstd
 
       - run: npm ci
+      # The version inside each package is the release tag's. Installed Windows
+      # copies compare it with the newest release to decide whether to update,
+      # so a package.json that was not bumped would offer the same release
+      # forever, or never.
+      - name: Version from the release tag
+        if: github.event_name == 'release' || inputs.attach_to_tag != ''
+        shell: bash
+        run: |
+          tag="${{ github.event_name == 'release' && github.event.release.tag_name || inputs.attach_to_tag }}"
+          npm version --no-git-tag-version --allow-same-version "${tag#v}"
+
       - run: npm run build-ts
 
       - name: Build deb, rpm and pacman
@@ -78,6 +89,17 @@ jobs:
           cache: 'npm'
 
       - run: npm ci
+      # The version inside each package is the release tag's. Installed Windows
+      # copies compare it with the newest release to decide whether to update,
+      # so a package.json that was not bumped would offer the same release
+      # forever, or never.
+      - name: Version from the release tag
+        if: github.event_name == 'release' || inputs.attach_to_tag != ''
+        shell: bash
+        run: |
+          tag="${{ github.event_name == 'release' && github.event.release.tag_name || inputs.attach_to_tag }}"
+          npm version --no-git-tag-version --allow-same-version "${tag#v}"
+
       - run: npm run build-ts
 
       # Both architectures rather than a universal binary: node-pty is a native
@@ -91,10 +113,75 @@ jobs:
           name: macos-packages
           path: release/*.dmg
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - run: npm ci
+      # The version inside each package is the release tag's. Installed Windows
+      # copies compare it with the newest release to decide whether to update,
+      # so a package.json that was not bumped would offer the same release
+      # forever, or never.
+      - name: Version from the release tag
+        if: github.event_name == 'release' || inputs.attach_to_tag != ''
+        shell: bash
+        run: |
+          tag="${{ github.event_name == 'release' && github.event.release.tag_name || inputs.attach_to_tag }}"
+          npm version --no-git-tag-version --allow-same-version "${tag#v}"
+
+      - run: npm run build-ts
+
+      # The installer: NSIS, unsigned. npmRebuild is off because every native
+      # module here ships Windows prebuilds (node-pty's win32-x64, onnxruntime),
+      # and a from-source rebuild of node-pty is what would need Visual Studio.
+      # onnxruntime (dictation) needs the Visual C++ runtime, which a clean
+      # Windows machine does not have — verified: the test laptop had none,
+      # and dictation failed with "the specified module could not be found".
+      # Chaining Microsoft's redistributable installer would need admin; the
+      # sanctioned alternative is app-local deployment, the three DLLs beside
+      # the module that loads them, where Windows looks first. Taken from
+      # Visual Studio's own redistributable folder on the runner.
+      - name: Ship the Visual C++ runtime beside onnxruntime
+        shell: bash
+        run: |
+          set -euo pipefail
+          vs=$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath)
+          crt=$(ls -d "$vs"/VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT | sort | tail -1)
+          echo "VC++ runtime from: $crt"
+          dest=node_modules/onnxruntime-node/bin/napi-v6/win32/x64
+          # Exactly what the binaries import (objdump -p): onnxruntime.dll also
+          # needs msvcp140_1, which a first attempt missed. The api-ms-win-crt
+          # imports are the Universal CRT, part of Windows 10 and 11.
+          cp "$crt"/msvcp140.dll "$crt"/msvcp140_1.dll "$crt"/vcruntime140.dll "$crt"/vcruntime140_1.dll "$dest"/
+          ls -la "$dest"
+
+      # bash, not the runner's default PowerShell: pwsh splits -c.npmRebuild
+      # into "-c" and ".npmRebuild=false", and electron-builder then tries to
+      # open the second as a config file.
+      - name: Build the Windows installer
+        shell: bash
+        run: npx electron-builder --win nsis --x64 --publish never -c.npmRebuild=false
+
+      # latest.yml and the .blockmap are what installed copies read to update
+      # themselves; the .exe alone is not enough.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-packages
+          path: |
+            release/*.exe
+            release/*.exe.blockmap
+            release/latest.yml
+
   attach:
     # Publishing the artifacts onto a release is a separate job so a failed
     # build never half-populates a release's download list.
-    needs: [linux, macos]
+    needs: [linux, macos, windows]
     runs-on: ubuntu-latest
     if: github.event_name == 'release' || inputs.attach_to_tag != ''
     steps:
@@ -102,10 +189,21 @@ jobs:
         with:
           path: artifacts
 
+      # A second copy under a fixed name, for zeltro.build's download button:
+      # releases/latest/download/Zeltro-Setup.exe then always serves the newest
+      # installer. Installed copies keep updating from the versioned file,
+      # which is the one latest.yml names.
+      - name: Fixed-name copy of the Windows installer
+        run: |
+          set -euo pipefail
+          exe=$(ls artifacts/windows-packages/Zeltro-Setup-*.exe)
+          [ "$(echo "$exe" | wc -l)" -eq 1 ] || { echo "expected one installer, found: $exe"; exit 1; }
+          cp "$exe" artifacts/windows-packages/Zeltro-Setup.exe
+
       - name: Checksums
         run: |
           cd artifacts
-          find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.dmg' \) \
+          find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.dmg' -o -name '*.exe' \) \
             -exec sha256sum {} + | sed 's|\./[a-z-]*/||' > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -117,6 +215,9 @@ jobs:
             artifacts/**/*.rpm
             artifacts/**/*.pkg.tar.zst
             artifacts/**/*.dmg
+            artifacts/**/*.exe
+            artifacts/**/*.exe.blockmap
+            artifacts/**/latest.yml
             artifacts/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

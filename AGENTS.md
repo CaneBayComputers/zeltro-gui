@@ -274,6 +274,30 @@ streamed output for long operations, and the framework picker driven from
 buttons, checked over HTTP, then removed — zero failures. That run found eight
 CLI bugs, two of which were only ever reproducible through the GUI.
 
+### Windows: Zeltro in WSL2, owned by the GUI
+
+Decided 2026-09-28 with the CLI session: **the GUI sets up WSL2 on Windows**,
+and the CLI stays Linux/macOS only. Its `install-windows.ps1` is retired once
+the GUI's setup has passed on real hardware. `src/wsl.ts` holds the logic,
+`runWslSetup` in main.ts the steps.
+
+- The distro is a host, id `wsl`, labelled "This PC (WSL)". `WslExecutor`
+  matches `SshExecutor` method for method, so every "remote host" path —
+  terminals, AI profile key files, the agent bus, GitHub — works on it
+  unchanged. Anything new that runs on a remote host must work on both.
+- Commands go through `wsl.exe -d <distro> -u <user> --exec bash -c` with the
+  script base64'd in (`wslArgs`). **Environment variables do not cross
+  wsl.exe**: write them into the command, as over SSH.
+- wsl.exe's own messages are UTF-16LE. Decode with `decodeWslOutput` /
+  `WslStreamDecoder` before matching anything, or no regex ever fires.
+- WSL stops the VM, containers included, a minute after nothing runs in it.
+  The app holds `sleep infinity` open in the distro while it runs.
+- Container IPs are not reachable from Windows; published ports are, on
+  `localhost`.
+- The suite drives all of this through `tests/fake-wsl.sh` (`ZELTRO_WSL_EXE`).
+  Windows itself — features, UAC, the reboot — only a real machine can test,
+  and WSL2 does **not** run inside the VirtualBox Windows VM (no nested SLAT).
+
 ---
 
 ## 7. Things that will bite you

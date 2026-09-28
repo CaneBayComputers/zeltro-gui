@@ -108,11 +108,14 @@ async function run() {
     const rendered = await win.evaluate(() => ({
       filters: document.getElementById('project-filters')?.children.length || 0,
       themes: document.getElementById('theme-picker')?.children.length || 0,
-      windowFns: ['createNewProject', 'chooseProjectKind', 'setProjectsPerRow', 'toggleTileTerminal']
+      // Current handlers. setProjectsPerRow and toggleTileTerminal went with the
+      // sidebar redesign; setUiLanguage also proves the i18n module loaded
+      // from inside the asar, which a page resolves relative to its HTML.
+      windowFns: ['createNewProject', 'chooseProjectKind', 'selectProject', 'openAgentTerminal', 'setUiLanguage']
         .filter((f) => typeof window[f] === 'function').length
     }));
     check('renderer script ran and wired its handlers',
-      rendered.windowFns === 4, JSON.stringify(rendered));
+      rendered.windowFns === 5, JSON.stringify(rendered));
     check('the filter bar rendered its controls', rendered.filters > 0,
       `${rendered.filters} children`);
 

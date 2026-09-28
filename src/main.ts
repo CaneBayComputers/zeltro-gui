@@ -1,5 +1,12 @@
 import { CLI_BIN, PRODUCT, CLI_CONFIG_DIR } from './branding';
 import { t, setLanguage, getLanguage, isLanguage, matchLanguage, intlLocale, LANGUAGES } from './i18n';
+import { prepareUserData } from './userdata';
+import {
+  WSL_HOST_ID, DEFAULT_DISTRO, CLI_INSTALLER_URL, WslHostRecord, WslFiles, WslStreamDecoder,
+  wslExe, wslArgs, shq, stripAnsi, decodeWslOutput, distroListed, linuxUserName, windowsBuild,
+  assessBuild, assessVirtualization, classifyInstallFailure, uacDeclined, wslFiles, readWslHost,
+  writeWslHost, readSetupState, writeSetupState, rebootedSince
+} from './wsl';
 import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage } from 'electron';
 import * as path from 'path';
 import { spawn, ChildProcess, execSync } from 'child_process';
@@ -8,6 +15,18 @@ import * as os from 'os';
 import * as crypto from 'crypto';
 import * as http from 'http';
 import * as https from 'https';
+
+// One settings folder, whichever way Zeltro was installed — see userdata.ts.
+// The test suite passes its own --user-data-dir, which is left alone.
+if (!app.commandLine.hasSwitch('user-data-dir')) {
+  const { dir } = prepareUserData(app.getPath('appData'), fs);
+  app.setPath('userData', dir);
+}
+
+// Windows groups taskbar buttons and matches pinned shortcuts by this id. The
+// installer's shortcuts carry the appId; without the same id here, a running
+// Zeltro showed as a second, separate taskbar icon beside its own pin.
+if (process.platform === 'win32') app.setAppUserModelId('com.canebaycomputers.zeltro');
 
 // Debug log file path
 const debugLogPath: string = path.join(os.tmpdir(), 'zeltro-gui-debug.log');
@@ -139,15 +158,13 @@ function createWindow(): void {
   const zeltroStatus: string = checkZeltroStatus();
   debugLog('Zeltro status check result', { status: zeltroStatus, platform: process.platform });
 
-  // Windows has no local Zeltro and never will: Zeltro is Docker plus bash
-  // scripts, and the deliberate decision is remote hosts rather than WSL. So
-  // the installer — which installs and configures a LOCAL CLI — has nothing to
-  // do there, and showing it would offer an install that cannot succeed.
-  //
-  // Go straight to the dashboard, which is remote-only on Windows. Configuring
-  // a host is part of adding an SSH profile instead.
+  // Windows has no native Zeltro: it is Docker plus bash scripts. This
+  // installer page installs and configures a CLI on THIS machine, which cannot
+  // succeed there, so Windows goes straight to the dashboard. Zeltro on the PC
+  // itself runs in WSL2, set up from the dashboard as the "This PC (WSL)" host
+  // (see wsl.ts); other machines are added as SSH hosts.
   if (process.platform === 'win32') {
-    debugLog('Loading index.html - Windows is remote-only, no local install to make');
+    debugLog('Loading index.html - Windows runs Zeltro in WSL or on SSH hosts, not natively');
     mainWindow.loadFile(path.join(__dirname, '..', 'src', 'index.html'));
   } else if (zeltroStatus === 'not-installed') {
     debugLog('Loading installer.html - Zeltro not installed');
@@ -686,7 +703,26 @@ function writeUiSettings(patch: UiSettings): UiSettings {
 // What the OS is set to, as our closest language. Only a suggestion: the
 // first-run screen pre-selects it and asks.
 function suggestedLanguage(): string {
+  const fromInstaller = installerLanguage();
+  if (fromInstaller) return fromInstaller;
   try { return matchLanguage(app.getPreferredSystemLanguages?.()[0] || app.getLocale()); } catch { return 'en'; }
+}
+
+// The language picked in the Windows installer, if this copy came from it
+// (packaging/installer.nsh writes the Windows language id next to resources).
+const WINDOWS_LANGUAGE_IDS: Record<number, string> = {
+  1033: 'en', 2057: 'en', 3082: 'es', 1034: 'es', 2058: 'es', 1046: 'pt', 2070: 'pt',
+  1036: 'fr', 3084: 'fr', 1031: 'de', 3079: 'de', 2052: 'zh-Hans', 4100: 'zh-Hans', 1041: 'ja'
+};
+
+function installerLanguage(): string {
+  if (!app.isPackaged) return '';
+  try {
+    const id = Number(fs.readFileSync(path.join(process.resourcesPath, 'installer-language.txt'), 'utf8').trim());
+    return WINDOWS_LANGUAGE_IDS[id] || '';
+  } catch {
+    return '';
+  }
 }
 
 function applyStoredLanguage(): void {
@@ -713,6 +749,14 @@ ipcMain.handle('i18n-set-language', async (_event, code: string) => {
   writeUiSettings({ language: code, languageChosen: true });
   buildAppMenu();
   return { ok: true, language: code };
+});
+
+// Where dictation's speech models are kept: writable, per person, and
+// surviving updates and reinstalls (the installer keeps the settings folder).
+ipcMain.handle('get-models-dir', async () => {
+  const dir = path.join(app.getPath('userData'), 'models');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
 });
 
 ipcMain.handle('i18n-set-agent-language', async (_event, on: boolean) => {
@@ -1301,10 +1345,100 @@ interface RepoStatus {
   behind: number; ahead: number;
   dirty: boolean;
   error?: string;
+  /** 'app' is an installed copy updated from GitHub Releases, not a checkout. */
+  kind?: 'app';
+  /** For kind 'app': where the update has got to. */
+  appState?: 'available' | 'downloading' | 'ready';
+  percent?: number;
 }
 
-ipcMain.handle('check-updates', async (): Promise<RepoStatus[]> => {
-  return repoPaths().map(({ id, label, dir }) => {
+// --- Updating an installed copy (the Windows installer) -----------------------
+//
+// A checkout updates itself with git. An installed copy has no checkout: it
+// updates from this repo's GitHub Releases through electron-updater, which the
+// installer's latest.yml there describes. Download on request, install on
+// restart — never silently mid-session, since restarting ends every terminal.
+//
+// Windows only for now: that is where the installer is. The .deb/.rpm are
+// updated by the system's package manager.
+
+let appUpdater: any = null;
+let appUpdate: { state: 'none' | 'available' | 'downloading' | 'ready'; version: string; percent: number; error: string } =
+  { state: 'none', version: '', percent: 0, error: '' };
+
+function updaterFor(sender?: Electron.WebContents): any {
+  if (appUpdater) return appUpdater;
+  const { autoUpdater } = require('electron-updater');
+  autoUpdater.autoDownload = false;
+  // If someone downloads an update and then quits instead of restarting, it
+  // still goes in on the way out.
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('download-progress', (p: { percent: number }) => {
+    appUpdate = { ...appUpdate, state: 'downloading', percent: Math.round(p.percent) };
+    if (sender && !sender.isDestroyed()) sender.send('app-update-progress', appUpdate);
+  });
+  autoUpdater.on('update-downloaded', () => {
+    appUpdate = { ...appUpdate, state: 'ready', percent: 100 };
+    if (sender && !sender.isDestroyed()) sender.send('app-update-progress', appUpdate);
+  });
+  autoUpdater.on('error', (e: Error) => { appUpdate = { ...appUpdate, error: e.message }; });
+  appUpdater = autoUpdater;
+  return appUpdater;
+}
+
+function updatesFromReleases(): boolean {
+  return app.isPackaged && process.platform === 'win32';
+}
+
+async function appUpdateStatus(sender: Electron.WebContents): Promise<RepoStatus> {
+  const version = app.getVersion();
+  const base: RepoStatus = {
+    id: 'app', kind: 'app', label: PRODUCT, dir: '', branch: '', local: version, remote: version,
+    behind: 0, ahead: 0, dirty: false
+  };
+  // A download in flight or finished is the answer; checking again would only
+  // lose track of it.
+  if (appUpdate.state === 'downloading' || appUpdate.state === 'ready') {
+    return { ...base, remote: appUpdate.version, behind: 1, appState: appUpdate.state, percent: appUpdate.percent };
+  }
+  try {
+    const result = await updaterFor(sender).checkForUpdates();
+    const latest = result?.updateInfo?.version || version;
+    const newer = latest !== version && result?.isUpdateAvailable !== false;
+    appUpdate = { state: newer ? 'available' : 'none', version: latest, percent: 0, error: '' };
+    return newer ? { ...base, remote: latest, behind: 1, appState: 'available' } : { ...base, remote: latest };
+  } catch (error) {
+    const message = String((error as Error).message);
+    // Before the first release there is nothing to compare against, which is
+    // not a failure: this copy is simply the newest there is.
+    if (/No published versions/i.test(message)) return base;
+    return { ...base, error: t('sys.update.unreachable', { detail: message.split('\n')[0] }) };
+  }
+}
+
+ipcMain.handle('download-app-update', async (event: IpcMainInvokeEvent) => {
+  if (!updatesFromReleases()) return { ok: false };
+  try {
+    appUpdate = { ...appUpdate, state: 'downloading', percent: 0 };
+    await updaterFor(event.sender).downloadUpdate();
+    return { ok: true };
+  } catch (error) {
+    appUpdate = { ...appUpdate, state: 'available' };
+    return { ok: false, error: (error as Error).message };
+  }
+});
+
+ipcMain.handle('install-app-update', async () => {
+  if (!updatesFromReleases() || appUpdate.state !== 'ready') return { ok: false };
+  // isSilent: the installer runs without its pages; forceRunAfter: Zeltro comes
+  // back up when it is done.
+  setImmediate(() => updaterFor().quitAndInstall(true, true));
+  return { ok: true };
+});
+
+ipcMain.handle('check-updates', async (event: IpcMainInvokeEvent): Promise<RepoStatus[]> => {
+  const installed = updatesFromReleases() ? [await appUpdateStatus(event.sender)] : [];
+  return installed.concat(repoPaths().map(({ id, label, dir }) => {
     const branch = git(dir, ['rev-parse', '--abbrev-ref', 'HEAD']).out;
     const base: RepoStatus = {
       id, label, dir, branch, local: '', remote: '', behind: 0, ahead: 0, dirty: false
@@ -1325,7 +1459,7 @@ ipcMain.handle('check-updates', async (): Promise<RepoStatus[]> => {
     const dirty = git(dir, ['status', '--porcelain']).out !== '';
 
     return { ...base, local, remote, ahead: ahead || 0, behind: behind || 0, dirty };
-  });
+  }));
 });
 
 // Pull one repo. Refuses rather than risking someone's uncommitted work.
@@ -1571,6 +1705,16 @@ ipcMain.handle('attach-files', async (
       return { ok: false, attached: [], error: t('sys.attach.cannotCreate', { dir: remoteDir, detail: mk.stderr }) };
     }
 
+    if (typeof executor.putFile === 'function') {
+      const attached: string[] = [];
+      for (const src of filePaths) {
+        const name = safeUploadName(src);
+        await executor.putFile(src, `${remoteDir}/${name}`);
+        attached.push(`${UPLOAD_DIR}/${name}`);
+      }
+      return { ok: true, attached };
+    }
+
     const conn = await executor.connect();
     const attached = await new Promise<string[]>((resolve, reject) => {
       conn.sftp((err: any, sftp: any) => {
@@ -1606,11 +1750,14 @@ ipcMain.handle('choose-files', async (): Promise<string[]> => {
 });
 
 ipcMain.handle('get-platform-capabilities', async (): Promise<{
-  platform: string; localZeltro: boolean; remoteOnly: boolean;
+  platform: string; localZeltro: boolean; remoteOnly: boolean; wslSupported: boolean; wsl: boolean;
 }> => ({
   platform: process.platform,
   localZeltro: process.platform !== 'win32' && checkZeltroStatus() === 'configured',
-  remoteOnly: process.platform === 'win32'
+  remoteOnly: process.platform === 'win32',
+  // Windows can run Zeltro in WSL2 once setup has made a distro for it.
+  wslSupported: wslSupported(),
+  wsl: wslSupported() && readWslHost(wslStateFiles()) !== null
 }));
 
 // Run `zeltro configure` on a remote host.
@@ -3539,6 +3686,140 @@ class SshExecutor implements Executor {
   }
 }
 
+// Zeltro in a WSL2 distro on this Windows machine — see wsl.ts.
+//
+// The same shape as SshExecutor, method for method, so every place that runs
+// something on a remote host (terminals, AI profiles and their key files, the
+// agent bus, GitHub, catalogues) works here unchanged. Each call is a wsl.exe
+// process instead of a channel on a held connection: starting one costs tens
+// of milliseconds once the VM is up, and there is no connection to keep.
+//
+// The distro is a separate machine as far as the environment goes: variables
+// set here do not cross wsl.exe. Everything a command needs is therefore
+// written into the command itself, exactly as over SSH.
+class WslExecutor implements Executor {
+  readonly label: string;
+  readonly host: WslHostRecord;
+
+  constructor(host: WslHostRecord) {
+    this.host = host;
+    this.label = t('wsl.hostLabel');
+  }
+
+  private zeltroBin(): string {
+    return this.host.zeltroPath || REMOTE_ZELTRO_CANDIDATES[0]!;
+  }
+
+  private zeltroCommand(args: string[], env: CommandEnv = {}): string {
+    return `${REMOTE_PATH_PREFIX} NO_COLOR=1 ${remoteEnvPrefix(env)} ${this.zeltroBin()} ${args.map(shq).join(' ')}`;
+  }
+
+  /** Run a bash script in the distro. `user` defaults to the distro's Zeltro user. */
+  run(script: string, opts: { input?: string | Buffer; onData?: (chunk: string) => void; user?: string } = {}): Promise<CommandResult> {
+    return new Promise((resolve) => {
+      let args: string[];
+      try {
+        args = wslArgs(this.host.distro, opts.user || this.host.user, script);
+      } catch (error) {
+        return resolve({ code: 1, stdout: '', stderr: (error as Error).message });
+      }
+      const child = spawn(wslExe(), args, {
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        // Asks wsl.exe for UTF-8 in its own messages; the decoder copes either way.
+        env: { ...process.env, WSL_UTF8: '1' }
+      });
+      const outDecoder = new WslStreamDecoder();
+      const errDecoder = new WslStreamDecoder();
+      let stdout = '';
+      let stderr = '';
+      child.stdout?.on('data', (d: Buffer) => { const s = outDecoder.write(d); stdout += s; opts.onData?.(s); });
+      child.stderr?.on('data', (d: Buffer) => { const s = errDecoder.write(d); stderr += s; opts.onData?.(s); });
+      child.on('close', (code) => resolve(opts.onData
+        ? { code: code ?? 1, stdout, stderr }
+        : { code: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() }));
+      child.on('error', (e) => resolve({ code: 1, stdout: '', stderr: `${this.label}: ${e.message}` }));
+      child.stdin?.end(opts.input ?? '');
+    });
+  }
+
+  exec(args: string[], env: CommandEnv = {}): Promise<CommandResult> {
+    return this.run(this.zeltroCommand(args, env));
+  }
+
+  execStream(args: string[], onData: (chunk: string) => void, env: CommandEnv = {}): Promise<CommandResult> {
+    return this.run(this.zeltroCommand(args, env), { onData });
+  }
+
+  execRaw(command: string): Promise<CommandResult> {
+    return this.run(command);
+  }
+
+  execRawWithInput(command: string, input: string | Buffer): Promise<CommandResult> {
+    return this.run(command, { input });
+  }
+
+  /**
+   * An interactive terminal in the distro: node-pty (ConPTY) running wsl.exe.
+   * Returned in the shape of an ssh2 channel, which is what pty-start-on
+   * drives, so the two kinds of remote terminal share one code path.
+   */
+  async openPty(cwd: string, command: string, args: string[], env: CommandEnv = {},
+                cols = 100, rows = 28): Promise<any> {
+    const pty = require('node-pty');
+    const bin = command === 'zeltro' ? this.zeltroBin() : command;
+    const script = `cd ${shq(cwd)} 2>/dev/null || cd ~; export TERM=xterm-256color; `
+      + `${REMOTE_PATH_PREFIX} ${remoteEnvPrefix(env)} exec ${bin} ${args.map(shq).join(' ')}`;
+    const proc = pty.spawn(wslExe(), wslArgs(this.host.distro, this.host.user, script), {
+      name: 'xterm-256color', cols, rows, cwd: os.homedir(), env: { ...process.env }
+    });
+
+    const { EventEmitter } = require('events');
+    const channel = new EventEmitter();
+    proc.onData((data: string) => channel.emit('data', data));
+    proc.onExit(({ exitCode }: { exitCode: number }) => channel.emit('close', exitCode));
+    channel.write = (data: string) => proc.write(data);
+    channel.setWindow = (r: number, c: number) => proc.resize(c, r);
+    channel.signal = () => { try { proc.kill(); } catch { /* already gone */ } };
+    channel.end = () => { try { proc.kill(); } catch { /* already gone */ } };
+    return channel;
+  }
+
+  /** As SshExecutor.writeSecretFile: over stdin, 0600 from the moment it exists. */
+  async writeSecretFile(secret: string): Promise<string> {
+    const name = `gui-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+    const result = await this.run(
+      'umask 077 && mkdir -p "$HOME/.zeltro/keys" && chmod 700 "$HOME/.zeltro" "$HOME/.zeltro/keys" '
+      + `&& f="$HOME/.zeltro/keys/${name}" && cat > "$f" && printf %s "$f"`,
+      { input: secret });
+    if (result.code !== 0 || !result.stdout.trim()) {
+      throw new Error(t('sys.profiles.keyFileFailed', {
+        host: this.label, detail: result.stderr || t('sys.profiles.noPathReturned') }));
+    }
+    return result.stdout.trim();
+  }
+
+  async removeFile(remotePath: string): Promise<void> {
+    await this.run(`rm -f ${shq(remotePath)}`);
+  }
+
+  /** Copy a Windows file into the distro. SSH hosts use SFTP for this. */
+  async putFile(localPath: string, remotePath: string): Promise<void> {
+    const result = await this.run(`cat > ${shq(remotePath)}`, { input: fs.readFileSync(localPath) });
+    if (result.code !== 0) throw new Error(result.stderr || t('wsl.error.exited', { code: result.code }));
+  }
+
+  dispose(): void { /* nothing held open */ }
+}
+
+function wslSupported(): boolean {
+  return process.platform === 'win32' || !!process.env.ZELTRO_WSL_EXE;
+}
+
+function wslStateFiles(): WslFiles {
+  return wslFiles(app.getPath('userData'));
+}
+
 // Cached so connections are reused across calls. Rebuilt when a profile changes,
 // since host, user or key may all have moved.
 const executors = new Map<string, Executor>();
@@ -3547,6 +3828,19 @@ function executorFor(hostId: string): Executor {
   if (hostId === 'local') {
     if (!executors.has('local')) executors.set('local', new LocalExecutor());
     return executors.get('local')!;
+  }
+
+  if (hostId === WSL_HOST_ID) {
+    const record = wslSupported() ? readWslHost(wslStateFiles()) : null;
+    if (!record) {
+      const missing = async () => ({ code: 1, stdout: '', stderr: t('wsl.error.notSetUp') });
+      return { label: hostId, exec: missing, execStream: missing, dispose: () => { /* nothing */ } };
+    }
+    const cached = executors.get(hostId) as WslExecutor | undefined;
+    if (cached && JSON.stringify(cached.host) === JSON.stringify(record)) return cached;
+    const made = new WslExecutor(record);
+    executors.set(hostId, made);
+    return made;
   }
 
   const profile = readSshProfiles().find((p) => p.id === hostId);
@@ -3599,6 +3893,369 @@ ipcMain.handle('execute-zeltro-stream-on', async (
     }
   });
 });
+
+// --- Setting up WSL ----------------------------------------------------------
+//
+// Windows only: puts Ubuntu in WSL2 and Zeltro in it, then registers it as the
+// "This PC (WSL)" host. The steps and their order follow the CLI's
+// install-windows.ps1, which is where each of them was first worked out; this
+// runs them from the app so they can be shown, resumed and retried here.
+//
+// Every step checks before it acts, so running setup again — after a failure,
+// or after the reboot — skips what is already done instead of redoing it.
+
+type WslStep = 'check' | 'features' | 'runtime' | 'distro' | 'account' | 'zeltro' | 'configure';
+
+let wslSetupRunning = false;
+
+function windowsBootedAt(): number {
+  return Date.now() - os.uptime() * 1000;
+}
+
+// PowerShell single quotes: a quote is doubled, nothing else is special.
+function psq(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+function collect(child: ChildProcess, onData?: (text: string) => void): Promise<CommandResult> {
+  return new Promise((resolve) => {
+    const outDecoder = new WslStreamDecoder();
+    const errDecoder = new WslStreamDecoder();
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.on('data', (d: Buffer) => { const s = outDecoder.write(d); stdout += s; onData?.(s); });
+    child.stderr?.on('data', (d: Buffer) => { const s = errDecoder.write(d); stderr += s; onData?.(s); });
+    child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
+    child.on('error', (e) => resolve({ code: 1, stdout, stderr: stderr + e.message }));
+  });
+}
+
+/** wsl.exe's own commands (--list, --install, --update …), decoded. */
+function wslManage(args: string[], onData?: (text: string) => void): Promise<CommandResult> {
+  const child = spawn(wslExe(), args, { windowsHide: true, env: { ...process.env, WSL_UTF8: '1' } });
+  child.stdin?.end();
+  return collect(child, onData);
+}
+
+function powershell(script: string): Promise<CommandResult> {
+  // -EncodedCommand is UTF-16LE base64: nothing in the script needs quoting.
+  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true });
+  child.stdin?.end();
+  return collect(child);
+}
+
+/**
+ * Run a PowerShell script as administrator, which shows the UAC prompt.
+ *
+ * An elevated process cannot hand its output back through a pipe, so the
+ * script writes what it has to say to the file in `$out`, read afterwards.
+ * Declining the prompt is reported as such: it is a choice, not a failure.
+ */
+async function powershellElevated(body: string): Promise<{ code: number; output: string; declined: boolean }> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zeltro-wsl-'));
+  const out = path.join(dir, 'out.txt');
+  const file = path.join(dir, 'step.ps1');
+  // BOM, because Windows PowerShell 5.1 reads a file without one as ANSI.
+  fs.writeFileSync(file, '﻿' + [
+    `$out = ${psq(out)}`,
+    "$ErrorActionPreference = 'Stop'",
+    'try {',
+    body,
+    '} catch { "ERROR: $($_.Exception.Message)" | Out-File -Append -Encoding utf8 $out; exit 1 }',
+    'exit 0'
+  ].join('\r\n'), 'utf8');
+
+  const result = await powershell([
+    "$ErrorActionPreference = 'Stop'",
+    'try {',
+    `  $p = Start-Process -FilePath powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden `
+      + `-ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"' + ${psq(file)} + '"'))`,
+    '  exit $p.ExitCode',
+    '} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1223 }'
+  ].join('\n'));
+
+  let output = '';
+  try { output = decodeWslOutput(fs.readFileSync(out)); } catch { /* the script wrote nothing */ }
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* temp; Windows cleans it */ }
+  const declined = result.code === 1223 && uacDeclined(result.stderr);
+  return { code: result.code, output: output || result.stderr.trim(), declined };
+}
+
+// The same probe the SSH connection test runs: where zeltro is, and whether
+// `zeltro configure` has written its projects directory.
+const ZELTRO_PROBE = REMOTE_ZELTRO_CANDIDATES.map((c) => `test -x ${c} && echo BIN=${c}`).join('; ')
+  + '; grep -qs "^PROJECTS_DIR=" /etc/zeltro-cli/.env && echo CONFIGURED; true';
+
+async function probeZeltro(exec: WslExecutor): Promise<{ bin?: string | undefined; configured: boolean }> {
+  const result = await exec.run(ZELTRO_PROBE);
+  const lines = result.stdout.split('\n').map((l) => l.trim());
+  return { bin: lines.find((l) => l.startsWith('BIN='))?.slice(4), configured: lines.includes('CONFIGURED') };
+}
+
+// After a --terminate, the next command boots the distro again. Waiting for
+// systemd is what makes the following step find Docker running.
+const WAIT_FOR_SYSTEMD = 'for i in $(seq 1 45); do case "$(systemctl is-system-running 2>/dev/null)" in '
+  + 'running|degraded) exit 0;; esac; sleep 1; done; exit 0';
+
+async function restartDistro(exec: WslExecutor): Promise<void> {
+  await wslManage(['--terminate', exec.host.distro]);
+  await exec.run(WAIT_FOR_SYSTEMD, { user: 'root' });
+}
+
+interface WslSetupInput { gitName?: string; gitEmail?: string; }
+
+async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
+    Promise<{ ok: boolean; reboot?: boolean; error?: string }> {
+  const files = wslStateFiles();
+  const saved = readSetupState(files);
+  const distro = saved?.distro || DEFAULT_DISTRO;
+  const user = saved?.user || linuxUserName(os.userInfo().username);
+  const gitName = (input.gitName ?? saved?.gitName ?? '').trim();
+  const gitEmail = (input.gitEmail ?? saved?.gitEmail ?? '').trim();
+  const exec = new WslExecutor({ distro, user });
+
+  const emit = (payload: any) => { if (!sender.isDestroyed()) sender.send('wsl-setup-event', payload); };
+  const log = (text: string) => { const clean = stripAnsi(text); if (clean) emit({ type: 'log', text: clean }); };
+  const step = (id: WslStep, status: 'running' | 'done' | 'skipped' | 'warning' | 'failed', detail = '') =>
+    emit({ type: 'step', step: id, status, detail });
+  const fail = (id: WslStep, message: string) => {
+    step(id, 'failed', message);
+    debugLog('WSL setup failed', { step: id, message });
+    return { ok: false, error: message };
+  };
+
+  // 1. Can this PC run WSL2 at all? Refused here, before anything is changed.
+  step('check', 'running');
+  const build = assessBuild(windowsBuild(os.release()));
+  if (!build.ok) return fail('check', t(build.reason!, { edition: build.edition, build: build.build }));
+  const probe = await powershell([
+    '$cs = Get-CimInstance Win32_ComputerSystem',
+    '$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1',
+    '$f = @{}',
+    "try { Get-CimInstance Win32_OptionalFeature -Filter \"Name='VirtualMachinePlatform' OR Name='Microsoft-Windows-Subsystem-Linux'\" "
+      + '| ForEach-Object { $f[$_.Name] = [int]$_.InstallState } } catch { }',
+    '[pscustomobject]@{ hypervisor = [bool]$cs.HypervisorPresent; vtFirmware = [bool]$cpu.VirtualizationFirmwareEnabled;',
+    '  slat = [bool]$cpu.SecondLevelAddressTranslationExtensions; cpu = [string]$cpu.Name;',
+    "  wsl = $f['Microsoft-Windows-Subsystem-Linux']; vmp = $f['VirtualMachinePlatform'] } | ConvertTo-Json -Compress"
+  ].join('\n'));
+  let facts: any = {};
+  try { facts = JSON.parse(probe.stdout.trim()); } catch { /* judged on what there is */ }
+  const virt = assessVirtualization({ hypervisor: !!facts.hypervisor, vtFirmware: facts.vtFirmware !== false, slat: facts.slat !== false });
+  if (!virt.ok) return fail('check', t(virt.reason!));
+  step('check', virt.warning ? 'warning' : 'done', virt.warning
+    ? t(virt.warning)
+    : t('wsl.check.ok', { edition: build.edition, build: build.build }));
+
+  // 2. The Windows features. The one step that needs a restart.
+  step('features', 'running');
+  if (saved && !rebootedSince(saved, windowsBootedAt())) {
+    step('features', 'done', t('wsl.setup.rebootBody'));
+    emit({ type: 'reboot' });
+    return { ok: false, reboot: true };
+  }
+  if (saved) {
+    writeSetupState(files, null);
+    step('features', 'skipped');
+  } else if (facts.wsl === 1 && facts.vmp === 1) {
+    step('features', 'skipped');
+  } else {
+    const enabled = await powershellElevated([
+      '$a = Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Windows-Subsystem-Linux -All -NoRestart -WarningAction SilentlyContinue',
+      '$b = Enable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -All -NoRestart -WarningAction SilentlyContinue',
+      '"RESTART=$([bool]($a.RestartNeeded -or $b.RestartNeeded))" | Out-File -Encoding ascii $out'
+    ].join('\r\n'));
+    if (enabled.declined) return fail('features', t('wsl.error.uacDeclined'));
+    if (enabled.code !== 0) { log(enabled.output); return fail('features', t('wsl.error.exited', { code: enabled.code })); }
+    if (/RESTART=True/i.test(enabled.output)) {
+      writeSetupState(files, { stage: 'reboot', distro, user, gitName, gitEmail, bootedAt: windowsBootedAt() });
+      step('features', 'done', t('wsl.setup.rebootBody'));
+      emit({ type: 'reboot' });
+      return { ok: false, reboot: true };
+    }
+    step('features', 'done');
+  }
+
+  // 3. The WSL runtime. The copy Windows ships is old — no --version, a weaker
+  // localhost relay — and `wsl --update` replaces it with the current one.
+  step('runtime', 'running');
+  const version = await wslManage(['--version']);
+  if (version.code === 0) {
+    step('runtime', 'skipped');
+  } else {
+    const updated = await powershellElevated([
+      "$env:WSL_UTF8 = '1'",
+      '$o = (& wsl.exe --update 2>&1 | Out-String) -replace "`0", ""',
+      '$o | Out-File -Append -Encoding utf8 $out',
+      'if ($LASTEXITCODE -ne 0) { "EXIT=$LASTEXITCODE" | Out-File -Append -Encoding utf8 $out; exit $LASTEXITCODE }'
+    ].join('\r\n'));
+    log(updated.output);
+    if (updated.declined) return fail('runtime', t('wsl.error.uacDeclined'));
+    if (updated.code !== 0) return fail('runtime', t('wsl.error.exited', { code: updated.code }));
+    step('runtime', 'done');
+  }
+  await wslManage(['--set-default-version', '2']);
+
+  // 4. The distro.
+  step('distro', 'running', distro);
+  if (distroListed((await wslManage(['-l', '-q'])).stdout, distro)) {
+    step('distro', 'skipped', distro);
+  } else {
+    // --no-launch: the first launch asks for a username interactively, and
+    // nobody is there to answer. The account is made in the next step instead.
+    const installed = await wslManage(['--install', '-d', distro, '--no-launch'], log);
+    const output = installed.stdout + installed.stderr;
+    if (installed.code !== 0) {
+      const named = classifyInstallFailure(output);
+      return fail('distro', named ? t(named) : t('wsl.error.exited', { code: installed.code }));
+    }
+    if (!distroListed((await wslManage(['-l', '-q'])).stdout, distro)) {
+      // Store-packaged distros install without registering under --no-launch;
+      // their launcher registers one with no user.
+      const launcher = `${distro.toLowerCase().replace(/[^a-z0-9]/g, '')}.exe`;
+      await collect(spawn(launcher, ['install', '--root'], { windowsHide: true }), log);
+      if (!distroListed((await wslManage(['-l', '-q'])).stdout, distro)) {
+        return fail('distro', t('wsl.error.notRegistered', { distro }));
+      }
+    }
+    step('distro', 'done', distro);
+  }
+
+  // 5. systemd (Docker needs it) and a normal user with passwordless sudo —
+  // the Zeltro installer refuses to run as root, and nobody can answer a
+  // sudo prompt through wsl.exe. `user` is sanitised by linuxUserName, so it
+  // is safe inside the script.
+  step('account', 'running', user);
+  const account = await exec.run([
+    'set -e',
+    '[ -f /etc/wsl.conf ] && ! grep -qs "^default=' + user + '$" /etc/wsl.conf && cp /etc/wsl.conf /etc/wsl.conf.before-zeltro',
+    "cat > /etc/wsl.conf <<'CONF'",
+    '[boot]', 'systemd=true', '[user]', `default=${user}`,
+    'CONF',
+    `id ${user} >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo ${user}`,
+    `echo '${user} ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/${user}`,
+    `chmod 440 /etc/sudoers.d/${user}`
+  ].join('\n'), { user: 'root', onData: log });
+  if (account.code !== 0) return fail('account', t('wsl.error.exited', { code: account.code }));
+  await restartDistro(exec);
+  step('account', 'done', user);
+
+  // 6. Zeltro itself, with the CLI's own Ubuntu installer. Since zeltro-cli
+  // ac31751 it runs without a terminal; before that it died reopening /dev/tty.
+  step('zeltro', 'running');
+  let found = await probeZeltro(exec);
+  if (found.bin) {
+    step('zeltro', 'skipped');
+  } else {
+    const installed = await exec.run([
+      'set -e', 'cd ~',
+      `curl -fsSL ${CLI_INSTALLER_URL} -o /tmp/zeltro-install-ubuntu.sh`,
+      'bash /tmp/zeltro-install-ubuntu.sh < /dev/null'
+    ].join('\n'), { onData: log });
+    // Judged by the exit code and then by looking, never by the installer's text.
+    found = await probeZeltro(exec);
+    if (installed.code !== 0) return fail('zeltro', t('wsl.error.exited', { code: installed.code }));
+    if (!found.bin) return fail('zeltro', t('wsl.error.zeltroMissing'));
+    step('zeltro', 'done');
+  }
+
+  // 7. Configure, in a fresh session: the installer added the user to the
+  // docker group, and group membership only applies to new logins.
+  step('configure', 'running');
+  if (found.configured) {
+    step('configure', 'skipped');
+  } else {
+    await restartDistro(exec);
+    const args = ['configure', '--non-interactive', '--projects-dir', `/home/${user}/zeltro-projects`];
+    if (gitName) args.push('--git-name', gitName);
+    if (gitEmail) args.push('--git-email', gitEmail);
+    const configured = await new WslExecutor({ distro, user, zeltroPath: found.bin }).execStream(args, log);
+    if (configured.code !== 0) return fail('configure', t('wsl.error.exited', { code: configured.code }));
+    if (!(await probeZeltro(exec)).configured) return fail('configure', t('wsl.error.notConfigured'));
+    step('configure', 'done');
+  }
+
+  writeWslHost(files, { distro, user, zeltroPath: found.bin });
+  writeSetupState(files, null);
+  executors.delete(WSL_HOST_ID);
+  startWslKeepAlive();
+  emit({ type: 'done' });
+  return { ok: true };
+}
+
+ipcMain.handle('wsl-status', async () => {
+  const files = wslStateFiles();
+  const pending = wslSupported() ? readSetupState(files) : null;
+  let gitName = '';
+  let gitEmail = '';
+  // Offered as defaults for the Linux side's git identity. Windows git may not
+  // exist, and that is fine: both are optional.
+  try { gitName = execSync('git config --global user.name', { timeout: 3000, windowsHide: true }).toString().trim(); } catch { /* none */ }
+  try { gitEmail = execSync('git config --global user.email', { timeout: 3000, windowsHide: true }).toString().trim(); } catch { /* none */ }
+  return {
+    supported: wslSupported(),
+    host: wslSupported() ? readWslHost(files) : null,
+    pendingReboot: !!pending,
+    rebooted: !!pending && rebootedSince(pending, windowsBootedAt()),
+    running: wslSetupRunning,
+    distro: pending?.distro || DEFAULT_DISTRO,
+    gitName: pending?.gitName || gitName,
+    gitEmail: pending?.gitEmail || gitEmail
+  };
+});
+
+ipcMain.handle('wsl-setup-run', async (event: IpcMainInvokeEvent, input: WslSetupInput = {}) => {
+  if (!wslSupported()) return { ok: false, error: t('wsl.error.notSupported') };
+  if (wslSetupRunning) return { ok: false, error: t('wsl.error.busy') };
+  wslSetupRunning = true;
+  try {
+    return await runWslSetup(event.sender, input || {});
+  } catch (error) {
+    debugLog('WSL setup threw', { error: (error as Error).message });
+    return { ok: false, error: (error as Error).message };
+  } finally {
+    wslSetupRunning = false;
+  }
+});
+
+ipcMain.handle('wsl-restart-windows', async () => {
+  if (process.platform !== 'win32') return { ok: false };
+  spawn('shutdown.exe', ['/r', '/t', '5'], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+  return { ok: true };
+});
+
+// Stops Zeltro using the distro. Ubuntu, Zeltro and the projects in it are
+// left exactly as they are, so setting up again finds them and skips ahead.
+ipcMain.handle('wsl-forget', async () => {
+  writeWslHost(wslStateFiles(), null);
+  writeSetupState(wslStateFiles(), null);
+  executors.delete(WSL_HOST_ID);
+  stopWslKeepAlive();
+  return { ok: true };
+});
+
+// WSL shuts the whole VM down about a minute after nothing is running in it,
+// and the project containers go with it. One idle process keeps it up while
+// the app is open.
+let wslKeepAlive: ChildProcess | null = null;
+
+function startWslKeepAlive(): void {
+  if (process.platform !== 'win32' || wslKeepAlive) return;
+  const host = readWslHost(wslStateFiles());
+  if (!host) return;
+  wslKeepAlive = spawn(wslExe(), ['-d', host.distro, '-u', 'root', '--exec', 'sleep', 'infinity'],
+    { windowsHide: true, stdio: 'ignore' });
+  wslKeepAlive.on('exit', () => { wslKeepAlive = null; });
+  wslKeepAlive.on('error', () => { wslKeepAlive = null; });
+}
+
+function stopWslKeepAlive(): void {
+  try { wslKeepAlive?.kill(); } catch { /* already gone */ }
+  wslKeepAlive = null;
+}
+
+app.whenReady().then(() => startWslKeepAlive());
+app.on('before-quit', () => stopWslKeepAlive());
 
 function runZeltro(args: string[], env: CommandEnv = {}): Promise<CommandResult> {
   assertEnvNames(env);

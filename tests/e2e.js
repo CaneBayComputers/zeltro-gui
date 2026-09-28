@@ -84,7 +84,9 @@ async function run() {
   // ~/.zeltro/bus — where a live Zeltro's agents would read test sessions as
   // peers. ZELTRO_BUS_DIR is the CLI's own override, and the app honours it.
   const TEST_BUS_DIR = require('path').join(require('os').tmpdir(), `zeltro-gui-test-bus-${process.pid}`);
-  const { app, win } = await launchApp({ env: { ZELTRO_BUS_DIR: TEST_BUS_DIR } });
+  // A stand-in wsl.exe, so the WSL host (Windows' "This PC") runs here too.
+  const FAKE_WSL = require('path').join(__dirname, 'fake-wsl.sh');
+  const { app, win } = await launchApp({ env: { ZELTRO_BUS_DIR: TEST_BUS_DIR, ZELTRO_WSL_EXE: FAKE_WSL } });
   // Uncaught errors in the page — an animation frame that throws dies
   // silently otherwise, and the backdrop just stops.
   const pageErrors = [];
@@ -3432,6 +3434,137 @@ async function run() {
         /writeSecretFile/.test(mainSrcP) && /apiKeyFile/.test(mainSrcP.slice(mainSrcP.indexOf('async function profileLaunch'))));
     }
 
+    // --- Zeltro on this PC through WSL2 (Windows) -------------------------
+    //
+    // The decisions are pure and tested directly; the host itself is driven
+    // through fake-wsl.sh, which runs each command here the way wsl.exe runs it
+    // in a distro. What this cannot cover is Windows itself — features,
+    // elevation, the reboot — which is verified on a real machine.
+    console.log('\nwsl');
+    {
+      const pathW = require('path');
+      const fsW = require('fs');
+      const osW = require('os');
+      const W = require(pathW.join(require('./helpers').ROOT, 'dist/wsl.js'));
+
+      const utf16 = Buffer.from('Ubuntu-24.04\r\nError code: Wsl/InstallDistro/HCS_E_HYPERV_NOT_INSTALLED\r\n', 'utf16le');
+      const decoded = W.decodeWslOutput(utf16);
+      check('wsl.exe\'s UTF-16 output is decoded, so its errors can be matched',
+        W.classifyInstallFailure(decoded) === 'wsl.error.hypervisor' && W.distroListed(decoded, 'ubuntu-24.04')
+        && !decoded.includes('\0'), JSON.stringify(decoded.slice(0, 40)));
+      check('a Linux program\'s UTF-8 output is left as it is', W.decodeWslOutput(Buffer.from('héllo')) === 'héllo');
+      {
+        const dec = new W.WslStreamDecoder();
+        const whole = Buffer.from('Installing: Ubuntu 24.04 LTS', 'utf16le');
+        const text = dec.write(whole.subarray(0, 7)) + dec.write(whole.subarray(7));
+        check('a UTF-16 character split across chunks is not cut in half', text === 'Installing: Ubuntu 24.04 LTS', JSON.stringify(text));
+      }
+      check('installer colour codes and progress returns are cleaned for the log',
+        W.stripAnsi('\x1b[0;32m✓ Docker\x1b[0m\r 50%\r100%\n') === '✓ Docker\n 50%\n100%\n');
+
+      const b = (n) => W.assessBuild(n);
+      check('Windows builds are judged as the CLI\'s installer judges them',
+        b(18000).reason === 'wsl.check.tooOldForWsl2' && b(18363).reason === 'wsl.check.tooOldForInstall'
+        && b(19045).ok && b(19045).edition === 'Windows 10' && b(22631).edition === 'Windows 11'
+        && W.windowsBuild('10.0.22631') === 22631);
+      const v = W.assessVirtualization;
+      check('a running hypervisor passes even though the CPU flags then read false',
+        v({ hypervisor: true, vtFirmware: false, slat: false }).ok);
+      check('firmware virtualization off is refused; missing SLAT only warns',
+        v({ hypervisor: false, vtFirmware: false, slat: true }).reason === 'wsl.check.vtDisabled'
+        && v({ hypervisor: false, vtFirmware: true, slat: false }).warning === 'wsl.check.noSlat');
+      check('a Windows user name becomes a safe Linux one',
+        W.linuxUserName('John Smith') === 'johnsmith' && W.linuxUserName('1st') === 'u1st'
+        && W.linuxUserName('') === 'zeltro' && W.linuxUserName("o'brien; rm") === 'obrienrm');
+      check('declining UAC is recognised', W.uacDeclined('This command cannot be run due to the error: The operation was canceled by the user.'));
+      {
+        const script = `echo "it's" '$HOME' \\ done`;
+        const args = W.wslArgs('Ubuntu-24.04', 'shawn', script);
+        const last = args[args.length - 1];
+        const b64 = (last.match(/printf %s (\S+) \|/) || [])[1] || '';
+        check('commands reach bash through --exec, with nothing in them any layer can re-quote',
+          args.includes('--exec') && args.indexOf('--exec') < args.indexOf('bash')
+          && !/["'\\]/.test(last) && Buffer.from(b64, 'base64').toString('utf8') === script, last);
+      }
+      {
+        const tmp = fsW.mkdtempSync(pathW.join(osW.tmpdir(), 'zeltro-wsl-'));
+        const files = W.wslFiles(tmp);
+        W.writeSetupState(files, { stage: 'reboot', distro: 'Ubuntu-24.04', user: 'u', bootedAt: 1_000_000 });
+        const st = W.readSetupState(files);
+        check('setup remembers it is waiting on a restart, and knows when one happened',
+          st && !W.rebootedSince(st, 1_030_000) && W.rebootedSince(st, 1_000_000 + 10 * 60_000));
+        fsW.rmSync(tmp, { recursive: true, force: true });
+      }
+
+      // The host itself, through the stand-in.
+      const hostFile = pathW.join(require('./helpers').testUserDataDir(), 'wsl-host.json');
+      fsW.writeFileSync(hostFile, JSON.stringify({ distro: 'TestDistro', user: osW.userInfo().username }));
+      const ipcW = (ch, ...a) => win.evaluate(([c, args]) => require('electron').ipcRenderer.invoke(c, ...args), [ch, a]);
+      try {
+        const caps = await ipcW('get-platform-capabilities');
+        check('a set-up WSL distro is reported as a host', caps.wsl === true && caps.wslSupported === true);
+
+        const status = await ipcW('execute-zeltro-on', 'wsl', 'status', ['--all', '--json-output']);
+        let parsed = null;
+        try { parsed = JSON.parse(status.stdout); } catch { /* checked below */ }
+        check('zeltro runs in the distro through wsl.exe', status.code === 0 && parsed !== null,
+          `exit ${status.code}: ${(status.stderr || status.stdout || '').slice(0, 160)}`);
+        const names = await ipcW('bus-host-names', ['wsl']);
+        check('the agent bus can name the WSL host', names.wsl === osW.hostname().split('.')[0], JSON.stringify(names));
+        const aiCaps = await ipcW('get-ai-caps', 'wsl');
+        check('AI profiles can be probed on the WSL host', typeof aiCaps.overrides === 'boolean' && aiCaps.overrides === true);
+
+        // A terminal: node-pty running wsl.exe. The argument is every quoting
+        // hazard at once, and must arrive exactly as sent.
+        const tricky = `it's "quoted" $HOME \\ ; done`;
+        const pty = await app.evaluate(async ({ ipcMain }, arg) => {
+          const handler = ipcMain._invokeHandlers.get('pty-start-on');
+          let out = '';
+          let exited = null;
+          const sender = { isDestroyed: () => false, send: (ch, p) => {
+            if (ch === 'pty-data') out += p.data;
+            if (ch === 'pty-exit') exited = p.exitCode;
+          } };
+          const started = await handler({ sender }, 'wsl', 'suite-wsl-pty', '/tmp', 'printf', ['%s\\n', arg], '', 80, 24);
+          for (let i = 0; i < 50 && exited === null; i++) await new Promise((r) => setTimeout(r, 100));
+          return { started, out, exited };
+        }, tricky);
+        check('a terminal opens in the distro, and arguments arrive exactly as sent',
+          pty.started.ok && pty.exited === 0 && pty.out.includes(tricky), JSON.stringify(pty).slice(0, 200));
+
+        await win.evaluate(() => window.refreshDashboardHosts());
+        check('the dashboard lists "This PC (WSL)" as a host',
+          (await win.evaluate(() => window.__dashboardHosts())).some((h) => h.id === 'wsl' && h.label === 'This PC (WSL)'));
+
+        await win.evaluate(() => window.showSettings('hosts'));
+        await win.waitForSelector(t('wsl-card'), { state: 'visible', timeout: 8000 });
+        check('Settings shows the WSL host as ready', await win.isVisible(t('wsl-ready')));
+        await screenshot(win, '30-wsl-ready');
+        await win.evaluate(() => window.closeAllModals());
+      } finally {
+        fsW.rmSync(hostFile, { force: true });
+        await win.evaluate(() => window.refreshDashboardHosts());
+      }
+
+      // Not set up: the card offers setup, and setup refuses a machine that is
+      // not Windows at its first step — here, that is every machine.
+      await win.evaluate(() => window.showSettings('hosts'));
+      await win.waitForSelector(t('wsl-setup-open'), { state: 'visible', timeout: 8000 });
+      await win.click(t('wsl-setup-open'));
+      await win.waitForSelector('#wsl-setup-modal.show', { timeout: 8000 });
+      check('the setup window lists every step before it starts',
+        await win.locator('#wsl-setup-steps .wsl-step').count() === 7);
+      await win.click(t('wsl-setup-start'));
+      await win.waitForSelector(`${t('wsl-step-check')}[data-status="failed"]`, { timeout: 15000 });
+      const msg = await win.textContent(t('wsl-setup-message'));
+      check('a Windows build too old for WSL2 is refused before anything changes',
+        /1903/.test(msg || '') && await win.getAttribute(t('wsl-step-features'), 'data-status') === 'pending', msg || '');
+      await screenshot(win, '31-wsl-setup-refused');
+      await win.evaluate(() => window.closeAllModals());
+      check('WSL is dropped from the hosts once forgotten',
+        !(await win.evaluate(() => window.__dashboardHosts())).some((h) => h.id === 'wsl'));
+    }
+
     // --- Installers -----------------------------------------------------
     //
     // Shell, not UI, but they belong in the same gate: each behaviour below was
@@ -3666,6 +3799,111 @@ async function run() {
       const found = BASH4.filter(([, re]) => re.test(body)).map(([label]) => label);
       check(`${file} avoids bash 4+ constructs (macOS has 3.2)`,
         found.length === 0, found.join('; '));
+    }
+
+    // --- The Windows installer ------------------------------------------
+    //
+    // A real NSIS .exe built on GitHub's Windows runner, replacing the
+    // PowerShell route for customers. Unsigned by choice, so SmartScreen warns;
+    // everything else should be as a proper install is.
+    {
+      const pkg = JSON.parse(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8'));
+      const nsis = pkg.build?.nsis || {};
+      check('the Windows build is an NSIS installer',
+        (pkg.build?.win?.target || []).some((x) => (x.target || x) === 'nsis'), JSON.stringify(pkg.build?.win));
+      check('it installs for the current user by default, with no admin prompt',
+        nsis.oneClick === false && nsis.perMachine === false, JSON.stringify(nsis));
+      check('it makes Start Menu and Desktop shortcuts and offers to launch',
+        nsis.createStartMenuShortcut && nsis.createDesktopShortcut && nsis.runAfterFinish);
+      check('uninstalling keeps the person\'s settings', nsis.deleteAppDataOnUninstall === false);
+      check('the installer asks for a language, in every one NSIS has of ours',
+        nsis.multiLanguageInstaller && nsis.displayLanguageSelector
+        && ['en_US', 'es_ES', 'pt_BR', 'fr_FR', 'de_DE', 'zh_CN', 'ja_JP'].every((l) => (nsis.installerLanguages || []).includes(l)));
+      const nsh = fsMod.readFileSync(pathMod.join(ROOT, nsis.include || 'packaging/installer.nsh'), 'utf8');
+      check('the installer hands its language to the app', /installer-language\.txt/.test(nsh) && /\$LANGUAGE/.test(nsh));
+      const mainW = fsMod.readFileSync(pathMod.join(ROOT, 'src/main.ts'), 'utf8');
+      check('the app maps each installer language back to its own',
+        [[1033, 'en'], [3082, 'es'], [1046, 'pt'], [1036, 'fr'], [1031, 'de'], [2052, 'zh-Hans'], [1041, 'ja']]
+          .every(([id, code]) => new RegExp(`${id}: '${code}'`).test(mainW)));
+      check('installed copies update from this repo\'s GitHub Releases',
+        (pkg.build?.publish || []).some((p) => p.provider === 'github' && p.repo === 'zeltro-gui')
+        && !!(pkg.dependencies || {})['electron-updater']);
+      // Otherwise moving from the PowerShell install to the installer loses
+      // every SSH host and AI profile: Electron names the folder after the app.
+      // Run for real against scratch folders: this is the difference between
+      // an upgrade and someone's SSH hosts appearing to vanish.
+      {
+        const { prepareUserData } = require(pathMod.join(ROOT, 'dist/userdata.js'));
+        const osU = require('os');
+        const scratch = () => fsMod.mkdtempSync(pathMod.join(osU.tmpdir(), 'zeltro-userdata-'));
+        const write = (f, body = '{}') => { fsMod.mkdirSync(pathMod.dirname(f), { recursive: true }); fsMod.writeFileSync(f, body); };
+
+        const a = scratch();   // a source/PowerShell install: settings under "Electron"
+        write(pathMod.join(a, 'Electron', 'ssh-hosts.json'), '{"hosts":["kept"]}');
+        const ra = prepareUserData(a, fsMod);
+        check('settings from a source install ("Electron") are carried over',
+          ra.dir === pathMod.join(a, 'zeltro-gui')
+          && fsMod.readFileSync(pathMod.join(a, 'zeltro-gui', 'ssh-hosts.json'), 'utf8').includes('kept')
+          && fsMod.existsSync(pathMod.join(a, 'Electron', 'ssh-hosts.json')), JSON.stringify(ra));
+
+        const b = scratch();   // "Electron" belonging to some other app
+        write(pathMod.join(b, 'Electron', 'Preferences'));
+        prepareUserData(b, fsMod);
+        check('another app\'s "Electron" folder is not taken over',
+          !fsMod.existsSync(pathMod.join(b, 'zeltro-gui', 'Preferences')));
+
+        const c = scratch();   // a packaged build: settings under "Zeltro"
+        write(pathMod.join(c, 'Zeltro', 'ai-profiles.json'));
+        prepareUserData(c, fsMod);
+        check('settings from a packaged install ("Zeltro") are carried over',
+          fsMod.existsSync(pathMod.join(c, 'zeltro-gui', 'ai-profiles.json')));
+
+        const d = scratch();   // already migrated: nothing is overwritten
+        write(pathMod.join(d, 'zeltro-gui', 'ssh-hosts.json'), 'current');
+        write(pathMod.join(d, 'Electron', 'ssh-hosts.json'), 'older');
+        prepareUserData(d, fsMod);
+        check('an existing settings folder is never overwritten',
+          fsMod.readFileSync(pathMod.join(d, 'zeltro-gui', 'ssh-hosts.json'), 'utf8') === 'current');
+        for (const dir of [a, b, c, d]) fsMod.rmSync(dir, { recursive: true, force: true });
+      }
+      check('the suite\'s own --user-data-dir is left alone',
+        /hasSwitch\('user-data-dir'\)/.test(mainW) && /prepareUserData\(app\.getPath\('appData'\), fs\)/.test(mainW));
+      check('the taskbar matches the installed shortcuts', /setAppUserModelId\('com\.canebaycomputers\.zeltro'\)/.test(mainW));
+
+      const wf = fsMod.readFileSync(pathMod.join(ROOT, '.github/workflows/build-packages.yml'), 'utf8');
+      check('releases build the Windows installer on a Windows runner',
+        /windows:\s*\n\s*runs-on: windows-latest/.test(wf) && /--win nsis/.test(wf));
+      check('a release carries what installed copies need to update',
+        /artifacts\/\*\*\/latest\.yml/.test(wf) && /artifacts\/\*\*\/\*\.exe\.blockmap/.test(wf) && /artifacts\/\*\*\/\*\.exe/.test(wf));
+      check('every release also carries the installer as Zeltro-Setup.exe, for the website\'s download link',
+        /cp "\$exe" artifacts\/windows-packages\/Zeltro-Setup\.exe/.test(wf)
+        && wf.indexOf('Fixed-name copy') < wf.indexOf('softprops/action-gh-release'));
+      check('each package\'s version is the release tag\'s', (wf.match(/Version from the release tag/g) || []).length >= 3);
+      // A clean Windows machine has no Visual C++ runtime, and onnxruntime
+      // (dictation) cannot load without it. It ships app-local, beside the module.
+      check('the Windows build ships the Visual C++ runtime beside onnxruntime',
+        /msvcp140\.dll/.test(wf) && /msvcp140_1\.dll/.test(wf) && /vcruntime140\.dll/.test(wf) && /vcruntime140_1\.dll/.test(wf)
+        && /onnxruntime-node\/bin\/napi-v6\/win32\/x64/.test(wf));
+      const pkgU = JSON.parse(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8'));
+      check('native libraries are unpacked from the asar so the OS can load them',
+        ['node_modules/sharp/**', 'node_modules/@img/**', 'node_modules/onnxruntime-node/**']
+          .every((g) => (pkgU.build.asarUnpack || []).includes(g)));
+      check('each package carries only its own platform\'s onnxruntime',
+        (pkgU.build.win.files || []).some((f) => /onnxruntime-node.*linux/.test(f))
+        && (pkgU.build.linux.files || []).some((f) => /onnxruntime-node.*win32/.test(f))
+        && (pkgU.build.linux.files || []).some((f) => /providers_cuda/.test(f)));
+
+      // The Updates panel for an installed copy: a version, a download, a restart.
+      const rows = await win.evaluate(() => ({
+        current: window.__renderAppUpdateRow({ local: '1.2.0', remote: '1.2.0' }),
+        available: window.__renderAppUpdateRow({ local: '1.2.0', remote: '1.3.0', appState: 'available' }),
+        downloading: window.__renderAppUpdateRow({ local: '1.2.0', remote: '1.3.0', appState: 'downloading', percent: 40 }),
+        ready: window.__renderAppUpdateRow({ local: '1.2.0', remote: '1.3.0', appState: 'ready' })
+      }));
+      check('an up-to-date install offers nothing to do', !/<button/.test(rows.current) && /1\.2\.0/.test(rows.current));
+      check('an available update offers to download it', /1\.3\.0/.test(rows.available) && /update-run-app/.test(rows.available));
+      check('a download shows its progress', /40/.test(rows.downloading) && !/<button/.test(rows.downloading));
+      check('a downloaded update waits for the person to restart', /update-install-app/.test(rows.ready));
     }
 
     // Arch-only landmines, both from the CLI's installer.

@@ -53,13 +53,23 @@ cd zeltro-gui
 
 **Windows**
 
+Download **`Zeltro-Setup-<version>.exe`** from the [latest release](https://github.com/CaneBayComputers/zeltro-gui/releases/latest) and run it. It installs for your account only, needs no administrator rights, and adds Zeltro to the Start Menu and the desktop.
+
+The installer is not code-signed, so Windows shows **"Windows protected your PC"** the first time. Click **More info**, then **Run anyway**. Zeltro updates itself from the same releases afterwards: **Updates**, in the footer, then **Update** and **Restart and install**.
+
+<details>
+<summary>Installing from source instead (developers, and machines Zeltro should be able to drive over SSH)</summary>
+
 Open PowerShell **as Administrator** and paste:
 
 ```powershell
 irm https://raw.githubusercontent.com/CaneBayComputers/zeltro-gui/master/scripts/install-windows.ps1 | iex
 ```
 
-Every installer sets up from source, so the checkout you install from is the one that runs. Updating is a `git pull`, and re-running an installer is safe.
+This sets up from a git checkout, updates with `git pull`, and can optionally turn on the SSH server so the machine can be reached remotely.
+</details>
+
+The Linux and macOS installers set up from source, so the checkout you install from is the one that runs. Updating is a `git pull`, and re-running an installer is safe.
 
 ---
 
@@ -69,9 +79,11 @@ Zeltro itself is Docker plus shell scripts, so where it can run differs by platf
 
 **Linux and macOS** — the installer puts Zeltro CLI on the same machine if it is not already there. The GUI is a front end for the CLI and is useless without it, so it is never installed alone. Projects live locally; on first launch the GUI collects what `zeltro configure` needs and runs it for you.
 
-**Windows** — there is no local Zeltro, and the installer does not try to add one. The GUI runs on Windows and drives Zeltro on *other* machines over SSH: a Linux box, a Mac, a Raspberry Pi, an EC2 instance. Add them under **Settings → SSH Hosts**, and each one needs Zeltro already installed and configured. Projects, containers and files all live on the host that runs them.
+**Windows** — Zeltro runs in Ubuntu under WSL2, the real Linux built into Windows. *This is new and still being tested on real hardware; remote hosts, below, are the proven route today.* On first launch, **Set up Zeltro on this PC** turns WSL on, installs Ubuntu and Zeltro in it, and adds it as the **This PC (WSL)** host. It downloads about 1.5 GB, asks for administrator permission, and needs one restart, after which setup carries on by itself when Zeltro is opened again. It needs Windows 10 version 2004 (build 19041) or newer, or Windows 11, with virtualization turned on in the BIOS; WSL2 does not run inside a VirtualBox virtual machine.
 
-Remote hosts work from Linux and macOS too — a Windows machine simply has no local option to fall back on.
+WSL shuts down when nothing is using it, and the projects in it stop too. Zeltro keeps it running while the app is open.
+
+Zeltro can also drive other machines over SSH: a Linux box, a Mac, a Raspberry Pi, an EC2 instance. Add them under **Settings → Hosts**; each one needs Zeltro installed and configured. Projects, containers and files live on the host that runs them. Remote hosts work from Linux and macOS too.
 
 ---
 
