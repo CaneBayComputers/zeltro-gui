@@ -53,7 +53,7 @@ cd zeltro-gui
 
 **Windows**
 
-Download **`Zeltro-Setup-<version>.exe`** from the [latest release](https://github.com/CaneBayComputers/zeltro-gui/releases/latest) and run it. It installs for your account only, needs no administrator rights, and adds Zeltro to the Start Menu and the desktop.
+Download **[Zeltro-Setup.exe](https://github.com/CaneBayComputers/zeltro-gui/releases/latest/download/Zeltro-Setup.exe)** (always the newest, also on the [latest release](https://github.com/CaneBayComputers/zeltro-gui/releases/latest) page) and run it. It installs for your account only, needs no administrator rights, and adds Zeltro to the Start Menu and the desktop.
 
 The installer is not code-signed, so Windows shows **"Windows protected your PC"** the first time. Click **More info**, then **Run anyway**. Zeltro updates itself from the same releases afterwards: **Updates**, in the footer, then **Update** and **Restart and install**.
 
@@ -89,14 +89,18 @@ Zeltro can also drive other machines over SSH: a Linux box, a Mac, a Raspberry P
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Same as [Zeltro CLI](https://github.com/CaneBayComputers/zeltro-cli). Free to use, modify and distribute.
+**Free for personal use**, hobby projects, learning, and noncommercial organizations such as schools and charities, under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+
+**Commercial use needs a commercial license: US$49 per business per year.** That covers using Zeltro in or for a business, and doing paid work with it, such as building client projects. [Get one at zeltro.build/commercial](https://zeltro.build/commercial).
+
+Versions up to and including 1.0.0-beta.2 were released under the MIT License and remain available under it. [Zeltro CLI](https://github.com/CaneBayComputers/zeltro-cli) is a separate project and stays MIT licensed.
 
 ## Support
 
 - 📧 canebaycomputers@gmail.com
 - 🐛 [Issues](https://github.com/CaneBayComputers/zeltro-gui/issues)
-- 📖 [Zeltro documentation](https://podiumcli.com/guide/) <!-- flips to zeltro.build once the site is serving -->
+- 📖 [Zeltro documentation](https://zeltro.build/guide/)
 
 ---
 
-© 2024 Cane Bay Computers. Released under the MIT License.
+© 2024–2026 Shawn Welch, Cane Bay Computers. Free for personal use; commercial use needs a [commercial license](https://zeltro.build/commercial).

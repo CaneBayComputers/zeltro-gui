@@ -19,9 +19,7 @@ In this order:
    call. The docs describe intent; `--help` is the argument contract, and it is the
    thing that has actually moved.
 
-Full published docs: <https://podiumcli.com/guide/>
-(Flips to zeltro.build once that site is serving — unlike the donate/packages
-subdomains, this one has no certificate blocker and should move with the rest.)
+Full published docs: <https://zeltro.build/guide/>
 
 ### The zeltro-cli directory is READ-ONLY to you
 
@@ -414,7 +412,13 @@ changed and why it is safe — the commit list is already on the PR page.
 - **`gh api .../branches/master/protection` returns 404 here.** That endpoint is
   for *classic* protection; this repo uses a **ruleset**. A 404 there does not
   mean unprotected.
-- **This repo is MIT licensed** (relicensed 2026-08-03, matching zeltro-cli).
-  `LICENSE` is MIT and `package.json` says `MIT`. `private: true` stays in
-  package.json — that blocks an accidental `npm publish` of a desktop app and
-  has nothing to do with the licence.
+- **This repo is PolyForm Noncommercial 1.0.0, with a paid commercial license**
+  (decided by Shawn 2026-09-28): free for personal and noncommercial use, and
+  US$49 per business per year for commercial use, sold at
+  zeltro.build/commercial. It was MIT from 2026-08-03 until then, and releases
+  up to 1.0.0-beta.2 stay MIT. zeltro-cli is still MIT. `LICENSE` opens with the
+  `Required Notice:` line and the commercial terms; `package.json` says
+  `PolyForm-Noncommercial-1.0.0`. It is honor-system: nothing in the app checks
+  for a license, and nothing should. `private: true` stays in package.json:
+  that blocks an accidental `npm publish` of a desktop app and has nothing to
+  do with the licence.

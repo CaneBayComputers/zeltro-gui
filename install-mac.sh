@@ -291,15 +291,17 @@ if [[ ! -f /etc/zeltro-cli/.env ]]; then
     echo -e "${CYAN}🚀 Next Steps:${NC}"
     echo -e "  1. Run ${BLUE}zeltro configure${NC} to set up your environment"
     echo -e "     (or just launch the GUI — it will walk you through it)"
-    echo -e "  2. Launch it: ${BLUE}zeltro-gui${NC}, or find ${BLUE}Zeltro${NC} in your applications menu"
+    echo -e "  2. Launch it: run ${BLUE}zeltro-gui${NC} in a terminal"
 else
-    echo -e "${CYAN}🚀 Launch it:${NC}"
-    echo -e "  ${BLUE}zeltro-gui${NC}, or find ${BLUE}Zeltro${NC} in your applications menu"
+    echo -e "${CYAN}🚀 Launch it:${NC} run ${BLUE}zeltro-gui${NC} in a terminal"
 fi
 
 echo
-echo -e "${CYAN}📦 For a double-clickable app bundle:${NC}"
-echo -e "  ${BLUE}cd $INSTALL_DIR && npm run build-mac${NC}"
+# A source install makes no .app, so there is nothing in Applications or the
+# Dock to point at. The release's .dmg is the ready-made app bundle.
+echo -e "${CYAN}📦 For an app in Applications and the Dock:${NC}"
+echo -e "  download the .dmg from ${BLUE}https://github.com/CaneBayComputers/zeltro-gui/releases/latest${NC}"
+echo -e "  (or build one from this checkout: ${BLUE}cd $INSTALL_DIR && npm run build-mac${NC})"
 echo
 echo -e "${CYAN}🗑️  To uninstall:${NC}"
 echo -e "  ${BLUE}sudo rm -rf $INSTALL_DIR $BIN_DIR/zeltro-gui${NC}"

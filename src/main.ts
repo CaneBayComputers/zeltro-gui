@@ -637,7 +637,7 @@ function buildAppMenu(): void {
         { label: L('about'), click: () => { mainWindow?.webContents.executeJavaScript('openAboutModal()'); } },
         { type: 'separator' },
         { label: 'Patreon', click: () => { shell.openExternal('https://patreon.com/canebaycomputers'); } },
-        { label: L('donate'), click: () => { shell.openExternal('https://donate.zeltro.build'); } }
+        { label: L('donate'), click: () => { shell.openExternal('https://zeltro.build/donate'); } }
       ]
     }
   ];
@@ -4011,8 +4011,10 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   const saved = readSetupState(files);
   const distro = saved?.distro || DEFAULT_DISTRO;
   const user = saved?.user || linuxUserName(os.userInfo().username);
-  const gitName = (input.gitName ?? saved?.gitName ?? '').trim();
-  const gitEmail = (input.gitEmail ?? saved?.gitEmail ?? '').trim();
+  const fromWindows = (input.gitName === undefined || input.gitEmail === undefined) && !saved
+    ? windowsGitIdentity() : { name: '', email: '' };
+  const gitName = (input.gitName ?? saved?.gitName ?? fromWindows.name).trim();
+  const gitEmail = (input.gitEmail ?? saved?.gitEmail ?? fromWindows.email).trim();
   const exec = new WslExecutor({ distro, user });
 
   const emit = (payload: any) => { if (!sender.isDestroyed()) sender.send('wsl-setup-event', payload); };
@@ -4186,22 +4188,41 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
 ipcMain.handle('wsl-status', async () => {
   const files = wslStateFiles();
   const pending = wslSupported() ? readSetupState(files) : null;
-  let gitName = '';
-  let gitEmail = '';
-  // Offered as defaults for the Linux side's git identity. Windows git may not
-  // exist, and that is fine: both are optional.
-  try { gitName = execSync('git config --global user.name', { timeout: 3000, windowsHide: true }).toString().trim(); } catch { /* none */ }
-  try { gitEmail = execSync('git config --global user.email', { timeout: 3000, windowsHide: true }).toString().trim(); } catch { /* none */ }
   return {
     supported: wslSupported(),
     host: wslSupported() ? readWslHost(files) : null,
     pendingReboot: !!pending,
     rebooted: !!pending && rebootedSince(pending, windowsBootedAt()),
     running: wslSetupRunning,
-    distro: pending?.distro || DEFAULT_DISTRO,
-    gitName: pending?.gitName || gitName,
-    gitEmail: pending?.gitEmail || gitEmail
+    distro: pending?.distro || DEFAULT_DISTRO
   };
+});
+
+// Windows' own git identity, carried into the distro so commits made there
+// are signed the same way. Git may not be installed on Windows, and that is
+// fine: it can be set any time under Settings → GitHub.
+function windowsGitIdentity(): { name: string; email: string } {
+  const read = (key: string) => {
+    try { return execSync(`git config --global ${key}`, { timeout: 3000, windowsHide: true }).toString().trim(); } catch { return ''; }
+  };
+  return { name: read('user.name'), email: read('user.email') };
+}
+
+// A host's global git identity — what `zeltro configure --git-name/--git-email`
+// writes. Read and set with git itself, on whichever host.
+ipcMain.handle('get-git-identity', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => {
+  const result = await ghOn(hostId, 'printf "%s\\n%s\\n" "$(git config --global user.name)" "$(git config --global user.email)"');
+  const [name = '', email = ''] = (result.code === 0 ? result.stdout : '').split('\n');
+  return { ok: result.code === 0, name: name.trim(), email: email.trim() };
+});
+
+ipcMain.handle('set-git-identity', async (_event: IpcMainInvokeEvent, hostId: string, name: string, email: string) => {
+  const steps = [];
+  if (String(name || '').trim()) steps.push(`git config --global user.name ${shq(String(name).trim())}`);
+  if (String(email || '').trim()) steps.push(`git config --global user.email ${shq(String(email).trim())}`);
+  if (steps.length === 0) return { ok: false, detail: t('sys.git.nothingToSave') };
+  const result = await ghOn(hostId, steps.join(' && '));
+  return { ok: result.code === 0, detail: (result.stderr || result.stdout).split('\n')[0] };
 });
 
 ipcMain.handle('wsl-setup-run', async (event: IpcMainInvokeEvent, input: WslSetupInput = {}) => {
