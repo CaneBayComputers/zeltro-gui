@@ -5053,7 +5053,7 @@ function setGithubHost(hostId: string): void {
 
 async function loadGithubStatus(): Promise<void> {
     const el = document.getElementById('github-status');
-    if (el) el.innerHTML = `<p class="ssh-status testing">Checking…</p>`;
+    if (el) el.innerHTML = `<p class="ssh-status testing">${tr('flow.github.checking')}</p>`;
     githubStatus = await ipcRenderer.invoke('get-github-status', githubHost);
     renderGithubStatus();
 }
@@ -5076,12 +5076,10 @@ function renderGithubStatus(): void {
     if (!st.installed) {
         el.innerHTML = `
             <p class="ssh-status bad" data-testid="github-missing">
-                The GitHub CLI is not installed on this host.</p>
-            <p class="settings-note">Install <code>gh</code> there, then check again.
-               Projects can still be created without it — only the "create a repository"
-               option needs it.</p>
+                ${tr('flow.github.notInstalled')}</p>
+            <p class="settings-note">${tr('flow.github.installHint_html')}</p>
             <div class="github-actions">
-                <button class="btn btn-secondary btn-small" onclick="loadGithubStatus()">Check again</button>
+                <button class="btn btn-secondary btn-small" onclick="loadGithubStatus()">${tr('flow.github.checkAgain')}</button>
             </div>`;
         return;
     }
@@ -5091,49 +5089,46 @@ function renderGithubStatus(): void {
         // terminal to print a code in and a browser on the machine running it,
         // and over SSH there is neither.
         el.innerHTML = `
-            <p class="ssh-status bad" data-testid="github-signed-out">Not signed in.</p>
+            <p class="ssh-status bad" data-testid="github-signed-out">${tr('flow.github.notSignedIn')}</p>
             <div class="form-group">
-                <label for="github-token">Personal access token</label>
+                <label for="github-token">${tr('flow.github.tokenLabel')}</label>
                 <input type="password" id="github-token" data-testid="github-token"
                        placeholder="ghp_…">
                 <span class="form-help">
-                    Needs the <code>repo</code> scope. Add <code>admin:org</code> only if
-                    you create repositories under an organisation.
+                    ${tr('flow.github.tokenHelp_html')}
                 </span>
             </div>
             <div class="github-actions">
                 <button class="btn btn-primary btn-small" data-testid="github-signin"
-                        onclick="githubSignIn()">Sign in</button>
+                        onclick="githubSignIn()">${tr('flow.github.signIn')}</button>
                 <button class="btn btn-secondary btn-small"
                         onclick="openUrl('https://github.com/settings/tokens/new?scopes=repo&description=Zeltro')">
-                    Create a token</button>
+                    ${tr('flow.github.createToken')}</button>
             </div>
-            <p class="settings-note">The token is handed to <code>gh</code> on that host and stored by it.
-               Zeltro does not keep a copy.</p>`;
+            <p class="settings-note">${tr('flow.github.tokenNote_html')}</p>`;
         return;
     }
 
     const missing = st.missingScopes || [];
     el.innerHTML = `
         <p class="ssh-status ok" data-testid="github-signed-in">
-            Signed in as <strong>${escapeHtml(st.login)}</strong></p>
+            ${tr('flow.github.signedInAs_html', { login: escapeHtml(st.login) })}</p>
         ${missing.length > 0
             ? `<p class="ssh-status bad" data-testid="github-scopes">
-                 This token is missing ${escapeHtml(missing.join(', '))} — creating a
-                 repository will fail until it is replaced.</p>`
+                 ${tr('flow.github.missingScopes', { scopes: escapeHtml(missing.join(', ')) })}</p>`
             : ''}
         <p class="settings-note gh-version">${escapeHtml(st.version || '')}</p>
         <div class="github-actions">
-            <button class="btn btn-secondary btn-small" onclick="loadGithubStatus()">Check again</button>
+            <button class="btn btn-secondary btn-small" onclick="loadGithubStatus()">${tr('flow.github.checkAgain')}</button>
             <button class="btn btn-danger btn-small" data-testid="github-signout"
-                    onclick="githubSignOut()">Sign out</button>
+                    onclick="githubSignOut()">${tr('flow.github.signOut')}</button>
         </div>`;
 }
 
 async function githubSignIn(): Promise<void> {
     const field = document.getElementById('github-token') as HTMLInputElement | null;
     const token = field?.value?.trim() || '';
-    if (!token) { showError('Paste a token first.'); return; }
+    if (!token) { showError(tr('flow.github.pasteToken')); return; }
 
     const result = await ipcRenderer.invoke('github-login', githubHost, token);
     // Cleared either way: a token that failed is no more welcome in the DOM
@@ -5144,7 +5139,7 @@ async function githubSignIn(): Promise<void> {
 }
 
 async function githubSignOut(): Promise<void> {
-    if (!confirm('Sign out of GitHub on this host?')) return;
+    if (!confirm(tr('flow.github.confirmSignOut'))) return;
     const result = await ipcRenderer.invoke('github-logout', githubHost);
     if (result.ok) showSuccess(result.detail); else showError(result.detail);
     await loadGithubStatus();
@@ -5253,7 +5248,7 @@ async function setDictationEnabled(on: boolean): Promise<void> {
     // asked for and can be watched.
     if (!whisperPipeline) {
         dictationState = 'downloading';
-        dictationDetail = 'Downloading speech model…';
+        dictationDetail = tr('flow.dictation.downloading');
         renderDictationStatus();
         try {
             await loadWhisper((msg) => {
@@ -5264,7 +5259,7 @@ async function setDictationEnabled(on: boolean): Promise<void> {
             dictationState = 'ready';
         } catch (error) {
             dictationState = 'error';
-            dictationDetail = `Could not load the model: ${(error as Error).message}`;
+            dictationDetail = tr('flow.dictation.loadFailed', { error: (error as Error).message });
         }
     } else {
         dictationState = 'ready';
@@ -5303,7 +5298,7 @@ async function restoreDictation(): Promise<void> {
         await listMicrophones();
     } catch (error) {
         dictationState = 'error';
-        dictationDetail = `Could not load the model: ${(error as Error).message}`;
+        dictationDetail = tr('flow.dictation.loadFailed', { error: (error as Error).message });
     }
     renderDictationStatus();
     refreshMicButtons();
@@ -5334,14 +5329,14 @@ async function listMicrophones(): Promise<void> {
         const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
         probe.getTracks().forEach((t) => t.stop());
     } catch {
-        select.innerHTML = '<option value="">No microphone access</option>';
+        select.innerHTML = `<option value="">${tr('flow.dictation.noMicAccess')}</option>`;
         return;
     }
 
     const devices = (await navigator.mediaDevices.enumerateDevices())
         .filter((d) => d.kind === 'audioinput');
     select.innerHTML = devices.map((d, i) =>
-        `<option value="${escapeHtml(d.deviceId)}">${escapeHtml(d.label || `Microphone ${i + 1}`)}</option>`).join('');
+        `<option value="${escapeHtml(d.deviceId)}">${escapeHtml(d.label || tr('flow.dictation.microphoneN', { n: i + 1 }))}</option>`).join('');
     if (dictationDeviceId()) select.value = dictationDeviceId();
 
     const gainInput = document.getElementById('dictation-gain') as HTMLInputElement | null;
@@ -5412,8 +5407,8 @@ function renderDictationStatus(): void {
         off: '',
         // Percentage included so a slow connection still looks like movement.
         downloading: `<p class="ssh-status testing" data-testid="dictation-progress">${escapeHtml(dictationDetail)}</p>`,
-        starting: `<p class="ssh-status testing" data-testid="dictation-progress">Starting the model…</p>`,
-        ready: `<p class="ssh-status ok" data-testid="dictation-ready">Ready</p>`,
+        starting: `<p class="ssh-status testing" data-testid="dictation-progress">${tr('flow.dictation.starting')}</p>`,
+        ready: `<p class="ssh-status ok" data-testid="dictation-ready">${tr('flow.dictation.ready')}</p>`,
         error: `<p class="ssh-status bad" data-testid="dictation-error">${escapeHtml(dictationDetail)}</p>`
     };
     el.innerHTML = line[dictationState];
@@ -5433,10 +5428,10 @@ function refreshMicButtons(): void {
         button.disabled = !ready;
         button.classList.toggle('mic-button-off', !ready);
         button.title = ready
-            ? 'Dictate'
+            ? tr('flow.dictation.dictate')
             : dictationEnabled()
-                ? 'Preparing the speech model…'
-                : 'Dictation is off — turn it on in Settings';
+                ? tr('flow.dictation.preparing')
+                : tr('flow.dictation.offTitle');
     });
 }
 
@@ -5458,7 +5453,7 @@ async function loadWhisper(onProgress?: (msg: string) => void): Promise<any> {
         const pipe = await pipeline('automatic-speech-recognition', dictationModelId(), {
             progress_callback: (p: any) => {
                 if (p.status === 'progress' && p.total) {
-                    onProgress?.(`Downloading speech model ${Math.round((p.loaded / p.total) * 100)}%`);
+                    onProgress?.(tr('flow.dictation.downloadingPercent', { percent: Math.round((p.loaded / p.total) * 100) }));
                 }
             }
         });
@@ -5498,7 +5493,7 @@ function boxForMic(button: HTMLElement): HTMLTextAreaElement | null {
 
 async function toggleDictation(button: HTMLElement): Promise<void> {
     if (!dictationEnabled()) {
-        showError('Dictation is off. Turn it on under Settings → Dictation.');
+        showError(tr('flow.dictation.offError'));
         return;
     }
     if (activeRecorder) { stopDictation(button); return; }
@@ -5515,7 +5510,7 @@ async function toggleDictation(button: HTMLElement): Promise<void> {
     } catch (error) {
         // Denied or absent. Saying which is the difference between "click allow"
         // and "this machine has no microphone".
-        showError(`No microphone available: ${(error as Error).message}`);
+        showError(tr('flow.dictation.noMicrophone', { error: (error as Error).message }));
         return;
     }
 
@@ -5582,13 +5577,13 @@ async function toggleDictation(button: HTMLElement): Promise<void> {
                     target.value = target.value ? `${target.value.trimEnd()} ${text}` : text;
                     target.focus();
                 } else {
-                    showError('Nothing was transcribed. Try speaking closer to the microphone.');
+                    showError(tr('flow.dictation.nothingTranscribed'));
                 }
             } catch (error) {
-                showError(`Dictation failed: ${(error as Error).message}`);
+                showError(tr('flow.dictation.failed', { error: (error as Error).message }));
             } finally {
                 button.textContent = '🎤';
-                button.title = 'Dictate';
+                button.title = tr('flow.dictation.dictate');
                 activeRecorder = null;
             }
         }
@@ -5597,7 +5592,7 @@ async function toggleDictation(button: HTMLElement): Promise<void> {
     activeRecorder = { recorder, target };
     button.classList.add('recording');
     button.textContent = '⏹';
-    button.title = 'Stop dictation';
+    button.title = tr('flow.dictation.stop');
 }
 
 function stopDictation(button: HTMLElement): void {
@@ -5691,7 +5686,7 @@ function paintTileNotices(): void {
         notice.setAttribute('data-testid', `tile-notice-${project}`);
         notice.innerHTML = `<span>${escapeHtml(message)}</span>
             <button class="btn btn-secondary btn-small"
-                    onclick="dismissTileNotice('${escapeHtml(project)}')">Dismiss</button>`;
+                    onclick="dismissTileNotice('${escapeHtml(project)}')">${tr('common.dismiss')}</button>`;
         host.appendChild(notice);
     }
 }
@@ -5712,16 +5707,16 @@ async function attachFiles(project: string): Promise<void> {
 
     try {
         const result = await ipcRenderer.invoke('attach-files', host, project, paths);
-        if (!result.ok) { showError(result.error || 'Could not attach the files.'); return; }
+        if (!result.ok) { showError(result.error || tr('flow.attach.failed')); return; }
 
         // Named, not counted: the agent needs the paths, and so does the person
         // deciding what to say about them.
         const list = result.attached.join(', ');
-        showSuccess(`Attached ${list}`);
+        showSuccess(tr('flow.attach.attached', { files: list }));
 
         if (box) {
             const lead = box.value.trim() ? box.value.replace(/\s*$/, '\n') : '';
-            box.value = `${lead}I've attached ${list} — `;
+            box.value = `${lead}${tr('flow.attach.composeLead', { files: list })}`;
             box.focus();
             // Caret at the end, ready for the sentence saying what to do with it
             // — the only part the person still has to write.
@@ -5735,7 +5730,7 @@ async function attachFiles(project: string): Promise<void> {
 function sendCompose(project: string): void {
     const session = sessionForProject(hostOf(project), project);
     const input = session?.view.querySelector('.tile-compose-input') as HTMLTextAreaElement | null;
-    if (!session || !input) { showError('That session has ended.'); return; }
+    if (!session || !input) { showError(tr('flow.compose.sessionEnded')); return; }
 
     const text = input.value;
     if (!text.trim()) return;
@@ -5774,7 +5769,7 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     const hostId = options.hostId || 'local';
     const workspace = document.getElementById('workspace');
     if (!workspace || !project) {
-        showError(`Nowhere to open this session. Run it yourself: ${options.fallbackHint || ''}`);
+        showError(tr('flow.terminal.nowhereToOpen', { command: options.fallbackHint || '' }));
         return;
     }
 
@@ -5843,12 +5838,12 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
         term.cols, term.rows);
 
     if (!started.ok) {
-        term.writeln('\r\n\x1b[31mCould not start an embedded terminal.\x1b[0m');
+        term.writeln(`\r\n\x1b[31m${tr('flow.terminal.couldNotStart')}\x1b[0m`);
         term.writeln(`\x1b[2m${started.error || ''}\x1b[0m`);
         term.writeln('');
-        term.writeln('Run this yourself instead:');
+        term.writeln(tr('flow.terminal.runYourself'));
         term.writeln(`\x1b[36m  ${options.fallbackHint || `cd ${options.cwd} && ${options.command} ${options.args.join(' ')}`}\x1b[0m`);
-        session.status = 'Embedded terminal unavailable — run the command above.';
+        session.status = tr('flow.terminal.unavailable');
         session.exited = true;
         sessionStatus(session);
         return;
@@ -5897,18 +5892,18 @@ async function loadAiProfiles(): Promise<void> {
 }
 
 function aiProfileLabel(p: AiProfile): string {
-    return p.id === HOST_DEFAULT_PROFILE ? 'Host default' : p.name;
+    return p.id === HOST_DEFAULT_PROFILE ? tr('flow.profiles.hostDefault') : p.name;
 }
 
 // One line saying what a profile will actually run.
 function aiProfileDetail(p: AiProfile, hostAgent?: string): string {
     if (p.id === HOST_DEFAULT_PROFILE) {
         return hostAgent
-            ? `Whatever the project's host is set to — ${hostAgent} there.`
-            : `Whatever \`zeltro ai-set\` says on the project's host.`;
+            ? tr('flow.profiles.hostDefaultDetail', { agent: hostAgent })
+            : tr('flow.profiles.hostDefaultDetailUnknown');
     }
-    const where = p.apiBase ? ` via ${p.apiBase.replace(/^https?:\/\//, '').replace(/\/.*$/, '')}` : '';
-    return `${AI_AGENT_NAMES[p.agent] || p.agent}${p.model ? ` · ${p.model}` : ''}${where}${p.hasKey ? ' · own key' : ''}`;
+    const where = p.apiBase ? ` ${tr('flow.profiles.via', { host: p.apiBase.replace(/^https?:\/\//, '').replace(/\/.*$/, '') })}` : '';
+    return `${AI_AGENT_NAMES[p.agent] || p.agent}${p.model ? ` · ${p.model}` : ''}${where}${p.hasKey ? ` · ${tr('flow.profiles.ownKey')}` : ''}`;
 }
 
 const AI_AGENT_NAMES: Record<string, string> = {
@@ -5945,19 +5940,18 @@ async function profileProblem(profileId: string, hostId: string): Promise<Profil
     if (profileId === HOST_DEFAULT_PROFILE) {
         if (caps.agent) return { message: '' };
         return { message: hostId === 'local'
-            ? 'No AI agent is configured here. Set one under Settings → AI, or pick a profile.'
-            : `No AI agent is configured on ${hostLabel}. Set one under Settings → AI for that host, or pick a profile.` };
+            ? tr('flow.profiles.noAgentHere')
+            : tr('flow.profiles.noAgentOnHost', { host: hostLabel }) };
     }
 
     const profile = aiProfiles.find((p) => p.id === profileId);
-    if (!profile) return { message: 'That profile no longer exists.' };
+    if (!profile) return { message: tr('flow.profiles.gone') };
     if (!caps.overrides) {
-        return { message: `The Zeltro CLI on ${hostLabel} is too old to run a profile per session — it would `
-            + `silently use its own agent instead. Update it (Updates, in the footer), or use Host default.` };
+        return { message: tr('flow.chooser.tooOld', { host: hostLabel }) };
     }
     if (caps.installed && !caps.installed.includes(profile.agent)) {
         return {
-            message: `${AI_AGENT_NAMES[profile.agent] || profile.agent} is not installed on ${hostLabel}.`,
+            message: tr('flow.chooser.notInstalled', { agent: AI_AGENT_NAMES[profile.agent] || profile.agent, host: hostLabel }),
             install: profile.agent
         };
     }
@@ -5976,7 +5970,7 @@ async function installAgentOn(hostId: string, agent: string, outputId: string): 
             'ai-set', ['--install-only', '--agent', agent]);
         hostAiCaps.delete(hostId);
         if (result.code !== 0) {
-            showError(`Could not install ${agent} (exit ${result.code}). See the output.`);
+            showError(tr('flow.agentInstall.failed', { agent, code: result.code }));
             return false;
         }
         return true;
@@ -5996,7 +5990,7 @@ async function showProfileChooser(projectName: string, host: string): Promise<vo
     chosenProfileId = defaultAiProfileId;
 
     const title = document.getElementById('profile-chooser-title');
-    if (title) title.textContent = `Open an AI session — ${projectName}`;
+    if (title) title.textContent = tr('flow.chooser.title', { project: projectName });
     const warning = document.getElementById('profile-chooser-warning');
     if (warning) warning.style.display = 'none';
 
@@ -6020,7 +6014,7 @@ function renderProfileChooser(hostAgent: string): void {
             <span class="profile-choice-main">
                 <span class="profile-choice-name">
                     <strong>${escapeHtml(aiProfileLabel(p))}</strong>
-                    ${p.id === defaultAiProfileId ? '<span class="rec-badge">Default</span>' : ''}
+                    ${p.id === defaultAiProfileId ? `<span class="rec-badge">${tr('common.default')}</span>` : ''}
                 </span>
                 <span class="form-help">${escapeHtml(aiProfileDetail(p, hostAgent))}</span>
             </span>
@@ -6046,7 +6040,7 @@ async function confirmProfileChoice(): Promise<void> {
         if (warning) {
             warning.innerHTML = escapeHtml(problem.message) + (problem.install
                 ? ` <button class="btn btn-secondary btn-small" data-testid="profile-install"
-                        onclick="installFromChooser('${escapeHtml(problem.install)}')">Install it there</button>`
+                        onclick="installFromChooser('${escapeHtml(problem.install)}')">${tr('flow.chooser.installThere')}</button>`
                 : '');
             warning.style.display = 'block';
         }
@@ -6063,7 +6057,7 @@ async function installFromChooser(agent: string): Promise<void> {
     if (ok) {
         const warning = document.getElementById('profile-chooser-warning');
         if (warning) warning.style.display = 'none';
-        showSuccess(`${AI_AGENT_NAMES[agent] || agent} installed. Opening the session.`);
+        showSuccess(tr('flow.chooser.installedOpening', { agent: AI_AGENT_NAMES[agent] || agent }));
         await confirmProfileChoice();
     }
 }
@@ -6097,7 +6091,7 @@ async function startResumeSession(projectName: string, host: string, profileId: 
 
     await openAgentTerminal({
         title: `✨ ${projectName}`,
-        status: 'Resuming the AI session in this project.',
+        status: tr('flow.session.resuming'),
         cwd: projectsDir,
         command: 'zeltro',
         args: ['resume', projectName],
@@ -6121,7 +6115,7 @@ async function openBuildTerminal(projectName: string, idea: string, host: string
 
     await openAgentTerminal({
         title: `🛠️ ${projectName}`,
-        status: 'Session running — type to answer the agent.',
+        status: tr('flow.session.running'),
         cwd: `${projectsDir}/${projectName}`,
         command: 'zeltro',
         args: ['ai', idea],
@@ -6144,9 +6138,9 @@ ipcRenderer.on('pty-exit', (_event: any, payload: { sessionId: string; exitCode:
 
     session.exited = true;
     session.status = payload.exitCode === 0
-        ? 'Session finished.'
-        : `Session exited with code ${payload.exitCode}.`;
-    session.term.writeln(`\r\n\x1b[2m[session ended: ${payload.exitCode}]\x1b[0m`);
+        ? tr('flow.session.finished')
+        : tr('flow.session.exitedWithCode', { code: payload.exitCode });
+    session.term.writeln(`\r\n\x1b[2m${tr('flow.session.endedMarker', { code: payload.exitCode })}\x1b[0m`);
     // The bar is where a background session reports it is done; the row badge
     // follows on the refresh.
     sessionStatus(session);
@@ -6284,7 +6278,7 @@ function deliverBusMessage(message: BusMessage): { delivered: string[]; missing:
         }
     }
     if (delivered.length) {
-        showSuccess(`✉ ${message.from.project} → ${delivered.map((a) => a.slice(0, a.lastIndexOf('@'))).join(', ')}`);
+        showSuccess(tr('flow.bus.delivered', { from: message.from.project, to: delivered.map((a) => a.slice(0, a.lastIndexOf('@'))).join(', ') }));
     }
     return { delivered, missing };
 }
@@ -6354,7 +6348,7 @@ async function showInstallApp(): Promise<void> {
             console.error('Failed to load app catalogue:', result.error);
             const list = document.getElementById('install-app-list');
             if (list) {
-                list.innerHTML = `<p class="app-list-empty">Could not read the app catalogue.<br><small>${escapeHtml(result.error)}</small></p>`;
+                list.innerHTML = `<p class="app-list-empty">${tr('flow.install.catalogError')}<br><small>${escapeHtml(result.error)}</small></p>`;
             }
             return;
         }
@@ -6375,7 +6369,7 @@ function setInstallView(view: 'picker' | 'progress'): void {
     if (submit) submit.style.display = view === 'picker' ? '' : 'none';
     // Going "back" mid-install would hide a running install behind a form.
     if (back) back.style.display = view === 'picker' ? '' : 'none';
-    if (cancel) cancel.textContent = view === 'picker' ? 'Cancel' : 'Close';
+    if (cancel) cancel.textContent = view === 'picker' ? tr('common.cancel') : tr('common.close');
 }
 
 function escapeHtml(value: string): string {
@@ -6402,12 +6396,12 @@ function renderAppCatalog(): void {
 
     if (countLabel) {
         countLabel.textContent = query === ''
-            ? `(${appCatalog.length} apps)`
-            : `(${matches.length} of ${appCatalog.length})`;
+            ? tr('flow.install.appCount', { count: appCatalog.length })
+            : tr('flow.install.matchCount', { shown: matches.length, total: appCatalog.length });
     }
 
     if (matches.length === 0) {
-        list.innerHTML = '<p class="app-list-empty">No apps match that search.</p>';
+        list.innerHTML = `<p class="app-list-empty">${tr('flow.install.noMatches')}</p>`;
         return;
     }
 
@@ -6416,7 +6410,7 @@ function renderAppCatalog(): void {
         // Empty database means the app manages its own storage internally.
         const database = app.database
             ? `<span class="app-db">${escapeHtml(app.database)}</span>`
-            : '<span class="app-db app-db-none">self-contained</span>';
+            : `<span class="app-db app-db-none">${tr('flow.install.selfContained')}</span>`;
         const note = app.note ? `<p class="app-note">${escapeHtml(app.note)}</p>` : '';
 
         return `
@@ -6438,7 +6432,7 @@ function selectApp(slug: string): void {
     const submit = document.getElementById('install-submit-btn') as HTMLButtonElement;
     if (submit) {
         submit.disabled = selectedApp === null;
-        submit.textContent = selectedApp ? `Install ${selectedApp.display}` : 'Install';
+        submit.textContent = selectedApp ? tr('flow.install.installApp', { app: selectedApp.display }) : tr('common.install');
     }
 
     renderAppCatalog();
@@ -6461,7 +6455,7 @@ async function handleInstallApp(): Promise<void> {
     // Installing writes /etc/hosts through setup + up.
     const sudoOk = await ipcRenderer.invoke('ensure-sudo');
     if (!sudoOk) {
-        showError('Could not authenticate for the hosts file change. Run the install from a terminal instead.');
+        showError(tr('flow.install.sudoFailed'));
         return;
     }
 
@@ -6512,21 +6506,20 @@ async function handleInstallApp(): Promise<void> {
             const serving = probe.code >= 200 && probe.code < 400;
 
             if (serving) {
-                showSuccess(`${app.display} installed at ${installedUrl}`);
-                if (title) title.textContent = `${app.display} is installed — http://${target}/`;
+                showSuccess(tr('flow.install.installedAt', { app: app.display, url: installedUrl }));
+                if (title) title.textContent = tr('flow.install.installedTitle', { app: app.display, target });
             } else {
                 showNotification(
-                    `${app.display} installed, but http://${target}/ is not responding yet.`,
+                    tr('flow.install.notResponding', { app: app.display, target }),
                     'warning', 8000);
                 if (title) {
-                    title.textContent = `${app.display} is installed but not responding yet `
-                        + `(HTTP ${probe.code || 'no response'}) — it may still be starting. `
-                        + `Check: zeltro logs ${target}`;
+                    title.textContent = tr('flow.install.notRespondingTitle', {
+                        app: app.display, status: probe.code || tr('flow.install.noResponse'), target });
                 }
             }
         } else {
-            showError(`Install failed (exit ${result.code}). See the output above.`);
-            if (title) title.textContent = `Install of ${app.display} failed (exit ${result.code}).`;
+            showError(tr('flow.install.failed', { code: result.code }));
+            if (title) title.textContent = tr('flow.install.failedTitle', { app: app.display, code: result.code });
         }
 
         loadProjects();
@@ -6534,7 +6527,7 @@ async function handleInstallApp(): Promise<void> {
     } catch (error) {
         installInProgress = false;
         stopInstallClock();
-        showError('Error installing app: ' + (error as Error).message);
+        showError(tr('flow.install.error', { error: (error as Error).message }));
     }
 }
 
@@ -6550,9 +6543,10 @@ function startInstallClock(display: string, target: string): void {
         if (!title) return;
         const secs = Math.floor((Date.now() - started) / 1000);
         const mins = Math.floor(secs / 60);
-        const elapsed = mins > 0 ? `${mins}m ${secs % 60}s` : `${secs}s`;
-        title.textContent =
-            `Installing ${display} as "${target}"… ${elapsed} elapsed. Some apps take several minutes.`;
+        const elapsed = mins > 0
+            ? tr('flow.install.elapsedMinutes', { minutes: mins, seconds: secs % 60 })
+            : tr('flow.install.elapsedSeconds', { seconds: secs });
+        title.textContent = tr('flow.install.installing', { app: display, target, elapsed });
     };
 
     tick();
@@ -6616,32 +6610,32 @@ async function submitCloneProject(): Promise<void> {
     
     // Validate URL
     if (!repoUrl || !repoUrl.trim()) {
-        showFieldError('clone-repo-url', 'Repository URL is required');
+        showFieldError('clone-repo-url', tr('flow.clone.urlRequired'));
         return;
     }
     
     try {
         new URL(repoUrl); // This will throw if invalid URL
     } catch {
-        showFieldError('clone-repo-url', 'Please enter a valid URL');
+        showFieldError('clone-repo-url', tr('flow.clone.invalidUrl'));
         return;
     }
     
     // Validate project name if provided
     if (projectName && projectName.trim()) {
         if (!/^[a-zA-Z0-9_\s-]+$/.test(projectName.trim())) {
-            showFieldError('clone-project-name', 'Project name can only contain letters, numbers, spaces, underscores, and dashes');
+            showFieldError('clone-project-name', tr('flow.validation.nameInvalidChars'));
             return;
         }
         if (projectName.trim().length > 50) {
-            showFieldError('clone-project-name', 'Project name must be 50 characters or less');
+            showFieldError('clone-project-name', tr('flow.validation.nameTooLong'));
             return;
         }
     }
     
     try {
         closeModal();
-        showLoadingOverlay('Cloning Project', `Cloning ${repoUrl}...`);
+        showLoadingOverlay(tr('flow.clone.overlayTitle'), tr('flow.clone.overlayMessage', { repo: repoUrl }));
         
         // Signature is `zeltro clone <mode> <repo> [name]` — the mode positional
         // is required and the command hard-errors without it.
@@ -6659,7 +6653,7 @@ async function submitCloneProject(): Promise<void> {
         
         if (result.code === 0) {
             const finalProjectName = projectName?.trim() || repoUrl.split('/').pop()?.replace('.git', '') || 'cloned-project';
-            showSuccess(`Project "${finalProjectName}" cloned successfully!`);
+            showSuccess(tr('flow.clone.success', { project: finalProjectName }));
             // Clear form
             form.reset();
             // Refresh project list
@@ -6667,11 +6661,11 @@ async function submitCloneProject(): Promise<void> {
                 loadProjects();
             }, 1000);
         } else {
-            showError(`Failed to clone project: ${result.stderr || result.stdout}`);
+            showError(tr('flow.clone.failed', { error: result.stderr || result.stdout }));
         }
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error cloning project: ' + (error as Error).message);
+        showError(tr('flow.clone.error', { error: (error as Error).message }));
     }
 }
 
@@ -6691,16 +6685,16 @@ function closeAllModals(): void {
 // Function to validate project name: only allow alpha, numbers, underscore, space, dash
 function validateProjectName(name: string): { valid: boolean; error?: string } {
     if (!name || name.trim().length === 0) {
-        return { valid: false, error: 'Project name is required' };
+        return { valid: false, error: tr('flow.validation.nameRequired') };
     }
     
     if (name.length > 50) {
-        return { valid: false, error: 'Project name must be 50 characters or less' };
+        return { valid: false, error: tr('flow.validation.nameTooLong') };
     }
     
     const validPattern = /^[a-zA-Z0-9_\s-]+$/;
     if (!validPattern.test(name)) {
-        return { valid: false, error: 'Project name can only contain letters, numbers, spaces, underscores, and dashes' };
+        return { valid: false, error: tr('flow.validation.nameInvalidChars') };
     }
     
     return { valid: true };
@@ -6709,11 +6703,11 @@ function validateProjectName(name: string): { valid: boolean; error?: string } {
 // Function to validate description: anything except double quotes (since it goes in YAML as description: "VALUE")
 function validateDescription(description: string): { valid: boolean; error?: string } {
     if (description.length > 200) {
-        return { valid: false, error: 'Description must be 200 characters or less' };
+        return { valid: false, error: tr('flow.validation.descriptionTooLong') };
     }
     
     if (description.includes('"')) {
-        return { valid: false, error: 'Description cannot contain double quotes (used in YAML formatting)' };
+        return { valid: false, error: tr('flow.validation.descriptionQuotes') };
     }
     
     return { valid: true };
@@ -6730,12 +6724,12 @@ function validateVersion(version: string, framework: string): { valid: boolean; 
     if (framework === 'laravel') {
         // Laravel versions: major.minor.patch (e.g., 11.2.1)
         if (!/^\d+(\.\d+){0,2}$/.test(version)) {
-            return { valid: false, error: 'Laravel version must be in format: major.minor.patch (e.g., 11.2.1)' };
+            return { valid: false, error: tr('flow.validation.laravelVersion') };
         }
     } else if (framework === 'wordpress') {
         // WordPress versions: major.minor or major.minor.patch (e.g., 6.4 or 6.4.2)
         if (!/^\d+\.\d+(\.\d+)?$/.test(version)) {
-            return { valid: false, error: 'WordPress version must be in format: major.minor or major.minor.patch (e.g., 6.4.2)' };
+            return { valid: false, error: tr('flow.validation.wordpressVersion') };
         }
     }
     
@@ -6860,20 +6854,20 @@ async function submitNewProject(): Promise<void> {
     
     // Check project type is selected
     if (!projectType) {
-        showError('Please select a project type');
+        showError(tr('flow.newProject.selectType'));
         return;
     }
     
     // Sanitize the project name for use as container name
     const sanitizedContainerName = sanitizeContainerName(projectName);
     if (!sanitizedContainerName) {
-        showFieldError('project-name', 'Project name must contain at least one valid character');
+        showFieldError('project-name', tr('flow.validation.nameNoValidChars'));
         return;
     }
     
     try {
         closeModal();
-        showLoadingOverlay('Creating Project', `Creating ${projectType} project: ${projectName}...`, true);
+        showLoadingOverlay(tr('flow.newProject.overlayTitle'), tr('flow.newProject.overlayMessage', { framework: projectType, project: projectName }), true);
         
         // Signature is `zeltro new <framework> <name>` — framework is the FIRST
         // positional, not a flag. There is no --framework option, and the
@@ -6928,8 +6922,8 @@ async function submitNewProject(): Promise<void> {
             // Leave the overlay up: the output pane above already holds the real
             // reason, and it is far more use than a toast full of progress bars.
             failLoadingOverlay(
-                'Could not create the project',
-                `zeltro new exited with code ${result.code}. The output above shows why.`
+                tr('flow.newProject.failedTitle'),
+                tr('flow.newProject.failedDetail', { code: result.code })
             );
             return;
         }
@@ -6944,7 +6938,7 @@ async function submitNewProject(): Promise<void> {
                 emoji: projectEmoji
             });
 
-            showSuccess(`Project "${projectName}" created successfully!`);
+            showSuccess(tr('flow.newProject.success', { project: projectName }));
         }
         
         // Refresh project list
@@ -6954,7 +6948,7 @@ async function submitNewProject(): Promise<void> {
         }, 3000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error creating project: ' + (error as Error).message);
+        showError(tr('flow.newProject.error', { error: (error as Error).message }));
     }
 }
 
@@ -6968,7 +6962,7 @@ async function showManageModal(serviceName: string): Promise<void> {
     
     const titleElement = document.getElementById('manage-service-title');
     if (titleElement) {
-        titleElement.textContent = `Manage ${serviceName.charAt(0).toUpperCase() + serviceName.slice(1)}`;
+        titleElement.textContent = tr('flow.stats.manageTitle', { service: serviceName.charAt(0).toUpperCase() + serviceName.slice(1) });
     }
     
     showModal('manage-service-modal');
@@ -6986,7 +6980,7 @@ async function refreshServiceStats(): Promise<void> {
     
     try {
         // Show loading state
-        statsContainer.innerHTML = '<div class="stat-item"><div class="stat-value">...</div><div class="stat-label">Loading</div></div>';
+        statsContainer.innerHTML = `<div class="stat-item"><div class="stat-value">...</div><div class="stat-label">${tr('flow.stats.loading')}</div></div>`;
         
         // Get service statistics
         const result = await ipcRenderer.invoke('get-service-stats', currentServiceName);
@@ -6994,10 +6988,10 @@ async function refreshServiceStats(): Promise<void> {
         if (result.success) {
             renderServiceStats(result.stats);
         } else {
-            statsContainer.innerHTML = `<div class="stat-item"><div class="stat-value">Error</div><div class="stat-label">${result.error}</div></div>`;
+            statsContainer.innerHTML = `<div class="stat-item"><div class="stat-value">${tr('common.error')}</div><div class="stat-label">${result.error}</div></div>`;
         }
     } catch (error) {
-        statsContainer.innerHTML = `<div class="stat-item"><div class="stat-value">Error</div><div class="stat-label">Failed to load stats</div></div>`;
+        statsContainer.innerHTML = `<div class="stat-item"><div class="stat-value">${tr('common.error')}</div><div class="stat-label">${tr('flow.stats.loadFailed')}</div></div>`;
         console.error('Failed to load service stats:', error);
     }
 }
@@ -7010,55 +7004,55 @@ function renderServiceStats(stats: any): void {
     if (currentServiceName === 'redis') {
         statsContainer.innerHTML = `
             <div class="stat-item">
-                <div class="stat-value">${stats.used_memory_human || 'N/A'}</div>
-                <div class="stat-label">Memory Used</div>
+                <div class="stat-value">${stats.used_memory_human || tr('flow.stats.notAvailable')}</div>
+                <div class="stat-label">${tr('flow.stats.memoryUsed')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.total_commands_processed || '0'}</div>
-                <div class="stat-label">Commands Processed</div>
+                <div class="stat-label">${tr('flow.stats.commandsProcessed')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.connected_clients || '0'}</div>
-                <div class="stat-label">Connected Clients</div>
+                <div class="stat-label">${tr('flow.stats.connectedClients')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.keyspace_hits || '0'}</div>
-                <div class="stat-label">Keyspace Hits</div>
+                <div class="stat-label">${tr('flow.stats.keyspaceHits')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.keyspace_misses || '0'}</div>
-                <div class="stat-label">Keyspace Misses</div>
+                <div class="stat-label">${tr('flow.stats.keyspaceMisses')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.total_keys || '0'}</div>
-                <div class="stat-label">Total Keys</div>
+                <div class="stat-label">${tr('flow.stats.totalKeys')}</div>
             </div>
         `;
     } else if (currentServiceName === 'memcached') {
         statsContainer.innerHTML = `
             <div class="stat-item">
-                <div class="stat-value">${stats.bytes || 'N/A'}</div>
-                <div class="stat-label">Memory Used</div>
+                <div class="stat-value">${stats.bytes || tr('flow.stats.notAvailable')}</div>
+                <div class="stat-label">${tr('flow.stats.memoryUsed')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.cmd_get || '0'}</div>
-                <div class="stat-label">GET Commands</div>
+                <div class="stat-label">${tr('flow.stats.getCommands')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.cmd_set || '0'}</div>
-                <div class="stat-label">SET Commands</div>
+                <div class="stat-label">${tr('flow.stats.setCommands')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.curr_connections || '0'}</div>
-                <div class="stat-label">Current Connections</div>
+                <div class="stat-label">${tr('flow.stats.currentConnections')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.get_hits || '0'}</div>
-                <div class="stat-label">Cache Hits</div>
+                <div class="stat-label">${tr('flow.stats.cacheHits')}</div>
             </div>
             <div class="stat-item">
                 <div class="stat-value">${stats.get_misses || '0'}</div>
-                <div class="stat-label">Cache Misses</div>
+                <div class="stat-label">${tr('flow.stats.cacheMisses')}</div>
             </div>
         `;
     }
@@ -7068,26 +7062,26 @@ function renderServiceStats(stats: any): void {
 async function flushServiceData(): Promise<void> {
     if (!currentServiceName) return;
     
-    const confirmed = confirm(`⚠️ Are you sure you want to flush ALL data from ${currentServiceName}?\n\nThis action cannot be undone!`);
+    const confirmed = confirm(tr('flow.stats.confirmFlush', { service: currentServiceName }));
     if (!confirmed) return;
     
     try {
-        showLoadingOverlay('Flushing Data', `Clearing all data from ${currentServiceName}...`);
+        showLoadingOverlay(tr('flow.stats.flushTitle'), tr('flow.stats.flushMessage', { service: currentServiceName }));
         
         const result = await ipcRenderer.invoke('flush-service-data', currentServiceName);
         
         hideLoadingOverlay();
         
         if (result.success) {
-            showSuccess(`${currentServiceName} data flushed successfully!`);
+            showSuccess(tr('flow.stats.flushed', { service: currentServiceName }));
             // Refresh stats to show empty state
             await refreshServiceStats();
         } else {
-            showError(`Failed to flush ${currentServiceName}: ${result.error}`);
+            showError(tr('flow.stats.flushFailed', { service: currentServiceName, error: result.error }));
         }
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error flushing service data: ' + (error as Error).message);
+        showError(tr('flow.stats.flushError', { error: (error as Error).message }));
     }
 }
 
@@ -7114,7 +7108,7 @@ async function confirmRemoveProject(): Promise<void> {
     
     try {
         closeModal();
-        showLoadingOverlay('Removing Project', `Removing ${currentProjectName}...`);
+        showLoadingOverlay(tr('flow.remove.overlayTitle'), tr('flow.remove.overlayMessage', { project: currentProjectName }));
         
         const preserveDatabase = (document.getElementById('preserve-database') as HTMLInputElement)?.checked || false;
         const args = [currentProjectName, '--json-output'];
@@ -7128,9 +7122,9 @@ async function confirmRemoveProject(): Promise<void> {
         hideLoadingOverlay();
         
         if (result.code === 0) {
-            showSuccess(`Project "${currentProjectName}" removed successfully!`);
+            showSuccess(tr('flow.remove.success', { project: currentProjectName }));
         } else {
-            showError(`Failed to remove project: ${result.stderr || result.stdout}`);
+            showError(tr('flow.remove.failed', { error: result.stderr || result.stdout }));
         }
         
         // Refresh project list
@@ -7140,7 +7134,7 @@ async function confirmRemoveProject(): Promise<void> {
         }, 1000);
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error removing project: ' + (error as Error).message);
+        showError(tr('flow.remove.error', { error: (error as Error).message }));
     }
 }
 
@@ -7151,7 +7145,7 @@ function editProject(projectName: string): void {
     // Find the project data
     const parsed = projects.find(p => p.name === projectName);
     if (!parsed) {
-        showError('Project not found');
+        showError(tr('flow.edit.notFound'));
         return;
     }
 
@@ -7194,7 +7188,7 @@ async function submitEditProject(): Promise<void> {
     
     try {
         closeModal();
-        showLoadingOverlay('Updating Project', `Updating ${displayName}...`);
+        showLoadingOverlay(tr('flow.edit.overlayTitle'), tr('flow.edit.overlayMessage', { project: displayName }));
         
         // Update the docker-compose.yaml file directly
         const result = await ipcRenderer.invoke('update-project-metadata', currentProjectName, {
@@ -7216,7 +7210,7 @@ async function submitEditProject(): Promise<void> {
                 edited.emoji = emoji;
             }
 
-            showSuccess(`Project "${displayName}" updated successfully!`);
+            showSuccess(tr('flow.edit.success', { project: displayName }));
             renderProjects();
             renderFilterBar();   // counts derive from the project list
 
@@ -7225,11 +7219,11 @@ async function submitEditProject(): Promise<void> {
                 loadProjects();
             }, 1000);
         } else {
-            showError(`Failed to update project: ${result.error}`);
+            showError(tr('flow.edit.failed', { error: result.error }));
         }
     } catch (error) {
         hideLoadingOverlay();
-        showError('Error updating project: ' + (error as Error).message);
+        showError(tr('flow.edit.error', { error: (error as Error).message }));
     }
 }
 
@@ -7529,13 +7523,13 @@ function renderUpdateBanner(): void {
         bar.style.display = 'none';
         return;
     }
-    const names = behind.map((r) => `${r.label} (${r.behind} behind)`).join(', ');
+    const names = behind.map((r) => tr('flow.updates.behindShort', { label: r.label, count: r.behind })).join(', ');
     bar.style.display = '';
     bar.innerHTML = `
-        <span>Update available — ${escapeHtml(names)}</span>
-        <button class="btn btn-primary btn-small" onclick="showUpdates()">Review</button>
+        <span>${tr('flow.updates.available', { names: escapeHtml(names) })}</span>
+        <button class="btn btn-primary btn-small" onclick="showUpdates()">${tr('flow.updates.review')}</button>
         <button class="btn btn-secondary btn-small" data-testid="update-banner-dismiss"
-                onclick="dismissUpdateBanner()">Dismiss</button>`;
+                onclick="dismissUpdateBanner()">${tr('common.dismiss')}</button>`;
 }
 
 // Checked once at startup, in the background. A network call on the critical
@@ -7562,7 +7556,7 @@ function renderUpdates(): void {
     if (!host) return;
 
     if (updateStatus.length === 0) {
-        host.innerHTML = `<p class="app-list-empty">No Zeltro checkouts found to update.</p>`;
+        host.innerHTML = `<p class="app-list-empty">${tr('flow.updates.noCheckouts')}</p>`;
         return;
     }
 
@@ -7570,9 +7564,9 @@ function renderUpdates(): void {
         let state: string;
         let cls: string;
         if (r.error)            { state = r.error; cls = 'bad'; }
-        else if (r.behind > 0)  { state = `${r.behind} commit${r.behind === 1 ? '' : 's'} behind`; cls = 'bad'; }
-        else if (r.ahead > 0)   { state = `${r.ahead} ahead — nothing to pull`; cls = 'ok'; }
-        else                    { state = 'up to date'; cls = 'ok'; }
+        else if (r.behind > 0)  { state = tr('flow.updates.commitsBehind', { count: r.behind }); cls = 'bad'; }
+        else if (r.ahead > 0)   { state = tr('flow.updates.ahead', { count: r.ahead }); cls = 'ok'; }
+        else                    { state = tr('flow.updates.upToDate'); cls = 'ok'; }
 
         return `
         <div class="update-row" data-testid="update-${escapeHtml(r.id)}">
@@ -7581,10 +7575,10 @@ function renderUpdates(): void {
                 <span class="update-branch">${escapeHtml(r.branch)} @ ${escapeHtml(r.local || '?')}</span>
             </div>
             <p class="ssh-status ${cls}" data-testid="update-state-${escapeHtml(r.id)}">${escapeHtml(state)}</p>
-            ${r.dirty ? `<p class="settings-note">Uncommitted changes — commit or stash before updating.</p>` : ''}
+            ${r.dirty ? `<p class="settings-note">${tr('flow.updates.dirty')}</p>` : ''}
             ${r.behind > 0 && !r.dirty
                 ? `<button class="btn btn-primary btn-small" data-testid="update-run-${escapeHtml(r.id)}"
-                           onclick="runUpdate('${escapeHtml(r.id)}')">Update</button>`
+                           onclick="runUpdate('${escapeHtml(r.id)}')">${tr('common.update')}</button>`
                 : ''}
         </div>`;
     }).join('');
@@ -7593,18 +7587,18 @@ function renderUpdates(): void {
 async function showUpdates(): Promise<void> {
     showModal('updates-modal');
     const host = document.getElementById('updates-list');
-    if (host) host.innerHTML = `<p class="app-list-empty">Checking…</p>`;
+    if (host) host.innerHTML = `<p class="app-list-empty">${tr('flow.updates.checking')}</p>`;
     await checkUpdatesInBackground();
     renderUpdates();
 }
 
 async function runUpdate(repoId: string): Promise<void> {
     const row = document.querySelector(`[data-testid="update-state-${repoId}"]`);
-    if (row) { row.textContent = 'Updating…'; row.className = 'ssh-status testing'; }
+    if (row) { row.textContent = tr('flow.updates.updating'); row.className = 'ssh-status testing'; }
 
     const result = await ipcRenderer.invoke('update-repo', repoId);
     if (result.ok) {
-        showSuccess(`${result.detail} Restart Zeltro to use it.`);
+        showSuccess(tr('flow.updates.restartToUse', { detail: result.detail }));
     } else {
         // A refusal or a conflict is shown as-is. Summarising git's own message
         // loses the part that says which file, which is the part that matters.
@@ -7613,6 +7607,14 @@ async function runUpdate(repoId: string): Promise<void> {
     await checkUpdatesInBackground();
     renderUpdates();
 }
+
+// Parts of this region that are built by code and kept, so a language change
+// redraws them rather than leaving the old language on screen.
+i18nRerenders.push(
+    () => renderGithubStatus(), () => refreshMicButtons(), () => renderUpdateBanner(),
+    () => { if (document.getElementById('updates-modal')?.classList.contains('show') && updateStatus.length) renderUpdates(); },
+    () => { if (document.getElementById('install-app-modal')?.classList.contains('show') && appCatalog.length) renderAppCatalog(); }
+);
 
 function showAboutModal(): void {
     const modal = document.getElementById('about-modal');
