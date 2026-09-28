@@ -786,9 +786,6 @@
   "wsl.card.restartNow": "Redémarrer maintenant",
   "wsl.empty.body": "Zeltro peut tourner sur ce PC dans WSL2, ou sur une autre machine accessible en SSH.",
   "wsl.setup.title": "Configurer Zeltro sur ce PC",
-  "wsl.setup.intro": "Zeltro tourne dans Ubuntu sous WSL2, un vrai Linux intégré à Windows. La configuration télécharge environ 1,5 Go, prend 10 à 20 minutes et nécessite un redémarrage. Windows demandera l'autorisation d'administrateur.",
-  "wsl.setup.gitName": "Nom Git",
-  "wsl.setup.gitEmail": "E-mail Git",
   "wsl.setup.start": "Lancer la configuration",
   "wsl.setup.running": "Configuration…",
   "wsl.setup.retry": "Réessayer",
@@ -822,5 +819,13 @@
   "page.donate.commercial": "Vous utilisez Zeltro dans une entreprise ou pour un travail rémunéré ? Il faut alors une licence commerciale : 49 $ US par entreprise et par an.",
   "page.donate.commercialBuy": "Obtenir une licence commerciale",
   "page.footer.license": "Licence",
-  "page.footer.commercial": "Usage commercial"
+  "page.footer.commercial": "Usage commercial",
+  "wsl.setup.remoteInstead": "Utiliser un hôte distant",
+  "page.settings.github.identityTitle": "Identité Git",
+  "page.settings.github.identityHelp": "Le nom et l'e-mail des commits faits sur cet hôte.",
+  "page.settings.github.identityName": "Nom",
+  "page.settings.github.identityEmail": "E-mail",
+  "page.settings.github.identitySaved": "Enregistré.",
+  "page.settings.github.identityFailed": "Impossible d'enregistrer : {detail}",
+  "sys.git.nothingToSave": "Saisissez un nom ou un e-mail à enregistrer."
 }

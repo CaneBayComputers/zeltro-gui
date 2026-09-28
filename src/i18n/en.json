@@ -770,9 +770,6 @@
   "wsl.card.restartNow": "Restart now",
   "wsl.empty.body": "Zeltro can run on this PC inside WSL2, or on another machine you reach over SSH.",
   "wsl.setup.title": "Set up Zeltro on this PC",
-  "wsl.setup.intro": "Zeltro runs in Ubuntu under WSL2, a real Linux built into Windows. Setup downloads about 1.5 GB, takes 10 to 20 minutes, and needs one restart. Windows will ask for administrator permission.",
-  "wsl.setup.gitName": "Git name",
-  "wsl.setup.gitEmail": "Git email",
   "wsl.setup.start": "Start setup",
   "wsl.setup.running": "Setting up…",
   "wsl.setup.retry": "Try again",
@@ -806,5 +803,13 @@
   "page.donate.commercial": "Using Zeltro in a business, or for paid work? That needs a commercial license: US$49 per business per year.",
   "page.donate.commercialBuy": "Get a commercial license",
   "page.footer.license": "License",
-  "page.footer.commercial": "Commercial use"
+  "page.footer.commercial": "Commercial use",
+  "wsl.setup.remoteInstead": "Use a remote host instead",
+  "page.settings.github.identityTitle": "Git identity",
+  "page.settings.github.identityHelp": "The name and email on commits made on this host.",
+  "page.settings.github.identityName": "Name",
+  "page.settings.github.identityEmail": "Email",
+  "page.settings.github.identitySaved": "Saved.",
+  "page.settings.github.identityFailed": "Could not save: {detail}",
+  "sys.git.nothingToSave": "Enter a name or an email to save."
 }

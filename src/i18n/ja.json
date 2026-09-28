@@ -754,9 +754,6 @@
   "wsl.card.restartNow": "今すぐ再起動",
   "wsl.empty.body": "Zeltro はこの PC の WSL2 内でも、SSH で接続する別のマシンでも実行できます。",
   "wsl.setup.title": "この PC に Zeltro をセットアップ",
-  "wsl.setup.intro": "Zeltro は WSL2 上の Ubuntu で動きます。WSL2 は Windows に組み込まれた本物の Linux です。セットアップでは約 1.5 GB をダウンロードし、10〜20 分かかり、再起動が 1 回必要です。Windows が管理者の許可を求めます。",
-  "wsl.setup.gitName": "Git の名前",
-  "wsl.setup.gitEmail": "Git のメールアドレス",
   "wsl.setup.start": "セットアップを開始",
   "wsl.setup.running": "セットアップ中…",
   "wsl.setup.retry": "もう一度試す",
@@ -790,5 +787,13 @@
   "page.donate.commercial": "企業で、または有償の仕事で Zeltro を使っていますか？その場合は商用ライセンスが必要です：1 社あたり年間 49 米ドル。",
   "page.donate.commercialBuy": "商用ライセンスを入手",
   "page.footer.license": "ライセンス",
-  "page.footer.commercial": "商用利用"
+  "page.footer.commercial": "商用利用",
+  "wsl.setup.remoteInstead": "代わりにリモートホストを使う",
+  "page.settings.github.identityTitle": "Git の ID",
+  "page.settings.github.identityHelp": "このホストで行うコミットに使う名前とメールアドレス。",
+  "page.settings.github.identityName": "名前",
+  "page.settings.github.identityEmail": "メールアドレス",
+  "page.settings.github.identitySaved": "保存しました。",
+  "page.settings.github.identityFailed": "保存できませんでした: {detail}",
+  "sys.git.nothingToSave": "保存する名前かメールアドレスを入力してください。"
 }

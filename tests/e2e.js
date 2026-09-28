@@ -3560,7 +3560,42 @@ async function run() {
       check('a Windows build too old for WSL2 is refused before anything changes',
         /1903/.test(msg || '') && await win.getAttribute(t('wsl-step-features'), 'data-status') === 'pending', msg || '');
       await screenshot(win, '31-wsl-setup-refused');
+      check('the setup window asks nothing first, and offers a remote host instead',
+        await win.locator('#wsl-setup-modal input').count() === 0
+        && await win.locator('#wsl-setup-modal .stage-intro').count() === 0
+        && await win.locator(t('wsl-remote-instead')).count() === 1);
       await win.evaluate(() => window.closeAllModals());
+
+      // With nowhere to run a project (no WSL, no remote host), setup opens by
+      // itself at launch: every first run on Windows. Here "local" is a host,
+      // so the list is emptied for the check and restored after.
+      await win.evaluate(async () => { dashboardHosts = []; wslPhase = 'idle'; wslSteps = {}; wslMessage = ''; await maybeResumeWslSetup(); });
+      await win.waitForTimeout(500);
+      check('setup opens by itself when there is nowhere to run a project',
+        await win.isVisible('#wsl-setup-modal.show'));
+      await win.evaluate(async () => { closeAllModals(); await refreshDashboardHosts(); });
+      await win.evaluate(async () => { await maybeResumeWslSetup(); });
+      await win.waitForTimeout(300);
+      check('and stays closed once there is somewhere to run one',
+        !(await win.isVisible('#wsl-setup-modal.show')));
+
+      // Git identity moved out of setup, into Settings → GitHub, per host. Read
+      // for real; never written, since this is the machine's own git config.
+      {
+        const own = (k) => { try { return require('child_process').execSync(`git config --global ${k}`).toString().trim(); } catch { return ''; } };
+        const id = await ipcW('get-git-identity', 'local');
+        check('Settings reads a host\'s git identity', id.ok && id.name === own('user.name') && id.email === own('user.email'),
+          JSON.stringify(id));
+        const empty = await ipcW('set-git-identity', 'local', ' ', '');
+        check('an empty git identity is refused rather than written', empty.ok === false && !!empty.detail);
+        await win.evaluate(() => window.showSettings('github'));
+        await win.waitForSelector(t('git-identity-name'), { state: 'visible', timeout: 8000 });
+        await win.waitForTimeout(800);
+        check('the GitHub tab shows the host\'s git identity',
+          (await win.inputValue(t('git-identity-name'))) === own('user.name'));
+        await screenshot(win, '32-git-identity');
+        await win.evaluate(() => window.closeAllModals());
+      }
       check('WSL is dropped from the hosts once forgotten',
         !(await win.evaluate(() => window.__dashboardHosts())).some((h) => h.id === 'wsl'));
     }

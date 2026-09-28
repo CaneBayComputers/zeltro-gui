@@ -770,9 +770,6 @@
   "wsl.card.restartNow": "Abhi restart karein",
   "wsl.empty.body": "Zeltro is PC par WSL2 ke andar chal sakta hai, ya kisi doosri machine par jise aap SSH se access karte hain.",
   "wsl.setup.title": "Is PC par Zeltro set up karein",
-  "wsl.setup.intro": "Zeltro WSL2 ke andar Ubuntu mein chalta hai, jo Windows mein built-in asli Linux hai. Setup lagbhag 1.5 GB download karta hai, 10 se 20 minute leta hai, aur ek restart chahiye. Windows administrator permission maangega.",
-  "wsl.setup.gitName": "Git name",
-  "wsl.setup.gitEmail": "Git email",
   "wsl.setup.start": "Setup shuru karein",
   "wsl.setup.running": "Setup ho raha hai…",
   "wsl.setup.retry": "Phir se try karein",
@@ -806,5 +803,13 @@
   "page.donate.commercial": "Zeltro kisi business mein ya paid kaam ke liye use kar rahe hain? Uske liye commercial license chahiye: US$49 per business per saal.",
   "page.donate.commercialBuy": "Commercial license lein",
   "page.footer.license": "License",
-  "page.footer.commercial": "Commercial use"
+  "page.footer.commercial": "Commercial use",
+  "wsl.setup.remoteInstead": "Iske bajaye remote host use karein",
+  "page.settings.github.identityTitle": "Git identity",
+  "page.settings.github.identityHelp": "Is host par kiye gaye commits par jo naam aur email aata hai.",
+  "page.settings.github.identityName": "Naam",
+  "page.settings.github.identityEmail": "Email",
+  "page.settings.github.identitySaved": "Save ho gaya.",
+  "page.settings.github.identityFailed": "Save nahi ho paya: {detail}",
+  "sys.git.nothingToSave": "Save karne ke liye naam ya email daaliye."
 }

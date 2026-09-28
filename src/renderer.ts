@@ -3655,8 +3655,6 @@ interface WslStatus {
     rebooted: boolean;
     running: boolean;
     distro: string;
-    gitName: string;
-    gitEmail: string;
 }
 
 // The host id main.ts gives Zeltro in WSL (wsl.ts WSL_HOST_ID).
@@ -3726,8 +3724,8 @@ function renderWslSetup(): void {
         }).join('');
     }
 
-    const form = document.getElementById('wsl-setup-form');
-    if (form) form.style.display = wslPhase === 'idle' || wslPhase === 'failed' ? '' : 'none';
+    const remote = document.getElementById('wsl-remote-instead');
+    if (remote) remote.style.display = wslPhase === 'idle' || wslPhase === 'failed' ? '' : 'none';
     const message = document.getElementById('wsl-setup-message');
     if (message) {
         message.style.display = wslMessage ? '' : 'none';
@@ -3747,10 +3745,6 @@ function renderWslSetup(): void {
 
 async function showWslSetup(): Promise<void> {
     const s = await loadWslStatus();
-    const name = document.getElementById('wsl-git-name') as HTMLInputElement | null;
-    const email = document.getElementById('wsl-git-email') as HTMLInputElement | null;
-    if (name && !name.value) name.value = s.gitName || '';
-    if (email && !email.value) email.value = s.gitEmail || '';
     if (s.running) wslPhase = 'running';
     renderWslSetup();
     showModal('wsl-setup-modal');
@@ -3765,9 +3759,7 @@ async function startWslSetup(): Promise<void> {
     if (log) log.textContent = '';
     renderWslSetup();
 
-    const name = (document.getElementById('wsl-git-name') as HTMLInputElement | null)?.value || '';
-    const email = (document.getElementById('wsl-git-email') as HTMLInputElement | null)?.value || '';
-    const result = await ipcRenderer.invoke('wsl-setup-run', { gitName: name, gitEmail: email });
+    const result = await ipcRenderer.invoke('wsl-setup-run', {});
 
     if (result.ok) {
         wslPhase = 'done';
@@ -3799,12 +3791,19 @@ async function forgetWsl(): Promise<void> {
     await loadProjects();
 }
 
-// Setup that stopped for a restart carries on by itself at the next launch.
+// At launch. Setup that stopped for a restart carries on by itself; and a PC
+// with nowhere to run a project — no WSL yet, no remote host — opens setup
+// straight away, since that is the one thing to do there. Which is every
+// first run on Windows.
 async function maybeResumeWslSetup(): Promise<void> {
     const s = await loadWslStatus();
-    if (!s.supported || s.host || !s.pendingReboot || !s.rebooted || s.running) return;
-    await showWslSetup();
-    await startWslSetup();
+    if (!s.supported || s.host || s.running) return;
+    if (s.pendingReboot && s.rebooted) {
+        await showWslSetup();
+        await startWslSetup();
+    } else if (!s.pendingReboot && dashboardHosts.length === 0) {
+        await showWslSetup();
+    }
 }
 
 ipcRenderer.on('wsl-setup-event', (_event: any, ev: { type: string; step?: string; status?: string; detail?: string; text?: string }) => {
@@ -5247,8 +5246,33 @@ function setGithubHost(hostId: string): void {
 async function loadGithubStatus(): Promise<void> {
     const el = document.getElementById('github-status');
     if (el) el.innerHTML = `<p class="ssh-status testing">${tr('flow.github.checking')}</p>`;
+    void loadGitIdentity();
     githubStatus = await ipcRenderer.invoke('get-github-status', githubHost);
     renderGithubStatus();
+}
+
+// The host's own git identity: `git config --global` there, the same thing
+// `zeltro configure --git-name/--git-email` sets.
+async function loadGitIdentity(): Promise<void> {
+    const name = document.getElementById('git-identity-name') as HTMLInputElement | null;
+    const email = document.getElementById('git-identity-email') as HTMLInputElement | null;
+    const status = document.getElementById('git-identity-status');
+    if (status) { status.textContent = ''; status.className = 'ssh-status'; }
+    const id = await ipcRenderer.invoke('get-git-identity', githubHost);
+    if (name) name.value = id.name || '';
+    if (email) email.value = id.email || '';
+}
+
+async function saveGitIdentity(): Promise<void> {
+    const name = (document.getElementById('git-identity-name') as HTMLInputElement | null)?.value || '';
+    const email = (document.getElementById('git-identity-email') as HTMLInputElement | null)?.value || '';
+    const status = document.getElementById('git-identity-status');
+    const result = await ipcRenderer.invoke('set-git-identity', githubHost, name, email);
+    if (status) {
+        status.textContent = result.ok ? tr('page.settings.github.identitySaved')
+            : tr('page.settings.github.identityFailed', { detail: result.detail || '' });
+        status.className = `ssh-status ${result.ok ? 'ok' : 'bad'}`;
+    }
 }
 
 function renderGithubHosts(): void {

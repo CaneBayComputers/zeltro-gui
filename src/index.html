@@ -581,6 +581,28 @@
                         <span class="form-help" data-i18n="page.settings.github.hostHelp">Repositories are created by the machine that runs the project.</span>
                     </div>
                     <div id="github-status" data-testid="github-status"></div>
+
+                    <!-- What `zeltro configure --git-name/--git-email` sets: the
+                         host's global git identity, on commits made there. -->
+                    <div class="git-identity" data-testid="git-identity">
+                        <h4 data-i18n="page.settings.github.identityTitle">Git identity</h4>
+                        <span class="form-help" data-i18n="page.settings.github.identityHelp">The name and email on commits made on this host.</span>
+                        <div class="ssh-row">
+                            <div class="form-group">
+                                <label for="git-identity-name" data-i18n="page.settings.github.identityName">Name</label>
+                                <input type="text" id="git-identity-name" data-testid="git-identity-name" autocomplete="off">
+                            </div>
+                            <div class="form-group">
+                                <label for="git-identity-email" data-i18n="page.settings.github.identityEmail">Email</label>
+                                <input type="email" id="git-identity-email" data-testid="git-identity-email" autocomplete="off">
+                            </div>
+                        </div>
+                        <div class="ssh-actions">
+                            <button class="btn btn-secondary btn-small" data-testid="git-identity-save"
+                                    onclick="saveGitIdentity()" data-i18n="common.save">Save</button>
+                            <span id="git-identity-status" class="ssh-status" data-testid="git-identity-status"></span>
+                        </div>
+                    </div>
                 </div>
 
                 
@@ -855,17 +877,6 @@
                     <button class="modal-close" onclick="closeModal()">&times;</button>
                 </div>
                 <div class="modal-body">
-                    <p class="stage-intro" data-i18n="wsl.setup.intro">Zeltro runs in Ubuntu under WSL2, a real Linux built into Windows. Setup downloads about 1.5 GB, takes 10 to 20 minutes, and needs one restart. Windows will ask for administrator permission.</p>
-                    <div id="wsl-setup-form">
-                        <div class="form-group">
-                            <label for="wsl-git-name"><span data-i18n="wsl.setup.gitName">Git name</span> <span class="form-help" data-i18n="common.optional">(optional)</span></label>
-                            <input type="text" id="wsl-git-name" data-testid="wsl-git-name" autocomplete="off">
-                        </div>
-                        <div class="form-group">
-                            <label for="wsl-git-email"><span data-i18n="wsl.setup.gitEmail">Git email</span> <span class="form-help" data-i18n="common.optional">(optional)</span></label>
-                            <input type="email" id="wsl-git-email" data-testid="wsl-git-email" autocomplete="off">
-                        </div>
-                    </div>
                     <ol id="wsl-setup-steps" class="wsl-steps" data-testid="wsl-setup-steps"></ol>
                     <div id="wsl-setup-message" class="agent-warning" data-testid="wsl-setup-message" style="display: none;"></div>
                     <details class="wsl-log">
@@ -876,6 +887,8 @@
                 <div class="form-actions">
                     <button class="btn btn-secondary" data-testid="wsl-setup-close"
                             onclick="closeModal()" data-i18n="common.close">Close</button>
+                    <button class="btn btn-secondary" id="wsl-remote-instead" data-testid="wsl-remote-instead"
+                            onclick="closeModal(); showSettings('hosts')" data-i18n="wsl.setup.remoteInstead">Use a remote host instead</button>
                     <button class="btn btn-secondary" id="wsl-restart-btn" data-testid="wsl-restart"
                             onclick="restartForWsl()" style="display: none;" data-i18n="wsl.card.restartNow">Restart now</button>
                     <button class="btn btn-primary" id="wsl-setup-start" data-testid="wsl-setup-start"
