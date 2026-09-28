@@ -104,6 +104,8 @@ async function confirmFirstLanguage(): Promise<void> {
     const sel = document.getElementById('first-language') as HTMLSelectElement | null;
     await setUiLanguage(sel?.value || i18nState.suggested);
     closeModal();
+    // Language first, so the terms that follow are in it.
+    await maybeAskTerms();
 }
 
 // Preview as the list is browsed: choosing a language you cannot read the
@@ -249,7 +251,7 @@ document.addEventListener('DOMContentLoaded', (): void => {
         setTimeout(() => {
             hideInitialLoading();
             maybeAskLanguage();
-            if (i18nState.chosen) void maybeResumeWslSetup();
+            if (i18nState.chosen) void maybeAskTerms();
         }, 1000);
     }).catch((error) => {
         console.error('Failed to initialize app:', error);
@@ -3415,9 +3417,6 @@ let cliCaps: { qwen: boolean; clearableEndpoint: boolean; unattended: boolean } 
 // `showAiSettings()` is kept as an alias rather than removed — it is referenced
 // from the first-run prompt and from tests, and there is no reason to break
 // those to rename a button.
-function showDonateModal(): void {
-    showModal('donate-modal');
-}
 
 // ---------------------------------------------------------------------------
 // SSH host profiles
@@ -3810,6 +3809,9 @@ async function maybeResumeWslSetup(): Promise<void> {
 ipcRenderer.on('wsl-setup-event', (_event: any, ev: { type: string; step?: string; status?: string; detail?: string; text?: string }) => {
     if (ev.type === 'step' && ev.step) {
         wslSteps[ev.step] = { status: ev.status || 'running', detail: ev.detail || '' };
+        if (ev.status === 'done' || ev.status === 'failed' || ev.status === 'skipped') {
+            track('wsl_setup', { step: ev.step, result: ev.status });
+        }
         renderWslSetup();
     } else if (ev.type === 'log' && ev.text) {
         const log = document.getElementById('wsl-setup-log');
@@ -3964,7 +3966,7 @@ async function testSshProfile(index: number): Promise<void> {
     renderSshProfiles();
 }
 
-async function showSettings(tab: 'general' | 'appearance' | 'services' | 'hosts' | 'ai' | 'github' = 'appearance'): Promise<void> {
+async function showSettings(tab: 'general' | 'appearance' | 'services' | 'hosts' | 'ai' | 'github' | 'license' = 'appearance'): Promise<void> {
     renderThemePicker();
     await loadSshProfiles();
     renderSshCredentials();
@@ -4026,6 +4028,7 @@ function switchSettingsTab(tab: string): void {
         el.style.display = el.dataset.settingsPanel === tab ? 'block' : 'none';
     });
     if (tab === 'services') void refreshServicesPanel();
+    if (tab === 'license') void refreshLicense();
     syncSettingsFooter();
 }
 
@@ -4885,6 +4888,7 @@ async function handleCreateFromChoice(): Promise<void> {
             if (title) title.textContent = tr('panel.createAi.createFailedTitle', { name: sanitized, code: result.code });
             return;
         }
+        track('project_created', { method: 'ai', [args[0] === 'install' ? 'app' : 'framework']: String(args[1] || '') });
 
         loadProjects();
         loadServices();
@@ -6075,6 +6079,13 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     const started = await ipcRenderer.invoke('pty-start-on', hostId,
         id, options.cwd, options.command, options.args, options.profileId || '',
         term.cols, term.rows);
+    if (started.ok) {
+        const profile = aiProfiles.find((p) => p.id === options.profileId);
+        track('ai_session_opened', {
+            agent: profile?.agent || hostAiCaps.get(hostId)?.agent || '',
+            host_kind: hostId === 'local' ? 'local' : hostId === WSL_HOST ? 'wsl' : 'ssh'
+        });
+    }
 
     if (!started.ok) {
         term.writeln(`\r\n\x1b[31m${tr('flow.terminal.couldNotStart')}\x1b[0m`);
@@ -6739,6 +6750,7 @@ async function handleInstallApp(): Promise<void> {
         reconcileInstallOutput(result);
 
         if (result.code === 0) {
+            track('project_created', { method: 'app', app: app.slug });
             // Exit 0 is not "it works". `zeltro install` exits 0 after its
             // readiness retries are exhausted, printing "returned HTTP 000 — it
             // may still be initializing". Reporting that as success gave a green
@@ -6920,14 +6932,14 @@ async function submitCloneProject(): Promise<void> {
 // Closes the TOP modal only. Closing all of them meant the stats window's own
 // Close button also shut the Settings window it was opened from.
 function closeModal(): void {
-    const open = [...document.querySelectorAll<HTMLElement>('.modal.show')];
+    const open = [...document.querySelectorAll<HTMLElement>('.modal.show')].filter((m) => m.id !== 'terms-modal');
     if (open.length === 0) return;
     const z = (el: HTMLElement) => Number(el.style.zIndex) || 1000;
     open.reduce((top, el) => (z(el) >= z(top) ? el : top)).classList.remove('show');
 }
 
 function closeAllModals(): void {
-    document.querySelectorAll('.modal.show').forEach((m) => m.classList.remove('show'));
+    document.querySelectorAll('.modal.show').forEach((m) => { if (m.id !== 'terms-modal') m.classList.remove('show'); });
 }
 
 // Function to validate project name: only allow alpha, numbers, underscore, space, dash
@@ -7175,6 +7187,7 @@ async function submitNewProject(): Promise<void> {
             );
             return;
         }
+        track('project_created', { method: 'framework', framework: String(cleanArgs[0] || '') });
 
         hideLoadingOverlay();
 
@@ -7486,7 +7499,6 @@ async function submitEditProject(): Promise<void> {
 };
 (window as any).showAiSettings = showAiSettings;
 (window as any).showSettings = showSettings;
-(window as any).showDonateModal = showDonateModal;
 (window as any).setRunFilter = setRunFilter;
 (window as any).setHostFilter = setHostFilter;
 (window as any).__hostFilter = () => hostFilter;
@@ -8095,10 +8107,17 @@ interface GuiDialogSpec {
 
 let guiDialogChain: Promise<unknown> = Promise.resolve();
 
-function guiDialog(spec: GuiDialogSpec): Promise<{ value: string; input: string } | null> {
-    const run = () => new Promise<{ value: string; input: string } | null>((resolve) => {
+// An agent can withdraw a request it stopped waiting for. Its dialog closes
+// (or never opens, if still queued), and no reply is written.
+const WITHDRAWN = { withdrawn: true } as const;
+const withdrawnRequests = new Set<string>();
+const openDialogCancels = new Map<string, () => void>();
+
+function guiDialog(spec: GuiDialogSpec, requestId = ''): Promise<{ value: string; input: string } | null | typeof WITHDRAWN> {
+    const run = () => new Promise<{ value: string; input: string } | null | typeof WITHDRAWN>((resolve) => {
         const modal = document.getElementById('gui-dialog-modal');
         if (!modal) { resolve(null); return; }
+        if (requestId && withdrawnRequests.delete(requestId)) { resolve(WITHDRAWN); return; }
         const set = (id: string, text: string) => {
             const el = document.getElementById(id);
             if (el) { el.textContent = text; el.style.display = text ? '' : 'none'; }
@@ -8113,14 +8132,16 @@ function guiDialog(spec: GuiDialogSpec): Promise<{ value: string; input: string 
         if (input) input.value = '';
 
         let done = false;
-        const finish = (answer: { value: string; input: string } | null) => {
+        const finish = (answer: { value: string; input: string } | null | typeof WITHDRAWN) => {
             if (done) return;
             done = true;
+            if (requestId) openDialogCancels.delete(requestId);
             observer.disconnect();
             modal.classList.remove('show');
             if (input) input.value = '';
             resolve(answer);
         };
+        if (requestId) openDialogCancels.set(requestId, () => finish(WITHDRAWN));
         // Closed any other way (Escape, a stray closeModal) counts as dismissed,
         // so the agent is answered rather than left to time out.
         const observer = new MutationObserver(() => { if (!modal.classList.contains('show')) finish(null); });
@@ -8240,6 +8261,8 @@ const SETTINGS_TABS: Record<string, 'general' | 'appearance' | 'services' | 'hos
 };
 
 async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> {
+    // Hook events are counted by nobody: they fire every turn.
+    if (req.action !== 'event') track('gui_action', { action: req.action });
     const src = guiSource(hostId, req);
     const a = req.args || {};
     const refuse = (error: string) => guiReply(hostId, req.id, 'refused', { error });
@@ -8268,7 +8291,8 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
                     { label: tr('common.dismiss'), value: '' },
                     ...options.map((o: string) => ({ label: o, value: o, primary: o === a.default }))
                 ]
-            });
+            }, req.id);
+            if (choice && 'withdrawn' in choice) return;
             await (choice && choice.value
                 ? guiReply(hostId, req.id, 'ok', { result: { answer: choice.value } })
                 : guiReply(hostId, req.id, 'declined'));
@@ -8284,7 +8308,8 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
                 reason: a.reason ? String(a.reason) : '',
                 input: { label: name },
                 buttons: [{ label: tr('common.cancel'), value: '' }, { label: tr('common.save'), value: 'save', primary: true }]
-            });
+            }, req.id);
+            if (answer && 'withdrawn' in answer) return;
             await (answer && answer.value === 'save' && answer.input
                 ? guiReply(hostId, req.id, 'ok', { result: { value: answer.input } })
                 : guiReply(hostId, req.id, 'declined'));
@@ -8311,7 +8336,8 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
                 const ok = await guiDialog({
                     project: src.project, text: tr('flow.gui.openAsk', { url }),
                     buttons: [{ label: tr('common.cancel'), value: '' }, { label: tr('flow.gui.open'), value: 'open', primary: true }]
-                });
+                }, req.id);
+                if (ok && 'withdrawn' in ok) return;
                 if (!ok || ok.value !== 'open') { await guiReply(hostId, req.id, 'declined'); return; }
             }
             openUrl(url);
@@ -8325,6 +8351,12 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
             await refuse(`This Zeltro app does not support "${req.action}". Update the app, or do it another way.`);
     }
 }
+
+ipcRenderer.on('gui-cancel', (_event: any, payload: { hostId: string; id: string }) => {
+    const close = openDialogCancels.get(payload.id);
+    if (close) close();
+    else withdrawnRequests.add(payload.id);   // still queued: skipped when its turn comes
+});
 
 ipcRenderer.on('gui-request', (_event: any, payload: { hostId: string; request: GuiRequest }) => {
     void handleGuiRequest(payload.hostId, payload.request).catch((error) => {
@@ -8370,3 +8402,137 @@ setInterval(() => {
         });
     }
 }, 1000);
+
+
+// ---------------------------------------------------------------------------
+// Terms, license key, usage counts and error reports
+//
+// The terms are agreed to on first run (after the language), and again when
+// they change. They include sending anonymous usage counts and scrubbed error
+// reports, which is required, so the only other choice is Quit. The main
+// process sends nothing until they are accepted.
+// ---------------------------------------------------------------------------
+
+function track(name: string, data: Record<string, unknown> = {}): void {
+    try { ipcRenderer.send('telemetry-event', name, data); } catch { /* app closing */ }
+}
+
+window.addEventListener('error', (e: ErrorEvent) => {
+    try {
+        ipcRenderer.send('telemetry-error', { type: e.error?.name || 'Error', message: e.message, stack: e.error?.stack });
+    } catch { /* app closing */ }
+});
+window.addEventListener('unhandledrejection', (e: PromiseRejectionEvent) => {
+    const r: any = e.reason;
+    try {
+        ipcRenderer.send('telemetry-error', { type: r?.name || 'UnhandledRejection', message: r?.message || String(r), stack: r?.stack });
+    } catch { /* app closing */ }
+});
+
+async function maybeAskTerms(): Promise<void> {
+    const state = await ipcRenderer.invoke('terms-state');
+    if (state.accepted) {
+        afterTermsAccepted();
+        return;
+    }
+    showModal('terms-modal');
+}
+
+async function acceptTerms(): Promise<void> {
+    await ipcRenderer.invoke('terms-accept');
+    document.getElementById('terms-modal')?.classList.remove('show');
+    afterTermsAccepted();
+}
+
+function declineTerms(): void {
+    void ipcRenderer.invoke('terms-decline');
+}
+
+let appStartReported = false;
+
+// What waits for the terms: the launch count, and then anything that would
+// otherwise pop up over them (Windows' WSL setup).
+function afterTermsAccepted(): void {
+    if (!appStartReported) {
+        appStartReported = true;
+        track('app_start', {
+            language: i18nState.language, theme: currentTheme, licensed: licenseInfo?.kind === 'licensed',
+            hosts_local: dashboardHosts.filter((h) => h.id === 'local').length,
+            hosts_wsl: dashboardHosts.filter((h) => h.id === WSL_HOST).length,
+            hosts_ssh: dashboardHosts.filter((h) => h.id !== 'local' && h.id !== WSL_HOST).length
+        });
+    }
+    void maybeResumeWslSetup();
+}
+
+// --- The license --------------------------------------------------------------
+
+interface LicenseInfo {
+    kind: 'none' | 'licensed' | 'disabled' | 'invalid' | 'unverified';
+    licensee?: string;
+    hint?: string;
+    installId: string;
+}
+
+let licenseInfo: LicenseInfo | null = null;
+
+async function refreshLicense(): Promise<void> {
+    licenseInfo = await ipcRenderer.invoke('license-state');
+    renderLicense();
+}
+
+// The panel above the projects stays until a valid key is in. Shawn: no
+// dismiss. It is the whole of what an unlicensed copy does differently.
+function renderLicense(): void {
+    const info = licenseInfo;
+    const panel = document.getElementById('license-panel');
+    if (panel) panel.style.display = info && info.kind !== 'licensed' ? '' : 'none';
+
+    const status = document.getElementById('license-status');
+    if (status && info) {
+        const text: Record<LicenseInfo['kind'], string> = {
+            none: tr('license.status.none'),
+            licensed: tr('license.status.licensed', { licensee: info.licensee || '' }),
+            disabled: tr('license.status.disabled', { hint: info.hint || '' }),
+            invalid: tr('license.status.invalid', { hint: info.hint || '' }),
+            unverified: tr('license.status.unverified', { hint: info.hint || '' })
+        };
+        status.textContent = text[info.kind];
+        status.className = `license-status ${info.kind}`;
+    }
+    const remove = document.getElementById('license-remove');
+    if (remove) remove.style.display = info && info.kind !== 'none' ? '' : 'none';
+    const id = document.getElementById('license-install-id');
+    if (id && info) id.textContent = info.installId;
+}
+
+async function activateLicense(): Promise<void> {
+    const input = document.getElementById('license-key') as HTMLInputElement | null;
+    const button = document.getElementById('license-activate') as HTMLButtonElement | null;
+    if (!input) return;
+    if (button) button.disabled = true;
+    try {
+        const result = await ipcRenderer.invoke('license-activate', input.value);
+        if (result.ok) {
+            input.value = '';
+            showSuccess(tr('license.activated', { licensee: result.state?.licensee || '' }));
+        } else {
+            showError(result.error || tr('license.status.invalid', { hint: '' }));
+        }
+    } finally {
+        if (button) button.disabled = false;
+        await refreshLicense();
+    }
+}
+
+async function removeLicense(): Promise<void> {
+    if (!confirm(tr('license.removeConfirm'))) return;
+    await ipcRenderer.invoke('license-remove');
+    await refreshLicense();
+}
+
+function copyInstallId(): void {
+    if (licenseInfo?.installId) void navigator.clipboard.writeText(licenseInfo.installId);
+}
+
+void refreshLicense();

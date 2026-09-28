@@ -51,6 +51,9 @@ jobs:
           npm version --no-git-tag-version --allow-same-version "${tag#v}"
 
       - run: npm run build-ts
+      # Closed source: obfuscate, and compile the main process to V8 bytecode
+      # with this runner's Electron. See scripts/protect.js.
+      - run: npm run protect
 
       - name: Build deb, rpm and pacman
         run: npx electron-builder --linux deb rpm pacman --publish never
@@ -70,6 +73,15 @@ jobs:
             | zstd -q -19 -T0 -o "$GITHUB_WORKSPACE/release/${base}-x86_64.pkg.tar.zst" )
           ls -la release/
 
+      # Fixed names too, so the public installer can always fetch the newest
+      # from releases/latest/download/ without knowing the version.
+      - name: Fixed-name copies of the Linux packages
+        run: |
+          set -euo pipefail
+          cp release/*.deb release/zeltro-gui_amd64.deb
+          cp release/*.x86_64.rpm release/zeltro-gui.x86_64.rpm
+          cp release/*-x86_64.pkg.tar.zst release/zeltro-gui-x86_64.pkg.tar.zst
+
       - uses: actions/upload-artifact@v4
         with:
           name: linux-packages
@@ -77,41 +89,6 @@ jobs:
             release/*.deb
             release/*.rpm
             release/*.pkg.tar.zst
-
-  macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - run: npm ci
-      # The version inside each package is the release tag's. Installed Windows
-      # copies compare it with the newest release to decide whether to update,
-      # so a package.json that was not bumped would offer the same release
-      # forever, or never.
-      - name: Version from the release tag
-        if: github.event_name == 'release' || inputs.attach_to_tag != ''
-        shell: bash
-        run: |
-          tag="${{ github.event_name == 'release' && github.event.release.tag_name || inputs.attach_to_tag }}"
-          npm version --no-git-tag-version --allow-same-version "${tag#v}"
-
-      - run: npm run build-ts
-
-      # Both architectures rather than a universal binary: node-pty is a native
-      # module, and universal builds of native modules are the fiddly case.
-      # Two dmgs is less clever and less likely to ship broken.
-      - name: Build dmg (arm64 + x64)
-        run: npx electron-builder --mac dmg --arm64 --x64 --publish never
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-packages
-          path: release/*.dmg
 
   windows:
     runs-on: windows-latest
@@ -136,6 +113,9 @@ jobs:
           npm version --no-git-tag-version --allow-same-version "${tag#v}"
 
       - run: npm run build-ts
+      # Closed source: obfuscate, and compile the main process to V8 bytecode
+      # with this runner's Electron. See scripts/protect.js.
+      - run: npm run protect
 
       # The installer: NSIS, unsigned. npmRebuild is off because every native
       # module here ships Windows prebuilds (node-pty's win32-x64, onnxruntime),
@@ -181,7 +161,7 @@ jobs:
   attach:
     # Publishing the artifacts onto a release is a separate job so a failed
     # build never half-populates a release's download list.
-    needs: [linux, macos, windows]
+    needs: [linux, windows]
     runs-on: ubuntu-latest
     if: github.event_name == 'release' || inputs.attach_to_tag != ''
     steps:
@@ -203,24 +183,30 @@ jobs:
       - name: Checksums
         run: |
           cd artifacts
-          find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.dmg' -o -name '*.exe' \) \
+          find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.exe' \) \
             -exec sha256sum {} + | sed 's|\./[a-z-]*/||' > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      # The source repo is private, so its releases are not downloadable by the
+      # public. Everything people and installed copies fetch comes from the
+      # public binaries-only repo, zeltro-releases. RELEASES_TOKEN must be able
+      # to write releases there.
       - uses: softprops/action-gh-release@v2
         with:
+          repository: CaneBayComputers/zeltro-releases
+          token: ${{ secrets.RELEASES_TOKEN }}
           tag_name: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.attach_to_tag }}
+          name: ${{ github.event_name == 'release' && github.event.release.name || inputs.attach_to_tag }}
+          body: ${{ github.event_name == 'release' && github.event.release.body || '' }}
+          make_latest: true
           files: |
             artifacts/**/*.deb
             artifacts/**/*.rpm
             artifacts/**/*.pkg.tar.zst
-            artifacts/**/*.dmg
             artifacts/**/*.exe
             artifacts/**/*.exe.blockmap
             artifacts/**/latest.yml
             artifacts/SHA256SUMS.txt
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 # There is no package repository to publish into. packages.podiumcli.com was
 # retired in the Zeltro rebrand — vhost, content, certificate and DNS all

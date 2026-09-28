@@ -35,41 +35,32 @@ Projects get PHP 8.3, Python 3 or Node 22 containers with nginx, supervisor and 
 
 ## Install
 
-**Linux**
+This repository is **private**: Zeltro GUI is closed source. People install it from the public downloads repo, [CaneBayComputers/zeltro-releases](https://github.com/CaneBayComputers/zeltro-releases), which holds only built packages and release notes.
+
+- **Windows:** [Zeltro-Setup.exe](https://github.com/CaneBayComputers/zeltro-releases/releases/latest/download/Zeltro-Setup.exe). It isn't code-signed, so click **More info → Run anyway** the first time.
+- **Linux:** `curl -fsSL https://dist.canebaycomputers.com/zeltro/ubuntu | bash` (or `/fedora`, `/arch`). That installs Zeltro CLI if it's missing, then the `.deb`, `.rpm` or pacman package.
+- **macOS:** not yet. It needs Apple Developer ID signing and notarization first.
+
+Installed copies update themselves from zeltro-releases (**Updates** in the footer).
+
+### From this checkout (development)
+
+The shell installers here set up from the checkout itself, so the code you have is the code that runs. They're for development, and re-running one is safe:
 
 ```bash
-git clone https://github.com/CaneBayComputers/zeltro-gui.git
-cd zeltro-gui
-./install-ubuntu.sh          # or install-fedora.sh / install-arch.sh
+./install-ubuntu.sh          # or install-fedora.sh / install-arch.sh / install-mac.sh
 ```
 
-**macOS**
+`scripts/install-windows.ps1` does the same on Windows. `npm start` runs the app straight from the checkout, and `npm run test:e2e` runs the suite.
 
-```bash
-git clone https://github.com/CaneBayComputers/zeltro-gui.git
-cd zeltro-gui
-./install-mac.sh
-```
+### Release packages
 
-**Windows**
+`npm run pack` (and `dist`, `build-*`) builds a **protected** package:
+- `scripts/protect.js` obfuscates the code, and compiles the main process to V8 bytecode with Electron's own V8 (bytenode). Each main-process file becomes a two-line loader for its `.jsc`.
+- The pages are obfuscated only, because the HTML calls their functions by name.
+- No TypeScript source, source maps, tests or scripts go into the package.
 
-Download **[Zeltro-Setup.exe](https://github.com/CaneBayComputers/zeltro-gui/releases/latest/download/Zeltro-Setup.exe)** (always the newest, also on the [latest release](https://github.com/CaneBayComputers/zeltro-gui/releases/latest) page) and run it. It installs for your account only, needs no administrator rights, and adds Zeltro to the Start Menu and the desktop.
-
-The installer is not code-signed, so Windows shows **"Windows protected your PC"** the first time. Click **More info**, then **Run anyway**. Zeltro updates itself from the same releases afterwards: **Updates**, in the footer, then **Update** and **Restart and install**.
-
-<details>
-<summary>Installing from source instead (developers, and machines Zeltro should be able to drive over SSH)</summary>
-
-Open PowerShell **as Administrator** and paste:
-
-```powershell
-irm https://raw.githubusercontent.com/CaneBayComputers/zeltro-gui/master/scripts/install-windows.ps1 | iex
-```
-
-This sets up from a git checkout, updates with `git pull`, and can optionally turn on the SSH server so the machine can be reached remotely.
-</details>
-
-The Linux and macOS installers set up from source, so the checkout you install from is the one that runs. Updating is a `git pull`, and re-running an installer is safe.
+`npm run test:packaged` smoke-tests the result. Releases are built by CI and published to zeltro-releases.
 
 ---
 
@@ -89,11 +80,12 @@ Zeltro can also drive other machines over SSH: a Linux box, a Mac, a Raspberry P
 
 ## License
 
-**Free for personal use**, hobby projects, learning, and noncommercial organizations such as schools and charities, under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+Zeltro GUI is proprietary software under the [End User License Agreement](LICENSE), also published at [zeltro.build/terms](https://zeltro.build/terms):
+- **Free for personal use**, hobby projects, learning, and noncommercial organizations such as schools and charities.
+- **Commercial use needs a Lifetime Commercial License: US$99.99 once, per business**, covering everyone in it and every future version. [zeltro.build/commercial](https://zeltro.build/commercial). The key starts with `zeltro-gui-key-` and goes in **Settings → License**.
+- Anonymous usage counts and scrubbed error reports are part of the terms ([zeltro.build/privacy](https://zeltro.build/privacy)).
 
-**Commercial use needs a commercial license: US$49 per business per year.** That covers using Zeltro in or for a business, and doing paid work with it, such as building client projects. [Get one at zeltro.build/commercial](https://zeltro.build/commercial).
-
-Versions up to and including 1.0.0-beta.2 were released under the MIT License and remain available under it. [Zeltro CLI](https://github.com/CaneBayComputers/zeltro-cli) is a separate project and stays MIT licensed.
+Versions up to and including 1.0.0-beta.2 were released under the MIT License. [Zeltro CLI](https://github.com/CaneBayComputers/zeltro-cli) is a separate, open-source project (MIT).
 
 ## Support
 
@@ -103,4 +95,4 @@ Versions up to and including 1.0.0-beta.2 were released under the MIT License an
 
 ---
 
-© 2024–2026 Shawn Welch, Cane Bay Computers. Free for personal use; commercial use needs a [commercial license](https://zeltro.build/commercial).
+© 2024–2026 Shawn Welch, Cane Bay Computers & Mobile. All rights reserved.
