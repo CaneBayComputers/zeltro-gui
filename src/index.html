@@ -67,6 +67,7 @@
                 <!-- Free for personal use; shown until a valid commercial key is in
                      (Shawn: always visible until licensed, no dismiss). -->
                 <div id="license-panel" class="license-panel" data-testid="license-panel" style="display: none;">
+                    <strong class="license-panel-title" data-i18n="license.panel.title">🔑 Commercial use needs a license</strong>
                     <p data-i18n="license.panel.text">Free for personal use. Using Zeltro for work? A lifetime commercial license is US$99.99.</p>
                     <div class="license-panel-actions">
                         <button class="btn btn-primary btn-small" data-testid="license-buy"
@@ -497,6 +498,14 @@
                         </label>
                         <span class="form-help" data-i18n="page.settings.general.agentGuiHelp">Open a Settings page, ask you a question, ask you for a secret, open the project in your browser, or send you a notification. Nothing destructive, and each request says which project asked.</span>
                     </div>
+                    <div class="form-group">
+                        <label class="checkbox-row">
+                            <input type="checkbox" id="auto-cli-updates" data-testid="auto-cli-updates"
+                                   onchange="setAutoCliUpdates(this.checked)" checked>
+                            <span data-i18n="page.settings.general.autoCli">Keep Zeltro CLI up to date on remote hosts</span>
+                        </label>
+                        <span class="form-help" data-i18n="page.settings.general.autoCliHelp">At startup, each remote host and WSL whose Zeltro CLI is behind gets `zeltro update`, a quick pull that leaves running projects alone. Updates, in the footer, shows each host and can update it by hand.</span>
+                    </div>
                     <div class="form-group notify-prefs" data-testid="notify-prefs">
                         <label data-i18n="page.settings.general.notifyTitle">Notifications from agents</label>
                         <label class="checkbox-row"><input type="checkbox" id="notify-turn" data-testid="notify-turn"
@@ -871,6 +880,11 @@
                     <!-- Stage 4: building -->
                     <div id="create-stage-building" style="display: none;">
                         <p id="create-build-title">Creating…</p>
+                        <div class="license-nag" data-license-nag style="display: none;">
+                            <strong data-i18n="license.nag.title">Building this for work?</strong>
+                            <span data-i18n="license.nag.text">Zeltro is free for personal use. For a business, or paid work, a lifetime commercial license is US$99.99, once.</span>
+                            <button class="btn btn-primary btn-small" onclick="openUrl('https://zeltro.build/commercial')" data-i18n="license.panel.buy">Buy a license</button>
+                        </div>
                         <pre id="create-output" class="install-output" data-testid="create-output"></pre>
                     </div>
                 </div>
@@ -986,6 +1000,26 @@
             </div>
         </div>
 
+        <!-- Once per launch, for copies with no license: one click to go on. -->
+        <div id="license-nag-modal" class="modal" data-testid="license-nag-modal">
+            <div class="modal-content" style="max-width: 540px;">
+                <div class="modal-header">
+                    <h3 data-i18n="license.startup.title">🔑 Using Zeltro for work?</h3>
+                </div>
+                <div class="modal-body">
+                    <p class="stage-intro" data-i18n="license.startup.text">Zeltro is free for personal use. If you use it in a business, or for paid work, please buy a lifetime commercial license: US$99.99 once, for everyone in your business and every future version.</p>
+                </div>
+                <div class="form-actions">
+                    <button class="btn btn-secondary" data-testid="license-nag-continue"
+                            onclick="closeLicenseNag()" data-i18n="license.startup.personal">Continue for personal use</button>
+                    <button class="btn btn-secondary" data-testid="license-nag-key"
+                            onclick="closeLicenseNag(); showSettings('license')" data-i18n="license.panel.enterKey">Enter key</button>
+                    <button class="btn btn-primary" data-testid="license-nag-buy"
+                            onclick="openUrl('https://zeltro.build/commercial')" data-i18n="license.panel.buy">Buy a license</button>
+                </div>
+            </div>
+        </div>
+
         <div id="profile-chooser-modal" class="modal" data-testid="profile-chooser">
             <div class="modal-content" style="max-width: 560px;">
                 <div class="modal-header">
@@ -1044,6 +1078,11 @@
                     </div>
 
                     <div id="install-progress" style="display: none;">
+                        <div class="license-nag" data-license-nag style="display: none;">
+                            <strong data-i18n="license.nag.title">Building this for work?</strong>
+                            <span data-i18n="license.nag.text">Zeltro is free for personal use. For a business, or paid work, a lifetime commercial license is US$99.99, once.</span>
+                            <button class="btn btn-primary btn-small" onclick="openUrl('https://zeltro.build/commercial')" data-i18n="license.panel.buy">Buy a license</button>
+                        </div>
                         <p id="install-progress-title">Installing…</p>
                         <pre id="install-output" class="install-output" data-testid="install-output"></pre>
                     </div>
@@ -1105,6 +1144,12 @@
                 <div class="loading-spinner"></div>
                 <h3 id="loading-message">Please wait...</h3>
                 <p id="loading-details">Processing your request</p>
+                <!-- While a project is being created: the wait is the moment. -->
+                <div class="license-nag" data-license-nag style="display: none;">
+                    <strong data-i18n="license.nag.title">Building this for work?</strong>
+                    <span data-i18n="license.nag.text">Zeltro is free for personal use. For a business, or paid work, a lifetime commercial license is US$99.99, once.</span>
+                    <button class="btn btn-primary btn-small" onclick="openUrl('https://zeltro.build/commercial')" data-i18n="license.panel.buy">Buy a license</button>
+                </div>
                 <!-- Live CLI output for long operations. Hidden unless the
                      caller streams something, so short actions stay clean. -->
                 <pre id="loading-output" class="loading-output" data-testid="loading-output" style="display: none;"></pre>

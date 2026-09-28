@@ -2796,7 +2796,7 @@ body { overflow: hidden; }
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
+    gap: 0.75rem;
     padding: 0.3rem 0.6rem 0.8rem;
 }
 
@@ -2810,6 +2810,9 @@ body { overflow: hidden; }
     cursor: pointer;
 }
 .project-list .project-card:hover { transform: none; }
+/* More solid than the old tiles, so the rows read over the animated
+   backgrounds. Light and Retro set their own below. */
+.project-list .project-card { background: rgba(var(--shadow-rgb), 0.62) !important; }
 .project-list .project-card.placeholder { cursor: default; text-align: center; padding: 1.2rem 0.8rem; }
 
 .project-row.selected {
@@ -3198,7 +3201,7 @@ body { overflow: hidden; }
     background-position: 0 0;
 }
 /* Cards need to be solid enough that the pattern stays behind them. */
-:root[data-theme="light"] .project-list .project-card { background: rgba(255, 255, 255, 0.9) !important; }
+:root[data-theme="light"] .project-list .project-card { background: rgba(255, 255, 255, 0.96) !important; }
 :root[data-theme="light"] .project-sidebar { background: rgba(255, 255, 255, 0.55); }
 
 /* Retro pops: outlined buttons glow in their own colour, and the wordmark
@@ -3210,7 +3213,7 @@ body { overflow: hidden; }
 :root[data-theme="retro"] .btn-create { box-shadow: 0 0 18px -4px var(--neon-pink); }
 :root[data-theme="retro"] .logo h1 { filter: drop-shadow(0 0 10px rgba(255, 43, 214, 0.55)); }
 /* Solid enough that the grid floor stays behind the project names. */
-:root[data-theme="retro"] .project-list .project-card { background: rgba(11, 6, 32, 0.82) !important; }
+:root[data-theme="retro"] .project-list .project-card { background: rgba(11, 6, 32, 0.92) !important; }
 :root[data-theme="retro"] .project-sidebar { background: rgba(8, 4, 24, 0.55); }
 :root[data-theme="retro"] .project-row.selected {
     box-shadow: inset 3px 0 0 var(--neon-cyan), 0 0 18px rgba(0, 240, 255, 0.35) !important;
@@ -3320,16 +3323,42 @@ body { overflow: hidden; }
 .row-attention.input { background: #f59e0b; box-shadow: 0 0 6px #f59e0b; }
 .notify-prefs .checkbox-row { margin: 0.3rem 0; }
 
-/* The license reminder above the projects: shown until a valid key is in. */
+/* The license reminder above the projects: shown until a valid key is in.
+   Noticeable (a solid, glowing card with a bold title) without moving,
+   blinking or covering anything. */
 .license-panel {
-    margin: 0 0 0.6rem;
-    padding: 0.7rem 0.8rem;
-    border: 1px solid var(--accent-purple, #a855f7);
-    border-radius: 10px;
-    background: rgba(168, 85, 247, 0.10);
+    margin: 0.7rem 0.6rem 0.9rem;
+    padding: 0.95rem 1rem;
+    border: 1.5px solid rgba(168, 85, 247, 0.85);
+    border-radius: 12px;
+    background:
+        linear-gradient(135deg, rgba(168, 85, 247, 0.30), rgba(236, 72, 153, 0.20)),
+        rgba(var(--shadow-rgb), 0.85);
+    box-shadow: 0 0 18px rgba(168, 85, 247, 0.28);
 }
-.license-panel p { margin: 0 0 0.55rem; font-size: 0.85rem; color: var(--text-primary); line-height: 1.35; }
+.license-panel-title { display: block; margin: 0 0 0.35rem; font-size: 0.95rem; color: var(--text-primary); }
+.license-panel p { margin: 0 0 0.7rem; font-size: 0.85rem; color: var(--text-primary); line-height: 1.4; }
 .license-panel-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+:root[data-theme="light"] .license-panel {
+    background: linear-gradient(135deg, rgba(168, 85, 247, 0.14), rgba(236, 72, 153, 0.10)), #fff;
+}
+
+/* The same offer, in the wait while a project is created. */
+.license-nag {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 1rem auto;
+    max-width: 460px;
+    padding: 0.85rem 1rem;
+    border: 1px solid rgba(168, 85, 247, 0.7);
+    border-radius: 10px;
+    background: rgba(168, 85, 247, 0.14);
+    text-align: center;
+    font-size: 0.88rem;
+    color: var(--text-primary);
+}
 
 /* Settings → License. */
 .license-status { margin: 0.2rem 0 1rem; font-size: 0.92rem; color: var(--text-secondary); }

@@ -7806,8 +7806,10 @@ async function checkUpdatesInBackground(): Promise<void> {
     } catch {
         updateStatus = [];
     }
+    await refreshHostCliStatus();
     renderUpdateBanner();
-    const behind = updateStatus.filter((r) => r.behind > 0);
+    const behind = [...updateStatus.filter((r) => r.behind > 0),
+        ...Object.values(hostCliStatus).filter((h) => h.kind === 'git' && h.behind > 0)];
     const badge = document.getElementById('update-badge');
     if (badge) {
         // Only shown when there is something to do. A permanent badge is
@@ -7821,7 +7823,7 @@ function renderUpdates(): void {
     const host = document.getElementById('updates-list');
     if (!host) return;
 
-    if (updateStatus.length === 0) {
+    if (updateStatus.length === 0 && Object.keys(hostCliStatus).length === 0) {
         host.innerHTML = `<p class="app-list-empty">${tr('flow.updates.noCheckouts')}</p>`;
         return;
     }
@@ -7848,7 +7850,95 @@ function renderUpdates(): void {
                            onclick="runUpdate('${escapeHtml(r.id)}')">${tr('common.update')}</button>`
                 : ''}
         </div>`;
-    }).join('');
+    }).join('') + Object.values(hostCliStatus).map(renderHostCliRow).join('');
+}
+
+// --- Zeltro CLI on the other hosts --------------------------------------------
+//
+// The local CLI shows above with the checkouts. Remote hosts and WSL each have
+// their own, asked for over whatever reaches them. At startup their CLIs are
+// brought up to date automatically (a fast-forward pull; running projects are
+// left alone) unless that is switched off in Settings; the Update button here
+// does the same by hand.
+
+interface HostCliStatus {
+    hostId: string; kind: 'git' | 'package' | 'unknown';
+    local: string; remote: string; behind: number; dirty: boolean; error?: string;
+    updating?: boolean;
+}
+
+let hostCliStatus: Record<string, HostCliStatus> = {};
+const AUTO_CLI_KEY = 'zeltro-gui-auto-cli-update';
+
+function autoCliUpdates(): boolean {
+    try { return localStorage.getItem(AUTO_CLI_KEY) !== 'off'; } catch { return true; }
+}
+
+function setAutoCliUpdates(on: boolean): void {
+    try { localStorage.setItem(AUTO_CLI_KEY, on ? 'on' : 'off'); } catch { /* private mode */ }
+}
+
+function remoteHostIds(): string[] {
+    return dashboardHosts.filter((h) => h.id !== 'local').map((h) => h.id);
+}
+
+async function refreshHostCliStatus(): Promise<void> {
+    const ids = remoteHostIds();
+    const results = await Promise.all(ids.map((id) =>
+        ipcRenderer.invoke('cli-host-status', id).catch(() => ({ hostId: id, kind: 'unknown', local: '', remote: '', behind: 0, dirty: false, error: tr('flow.updates.hostUnreachable') }))));
+    hostCliStatus = Object.fromEntries(results.map((r: HostCliStatus) => [r.hostId, r]));
+}
+
+function renderHostCliRow(h: HostCliStatus): string {
+    const label = dashboardHosts.find((d) => d.id === h.hostId)?.label || h.hostId;
+    let state: string; let cls: string; let action = '';
+    if (h.updating)                     { state = tr('flow.updates.updating'); cls = 'testing'; }
+    else if (h.error)                   { state = h.error; cls = 'bad'; }
+    else if (h.kind === 'package')      { state = tr('flow.updates.cliPackage'); cls = 'ok'; }
+    else if (h.behind > 0 && h.dirty)   { state = tr('flow.updates.dirty'); cls = 'bad'; }
+    else if (h.behind > 0) {
+        state = tr('flow.updates.commitsBehind', { count: h.behind }); cls = 'bad';
+        action = `<button class="btn btn-primary btn-small" data-testid="update-run-host-cli-${escapeHtml(h.hostId)}"
+                          onclick="runHostCliUpdate('${escapeHtml(h.hostId)}')">${tr('common.update')}</button>`;
+    } else                              { state = tr('flow.updates.upToDate'); cls = 'ok'; }
+    return `
+        <div class="update-row" data-testid="update-host-cli-${escapeHtml(h.hostId)}">
+            <div class="update-head">
+                <strong>${escapeHtml(tr('flow.updates.cliOn', { host: label }))}</strong>
+                <span class="update-branch" data-no-i18n>${escapeHtml(h.local || '')}</span>
+            </div>
+            <p class="ssh-status ${cls}" data-testid="update-state-host-cli-${escapeHtml(h.hostId)}">${escapeHtml(state)}</p>
+            ${action}
+        </div>`;
+}
+
+async function runHostCliUpdate(hostId: string, quiet = false): Promise<boolean> {
+    if (hostCliStatus[hostId]) hostCliStatus[hostId]!.updating = true;
+    renderUpdates();
+    const result = await ipcRenderer.invoke('cli-host-update', hostId);
+    const label = dashboardHosts.find((d) => d.id === hostId)?.label || hostId;
+    if (!quiet || !result.ok) {
+        if (result.ok) showSuccess(tr('flow.updates.cliUpdated', { host: label }));
+        else showError(tr('flow.updates.cliUpdateFailed', { host: label, detail: result.output || '' }));
+    }
+    const fresh = await ipcRenderer.invoke('cli-host-status', hostId).catch(() => null);
+    if (fresh) hostCliStatus[hostId] = fresh;
+    renderUpdates();
+    return !!result.ok;
+}
+
+// Startup: every remote host whose CLI is a clean checkout behind its upstream
+// is updated, and one line says which. Unreachable hosts are skipped quietly;
+// the Updates panel shows them.
+async function autoUpdateHostClis(): Promise<void> {
+    if (!autoCliUpdates()) return;
+    await refreshHostCliStatus();
+    const due = Object.values(hostCliStatus).filter((h) => h.kind === 'git' && h.behind > 0 && !h.dirty && !h.error);
+    const updated: string[] = [];
+    for (const h of due) {
+        if (await runHostCliUpdate(h.hostId, true)) updated.push(dashboardHosts.find((d) => d.id === h.hostId)?.label || h.hostId);
+    }
+    if (updated.length) showSuccess(tr('flow.updates.cliAutoUpdated', { hosts: updated.join(', ') }));
 }
 
 // An installed copy (the Windows installer) updates from GitHub Releases, not
@@ -7898,7 +7988,8 @@ async function downloadAppUpdate(): Promise<void> {
 }
 
 async function installAppUpdate(): Promise<void> {
-    await ipcRenderer.invoke('install-app-update');
+    const result = await ipcRenderer.invoke('install-app-update');
+    if (result && result.ok === false && result.error) showError(result.error);
 }
 
 ipcRenderer.on('app-update-progress', (_event: any, u: { state: string; percent: number }) => {
@@ -8062,6 +8153,8 @@ function setNotifyPref(which: NotifyPref, on: boolean): void {
 function renderAgentGuiSettings(): void {
     const box = document.getElementById('agent-gui-enabled') as HTMLInputElement | null;
     if (box) box.checked = agentGuiEnabled();
+    const cli = document.getElementById('auto-cli-updates') as HTMLInputElement | null;
+    if (cli) cli.checked = autoCliUpdates();
     for (const which of Object.keys(NOTIFY_KEYS) as NotifyPref[]) {
         const el = document.getElementById(`notify-${which}`) as HTMLInputElement | null;
         if (el) el.checked = notifyPref(which);
@@ -8462,7 +8555,9 @@ function afterTermsAccepted(): void {
             hosts_ssh: dashboardHosts.filter((h) => h.id !== 'local' && h.id !== WSL_HOST).length
         });
     }
-    void maybeResumeWslSetup();
+    void maybeShowLicenseNag();
+    // After the dashboard has its hosts; nothing on screen waits for it.
+    setTimeout(() => { void autoUpdateHostClis(); }, 20000);
 }
 
 // --- The license --------------------------------------------------------------
@@ -8487,6 +8582,9 @@ function renderLicense(): void {
     const info = licenseInfo;
     const panel = document.getElementById('license-panel');
     if (panel) panel.style.display = info && info.kind !== 'licensed' ? '' : 'none';
+    document.querySelectorAll<HTMLElement>('[data-license-nag]').forEach((el) => {
+        el.style.display = info && info.kind !== 'licensed' ? '' : 'none';
+    });
 
     const status = document.getElementById('license-status');
     if (status && info) {
@@ -8529,6 +8627,25 @@ async function removeLicense(): Promise<void> {
     if (!confirm(tr('license.removeConfirm'))) return;
     await ipcRenderer.invoke('license-remove');
     await refreshLicense();
+}
+
+// Once per launch, for a copy with no valid key; then whatever else startup had
+// to show (Windows' WSL setup).
+let licenseNagShown = false;
+
+async function maybeShowLicenseNag(): Promise<void> {
+    await refreshLicense();
+    if (licenseNagShown || licenseInfo?.kind === 'licensed') {
+        void maybeResumeWslSetup();
+        return;
+    }
+    licenseNagShown = true;
+    showModal('license-nag-modal');
+}
+
+function closeLicenseNag(): void {
+    document.getElementById('license-nag-modal')?.classList.remove('show');
+    void maybeResumeWslSetup();
 }
 
 function copyInstallId(): void {

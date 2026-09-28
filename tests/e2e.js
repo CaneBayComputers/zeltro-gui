@@ -186,8 +186,18 @@ async function run() {
         return style.display === 'none' || style.visibility === 'hidden';
       },
       null,
-      { timeout: 45000 }
+      { polling: 250, timeout: 45000 }
     );
+
+    // A copy with no license key shows the commercial reminder once per launch.
+    // It's one click to go on, which the rest of the suite needs anyway.
+    await win.waitForSelector('#license-nag-modal.show', { timeout: 20000 }).catch(() => {});
+    check('an unlicensed copy shows the commercial reminder at startup', await win.isVisible('#license-nag-modal.show'));
+    await screenshot(win, '00-license-reminder');
+    await win.click(t('license-nag-continue'));
+    await win.waitForTimeout(300);
+    check('…and one click continues', !(await win.isVisible('#license-nag-modal.show')));
+
 
     // Real project cards replace the hardcoded placeholder. Asserting on any
     // .project-card would pass on that static placeholder and prove nothing, so
@@ -208,7 +218,7 @@ async function run() {
       await win.waitForFunction(
         () => document.querySelectorAll('#projects-grid .project-card:not(.placeholder)').length > 0,
         null,
-        { timeout: 15000 }
+        { polling: 250, timeout: 15000 }
       ).catch(() => {});
     }
 
@@ -1566,7 +1576,7 @@ async function run() {
     await win.waitForFunction(
       () => document.querySelectorAll('#install-app-list .app-entry').length > 0,
       null,
-      { timeout: 10000 }
+      { polling: 250, timeout: 10000 }
     );
     const total = await win.locator('#install-app-list .app-entry').count();
     check('app catalogue loaded from the CLI', total > 50, `${total} apps rendered`);
@@ -1594,7 +1604,7 @@ async function run() {
     await win.waitForFunction(
       () => document.querySelectorAll('#install-app-list .app-entry').length < 10,
       null,
-      { timeout: 5000 }
+      { polling: 250, timeout: 5000 }
     );
     const filtered = await win.locator('#install-app-list .app-entry').count();
     check('search filters the catalogue', filtered > 0 && filtered < total,
@@ -1867,7 +1877,7 @@ async function run() {
     // reachable through some runtime — not that they are all on screen at once.
     await win.waitForFunction(
       () => document.querySelectorAll('#framework-runtime option').length > 0,
-      null, { timeout: 10000 }
+      null, { polling: 250, timeout: 10000 }
     );
 
     const offered = await win.evaluate(() => {
@@ -3695,6 +3705,9 @@ async function run() {
           `exit ${status.code}: ${(status.stderr || status.stdout || '').slice(0, 160)}`);
         const names = await ipcW('bus-host-names', ['wsl']);
         check('the agent bus can name the WSL host', names.wsl === osW.hostname().split('.')[0], JSON.stringify(names));
+        const cliStatus = await ipcW('cli-host-status', 'wsl');
+        check('a host\'s Zeltro CLI version is read over whatever reaches it',
+          cliStatus.kind === 'git' && /^[0-9a-f]{7,}$/.test(cliStatus.local) && typeof cliStatus.behind === 'number', JSON.stringify(cliStatus));
         const aiCaps = await ipcW('get-ai-caps', 'wsl');
         check('AI profiles can be probed on the WSL host', typeof aiCaps.overrides === 'boolean' && aiCaps.overrides === true);
 
@@ -3837,12 +3850,14 @@ async function run() {
 
       await win.fill(t('license-key'), VALID_KEY);
       await win.click(t('license-activate'));
-      await win.waitForFunction(() => /Acme Test Co/.test(document.getElementById('license-status')?.textContent || ''), null, { timeout: 8000 });
+      await win.waitForFunction(() => /Acme Test Co/.test(document.getElementById('license-status')?.textContent || ''), null, { polling: 250, timeout: 8000 });
       const sent = received.license[received.license.length - 1] || {};
       check('the key is checked with the license server: key, install id, version and OS only',
         sent.key === VALID_KEY && /^[0-9a-f-]{36}$/.test(sent.install_id) && !!sent.app_version && !!sent.platform
         && Object.keys(sent).sort().join() === 'app_version,install_id,key,platform', JSON.stringify(Object.keys(sent)));
       check('a valid key hides the license panel', !(await win.isVisible(t('license-panel'))));
+      check('…and the reminder on the project-creation screens',
+        await win.evaluate(() => [...document.querySelectorAll('[data-license-nag]')].every((e) => e.style.display === 'none')));
       await screenshot(win, '37-license-settings');
       const stored = require('fs').readFileSync(pathT.join(require('./helpers').testUserDataDir(), 'license.json'), 'utf8');
       check('the key is not stored in plain text', !stored.includes(VALID_KEY.slice(15)));
@@ -3850,7 +3865,8 @@ async function run() {
       await win.evaluate(() => { window.__realConfirm = window.confirm; window.confirm = () => true; });
       await win.click(t('license-remove'));
       await win.waitForTimeout(500);
-      check('removing the key brings the panel back', await win.isVisible(t('license-panel')));
+      check('removing the key brings the panel back', await win.isVisible(t('license-panel'))
+        && await win.evaluate(() => [...document.querySelectorAll('[data-license-nag]')].every((e) => e.style.display === '')));
       await win.fill(t('license-key'), DISABLED_KEY);
       await win.click(t('license-activate'));
       await win.waitForTimeout(1200);
