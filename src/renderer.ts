@@ -2671,12 +2671,12 @@ async function showAboutVersions(): Promise<void> {
 // ---------------------------------------------------------------------------
 type ThemeName = 'retro' | 'dark' | 'light' | 'matrix' | 'zeltro';
 
-const THEMES: { id: ThemeName; label: string; hint: string }[] = [
-    { id: 'retro',  label: 'Retro',  hint: 'Synthwave sunset' },
-    { id: 'dark',   label: 'Dark',   hint: 'Neutral slate, no neon' },
-    { id: 'light',  label: 'Light',  hint: 'For bright rooms' },
-    { id: 'matrix', label: 'Matrix', hint: 'Green on black' },
-    { id: 'zeltro', label: 'Zeltro', hint: 'Matches the Zeltro site' }
+const THEMES: { id: ThemeName; labelKey: string; hintKey: string }[] = [
+    { id: 'retro',  labelKey: 'panel.themes.retro',  hintKey: 'panel.themes.retroHint' },
+    { id: 'dark',   labelKey: 'panel.themes.dark',   hintKey: 'panel.themes.darkHint' },
+    { id: 'light',  labelKey: 'panel.themes.light',  hintKey: 'panel.themes.lightHint' },
+    { id: 'matrix', labelKey: 'panel.themes.matrix', hintKey: 'panel.themes.matrixHint' },
+    { id: 'zeltro', labelKey: 'panel.themes.zeltro', hintKey: 'panel.themes.zeltroHint' }
 ];
 
 type XtermTheme = Record<string, string>;
@@ -3302,11 +3302,11 @@ function renderThemePicker(): void {
     host.innerHTML = THEMES.map(t => `
         <button class="theme-swatch" data-theme-option="${t.id}"
                 data-testid="theme-${t.id}" onclick="selectTheme('${t.id}')"
-                title="${t.hint}">
+                title="${tr(t.hintKey)}">
             <span class="theme-swatch-preview theme-preview-${t.id}">
                 <span class="tsp-bar"></span><span class="tsp-bar"></span><span class="tsp-bar"></span>
             </span>
-            <span class="theme-swatch-label">${t.label}</span>
+            <span class="theme-swatch-label">${tr(t.labelKey)}</span>
         </button>
     `).join('');
     applyTheme(currentTheme, false);
@@ -3328,22 +3328,23 @@ const AI_AGENT_RULES: Record<string, {
     // True when talking to the vendor is the normal case, so the endpoint is
     // an advanced option rather than a field waiting to be filled in.
     apiBaseAdvanced?: boolean;
-    apiBaseNote: string;
+    /** An i18n key, or '' for none. */
+    apiBaseNoteKey: string;
     // Which known-good endpoints make sense for this agent's wire format.
     endpoints?: string[];
     minNode?: number;
 }> = {
     claude: { modelRequired: false, keyRequired: false, apiBase: true, apiBaseAdvanced: true,
-              apiBaseNote: 'Must be Anthropic-compatible — a LiteLLM proxy for local models, not a raw Ollama URL.' },
+              apiBaseNoteKey: 'panel.aiEditor.noteAnthropicCompatible' },
     codex:  { modelRequired: false, keyRequired: false, apiBase: true,
-              apiBaseNote: 'OpenAI-compatible endpoint.', endpoints: ['ollama', 'lmstudio', 'openrouter'] },
+              apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible', endpoints: ['ollama', 'lmstudio', 'openrouter'] },
     gemini: { modelRequired: false, keyRequired: false, apiBase: false,
-              apiBaseNote: '' },
+              apiBaseNoteKey: '' },
     qwen:   { modelRequired: true,  keyRequired: false, apiBase: true,
-              apiBaseNote: 'OpenAI-compatible endpoint.',
+              apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible',
               endpoints: ['ollama', 'lmstudio', 'openrouter'], minNode: 22 },
     aider:  { modelRequired: true,  keyRequired: true,  apiBase: true,
-              apiBaseNote: 'OpenAI-compatible endpoint.', endpoints: ['ollama', 'lmstudio', 'openrouter'] }
+              apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible', endpoints: ['ollama', 'lmstudio', 'openrouter'] }
 };
 
 // Endpoints worth not having to remember. These fill the URL field and, where
@@ -3471,7 +3472,7 @@ async function persistSshProfiles(): Promise<void> {
 
     const result = await ipcRenderer.invoke('save-ssh-store',
         { credentials: sshCredentials, hosts: sshProfiles });
-    if (!result.success) { showError(`Could not save SSH settings: ${result.error}`); return; }
+    if (!result.success) { showError(tr('panel.ssh.saveFailed', { error: result.error })); return; }
 
     // Re-read so a just-typed password becomes "stored" rather than lingering
     // in the renderer, and so hasSecret reflects what is actually on disk.
@@ -3485,53 +3486,53 @@ function renderSshCredentials(): void {
     if (!host) return;
 
     if (sshCredentials.length === 0) {
-        host.innerHTML = `<p class="app-list-empty">No profiles yet. Add one to connect to a host.</p>`;
+        host.innerHTML = `<p class="app-list-empty">${tr('panel.ssh.noProfiles')}</p>`;
     } else {
         host.innerHTML = sshCredentials.map((c, i) => `
             <div class="ssh-profile" data-testid="cred-${i}">
                 <div class="form-group">
-                    <label>Name</label>
+                    <label>${tr('panel.ssh.name')}</label>
                     <input type="text" value="${escapeHtml(c.label)}" data-testid="cred-label-${i}"
                            oninput="updateSshCredential(${i}, 'label', this.value)"
-                           placeholder="e.g. shawn on the LAN">
+                           placeholder="${tr('panel.ssh.credNamePlaceholder')}">
                 </div>
                 <div class="ssh-row">
                     <div class="form-group">
-                        <label>Username</label>
+                        <label>${tr('panel.ssh.username')}</label>
                         <input type="text" value="${escapeHtml(c.user)}" data-testid="cred-user-${i}"
                                oninput="updateSshCredential(${i}, 'user', this.value)">
                     </div>
                     <div class="form-group">
-                        <label>Authentication</label>
+                        <label>${tr('panel.ssh.authentication')}</label>
                         <select data-testid="cred-auth-${i}"
                                 onchange="updateSshCredential(${i}, 'authType', this.value)">
-                            <option value="key"${c.authType !== 'password' ? ' selected' : ''}>Key file</option>
-                            <option value="password"${c.authType === 'password' ? ' selected' : ''}>Password</option>
+                            <option value="key"${c.authType !== 'password' ? ' selected' : ''}>${tr('panel.ssh.keyFile')}</option>
+                            <option value="password"${c.authType === 'password' ? ' selected' : ''}>${tr('panel.ssh.password')}</option>
                         </select>
                     </div>
                 </div>
                 ${c.authType === 'password' ? `
                     <div class="form-group">
-                        <label>Password</label>
+                        <label>${tr('panel.ssh.password')}</label>
                         <input type="password" data-testid="cred-password-${i}"
-                               placeholder="${c.hasSecret ? 'saved - type to replace' : 'not set'}"
+                               placeholder="${c.hasSecret ? tr('panel.ssh.passwordSaved') : tr('panel.ssh.passwordNotSet')}"
                                oninput="updateSshCredential(${i}, 'newSecret', this.value)">
                         ${c.hasSecret ? `<button class="btn btn-secondary btn-small" data-testid="cred-clear-${i}"
-                                    onclick="clearSshSecret(${i})">Remove saved password</button>` : ''}
+                                    onclick="clearSshSecret(${i})">${tr('panel.ssh.removeSavedPassword')}</button>` : ''}
                     </div>`
                 : `
                     <div class="form-group">
-                        <label>Key file</label>
+                        <label>${tr('panel.ssh.keyFile')}</label>
                         <div class="ssh-row">
                             <input type="text" readonly value="${escapeHtml(c.keyPath || '')}"
-                                   data-testid="cred-key-${i}" placeholder="none selected">
+                                   data-testid="cred-key-${i}" placeholder="${tr('panel.ssh.noneSelected')}">
                             <button class="btn btn-secondary btn-small" data-testid="cred-browse-${i}"
-                                    onclick="browseForKey(${i})">Browse...</button>
+                                    onclick="browseForKey(${i})">${tr('panel.ssh.browse')}</button>
                         </div>
                     </div>`}
                 <div class="ssh-actions">
                     <button class="btn btn-danger btn-small" data-testid="cred-remove-${i}"
-                            onclick="removeSshCredential(${i})">Remove</button>
+                            onclick="removeSshCredential(${i})">${tr('common.remove')}</button>
                 </div>
             </div>`).join('');
     }
@@ -3544,12 +3545,10 @@ function renderSshCredentials(): void {
         const usesPassword = sshCredentials.some((c) => c.authType === 'password');
         note.textContent = !usesPassword ? ''
             : sshEncryption.available
-                ? "Passwords are encrypted using this machine's credential store."
+                ? tr('panel.ssh.encrypted')
                 // Accurate rather than reassuring: it is base64 in a 0600 file,
                 // which is the same protection an unencrypted key in ~/.ssh has.
-                : 'This machine has no credential store, so saved passwords are kept '
-                  + 'unencrypted - protected by file permissions only, the same as an '
-                  + 'unencrypted key in ~/.ssh.';
+                : tr('panel.ssh.unencrypted');
     }
 }
 
@@ -3620,7 +3619,7 @@ async function removeSshCredential(index: number): Promise<void> {
     const users = sshProfiles.filter((p) => p.credentialId === c.id);
     if (users.length > 0) {
         const names = users.map((p) => p.label || p.host).join(', ');
-        if (!confirm(`"${c.label || c.user}" is used by ${names}. Remove it anyway?`)) return;
+        if (!confirm(tr('panel.ssh.credInUseConfirm', { name: c.label || c.user, hosts: names }))) return;
     }
     sshCredentials.splice(index, 1);
     await persistSshProfiles();
@@ -3634,61 +3633,61 @@ function renderSshProfiles(): void {
 
     if (sshProfiles.length === 0) {
         host.innerHTML = `<p class="app-list-empty" data-testid="ssh-empty">
-            No hosts yet. Add one to create projects on another machine.</p>`;
+            ${tr('panel.ssh.noHosts')}</p>`;
         return;
     }
 
     host.innerHTML = sshProfiles.map((p, i) => {
         const r = sshTestResults[p.id];
         const status = r?.testing
-            ? '<span class="ssh-status testing">testing…</span>'
+            ? `<span class="ssh-status testing">${tr('panel.ssh.testing')}</span>`
             : r
-                ? `<span class="ssh-status ${r.ok ? 'ok' : 'bad'}">${r.ok ? `reachable — ${escapeHtml(r.detail)}` : `${escapeHtml(r.stage)}: ${escapeHtml(r.detail)}`}</span>`
+                ? `<span class="ssh-status ${r.ok ? 'ok' : 'bad'}">${r.ok ? tr('panel.ssh.reachable', { detail: escapeHtml(r.detail) }) : `${escapeHtml(r.stage)}: ${escapeHtml(r.detail)}`}</span>`
                 : '';
 
         return `
         <div class="ssh-profile" data-testid="ssh-profile-${i}">
             <div class="form-group">
-                <label>Name</label>
+                <label>${tr('panel.ssh.name')}</label>
                 <input type="text" value="${escapeHtml(p.label)}" data-testid="ssh-label-${i}"
                        oninput="updateSshProfile(${i}, 'label', this.value)" placeholder="EC2 Ubuntu">
             </div>
             <div class="ssh-row">
                 <div class="form-group">
-                    <label>Host</label>
+                    <label>${tr('common.host')}</label>
                     <input type="text" value="${escapeHtml(p.host)}" data-testid="ssh-host-${i}"
                            oninput="updateSshProfile(${i}, 'host', this.value)" placeholder="44.202.33.176">
                 </div>
                 <div class="form-group ssh-port">
-                    <label>Port</label>
+                    <label>${tr('panel.ssh.port')}</label>
                     <input type="number" value="${p.port || 22}" data-testid="ssh-port-${i}"
                            oninput="updateSshProfile(${i}, 'port', this.value)">
                 </div>
                 </div>
                 <div class="form-group">
-                <label>Profile</label>
+                <label>${tr('panel.ssh.profile')}</label>
                 <select data-testid="ssh-cred-${i}"
                         onchange="updateSshProfile(${i}, 'credentialId', this.value)">
-                    <option value="">-- choose a profile --</option>
+                    <option value="">${tr('panel.ssh.chooseProfile')}</option>
                     ${sshCredentials.map((c) => `
                         <option value="${escapeHtml(c.id)}"${p.credentialId === c.id ? ' selected' : ''}
-                            >${escapeHtml(c.label || c.user || 'unnamed')}</option>`).join('')}
+                            >${escapeHtml(c.label || c.user || tr('panel.ssh.unnamed'))}</option>`).join('')}
                 </select>
                 </div>
             <div class="form-group">
-                <label>Zeltro path <span class="form-help">found automatically; override only if needed</span></label>
+                <label>${tr('panel.ssh.zeltroPath')} <span class="form-help">${tr('panel.ssh.zeltroPathHelp')}</span></label>
                 <input type="text" value="${escapeHtml(p.zeltroPath || '')}" data-testid="ssh-zeltro-${i}"
                        oninput="updateSshProfile(${i}, 'zeltroPath', this.value)"
-                       placeholder="detected when you test the connection">
+                       placeholder="${tr('panel.ssh.zeltroPathPlaceholder')}">
             </div>
             <div class="ssh-actions">
                 <button class="btn btn-secondary btn-small" data-testid="ssh-test-${i}"
-                        onclick="testSshProfile(${i})">Test connection</button>
+                        onclick="testSshProfile(${i})">${tr('panel.ssh.testConnection')}</button>
                 <button class="btn btn-danger btn-small" data-testid="ssh-remove-${i}"
-                        onclick="removeSshProfile(${i})">Remove</button>
+                        onclick="removeSshProfile(${i})">${tr('common.remove')}</button>
                 ${r?.stage === 'configure'
                     ? `<button class="btn btn-primary btn-small" data-testid="ssh-configure-${i}"
-                               onclick="configureSshHost(${i})">Run configure</button>`
+                               onclick="configureSshHost(${i})">${tr('panel.ssh.runConfigure')}</button>`
                     : ''}
                 ${status}
             </div>
@@ -3721,8 +3720,7 @@ function updateSshProfile(index: number, field: string, value: string): void {
 async function removeSshProfile(index: number): Promise<void> {
     const p = sshProfiles[index];
     if (!p) return;
-    if (!confirm(`Remove the host "${p.label || p.host || 'unnamed'}"?\n\n`
-        + `Projects on it are not touched — this only removes it from Zeltro's list.`)) return;
+    if (!confirm(tr('panel.ssh.removeHostConfirm', { name: p.label || p.host || tr('panel.ssh.unnamed') }))) return;
     delete sshTestResults[p.id];
     sshProfiles.splice(index, 1);
     renderSshProfiles();
@@ -3736,12 +3734,12 @@ async function configureSshHost(index: number): Promise<void> {
     const p = sshProfiles[index];
     if (!p) return;
 
-    sshTestResults[p.id] = { ok: false, stage: '', detail: 'configuring…', testing: true };
+    sshTestResults[p.id] = { ok: false, stage: '', detail: tr('panel.ssh.configuring'), testing: true };
     renderSshProfiles();
 
     const result = await ipcRenderer.invoke('configure-ssh-host', p);
     if (result.ok) {
-        showSuccess(`${p.label || p.host} configured.`);
+        showSuccess(tr('panel.ssh.configured', { name: p.label || p.host }));
         // Re-test rather than assuming: configure succeeding is not the same as
         // the host now answering a status call.
         await testSshProfile(index);
@@ -3876,22 +3874,22 @@ async function renderAiProfileList(): Promise<void> {
             const isHost = p.id === HOST_DEFAULT_PROFILE;
             return `
             <div class="ai-profile-card${p.id === defaultAiProfileId ? ' is-default' : ''}" data-testid="ai-profile-${id}">
-                <label class="ai-profile-default" title="Pre-selected when you open a session">
+                <label class="ai-profile-default" title="${tr('panel.aiProfiles.defaultTitle')}">
                     <input type="radio" name="ai-default-profile" data-testid="ai-profile-default-${id}"
                            ${p.id === defaultAiProfileId ? 'checked' : ''}
                            onchange="setDefaultAiProfile('${id}')">
-                    Default
+                    ${tr('common.default')}
                 </label>
                 <div class="ai-profile-main">
                     <strong>${escapeHtml(aiProfileLabel(p))}</strong>
                     <span class="form-help">${escapeHtml(isHost
-                        ? 'Uses each host\'s own `zeltro ai-set` configuration. Edit to change what a host uses.'
+                        ? tr('panel.aiProfiles.hostDefaultDetail')
                         : aiProfileDetail(p))}</span>
                 </div>
                 <div class="ai-profile-actions">
-                    <button class="icon-btn" title="Edit" aria-label="Edit ${escapeHtml(aiProfileLabel(p))}"
+                    <button class="icon-btn" title="${tr('common.edit')}" aria-label="${tr('panel.aiProfiles.editAria', { name: escapeHtml(aiProfileLabel(p)) })}"
                             data-testid="ai-profile-edit-${id}" onclick="editAiProfile('${id}')">${icon('edit')}</button>
-                    ${isHost ? '' : `<button class="icon-btn icon-danger" title="Delete" aria-label="Delete ${escapeHtml(p.name)}"
+                    ${isHost ? '' : `<button class="icon-btn icon-danger" title="${tr('common.delete')}" aria-label="${tr('panel.aiProfiles.deleteAria', { name: escapeHtml(p.name) })}"
                             data-testid="ai-profile-delete-${id}" onclick="deleteAiProfile('${id}')">${icon('trash')}</button>`}
                 </div>
             </div>`;
@@ -3921,13 +3919,12 @@ async function editAiProfile(id: string): Promise<void> {
     if (editor) editor.style.display = '';
 
     const title = document.getElementById('ai-editor-title');
-    if (title) title.textContent = isHost ? 'Host default' : profile ? `Edit “${profile.name}”` : 'New profile';
+    if (title) title.textContent = isHost ? tr('panel.aiEditor.hostDefault') : profile ? tr('panel.aiEditor.editTitle', { name: profile.name }) : tr('panel.aiEditor.newProfile');
     const intro = document.getElementById('ai-editor-intro');
     if (intro) {
         intro.textContent = isHost
-            ? 'What each host runs when a session uses Host default — and what `zeltro` uses in a terminal there. '
-              + 'Saved on the host itself; Zeltro installs the agent if it is missing.'
-            : 'Stored in Zeltro and applied to a single session when you pick it. It never changes a host\'s own setting.';
+            ? tr('panel.aiEditor.hostIntro')
+            : tr('panel.aiEditor.profileIntro');
     }
 
     const nameGroup = document.getElementById('ai-profile-name-group');
@@ -3956,7 +3953,7 @@ async function editAiProfile(id: string): Promise<void> {
         if (unattendedGroup) unattendedGroup.style.display = 'none';
 
         const note = document.getElementById('ai-key-note');
-        if (note) note.textContent = profile?.hasKey ? 'A key is stored. Leave blank to keep it.' : 'No key stored.';
+        if (note) note.textContent = profile?.hasKey ? tr('panel.aiEditor.keyStored') : tr('panel.aiEditor.noKey');
         const clearGroup = document.getElementById('ai-clear-key-group');
         const clearBox = document.getElementById('ai-clear-key') as HTMLInputElement | null;
         if (clearGroup) clearGroup.style.display = profile?.hasKey ? 'block' : 'none';
@@ -3987,9 +3984,9 @@ async function saveAiEditor(): Promise<void> {
     const clearKey = !!(document.getElementById('ai-clear-key') as HTMLInputElement)?.checked;
     const rules = AI_AGENT_RULES[agent];
 
-    if (!name) { showFieldError('ai-profile-name', 'Give the profile a name.'); return; }
-    if (!agent) { showFieldError('ai-agent', 'Pick an agent.'); return; }
-    if (rules?.modelRequired && !model) { showFieldError('ai-model', `${agent} requires a model.`); return; }
+    if (!name) { showFieldError('ai-profile-name', tr('panel.aiEditor.nameRequired')); return; }
+    if (!agent) { showFieldError('ai-agent', tr('panel.aiEditor.agentRequired')); return; }
+    if (rules?.modelRequired && !model) { showFieldError('ai-model', tr('panel.aiEditor.modelRequired', { agent })); return; }
 
     const result = await ipcRenderer.invoke('save-ai-profile', {
         id: editingProfileId || undefined, name, agent, model,
@@ -3999,7 +3996,7 @@ async function saveAiEditor(): Promise<void> {
         apiKey, clearKey
     });
     if (!result.ok) {
-        showFieldError('ai-profile-name', result.error || 'Could not save the profile.');
+        showFieldError('ai-profile-name', result.error || tr('panel.aiEditor.saveFailed'));
         return;
     }
     await renderAiProfileList();
@@ -4008,7 +4005,7 @@ async function saveAiEditor(): Promise<void> {
 async function deleteAiProfile(id: string): Promise<void> {
     const profile = aiProfiles.find((p) => p.id === id);
     if (!profile || id === HOST_DEFAULT_PROFILE) return;
-    if (!confirm(`Delete the AI profile “${profile.name}”? Sessions already open with it keep running.`)) return;
+    if (!confirm(tr('panel.aiProfiles.deleteConfirm', { name: profile.name }))) return;
     await ipcRenderer.invoke('delete-ai-profile', id);
     await renderAiProfileList();
 }
@@ -4057,8 +4054,8 @@ async function loadAiSettingsForm(): Promise<void> {
     if (unattendedGroup) unattendedGroup.style.display = cliCaps.unattended ? 'block' : 'none';
     if (unattendedHelp) {
         unattendedHelp.textContent = current.unattended === 'unknown'
-            ? 'Zeltro could not read this from the agent\'s config; shown as off.'
-            : 'Stored in the agent\'s own config file, so it can be undone outside Zeltro.';
+            ? tr('panel.aiEditor.unattendedUnknown')
+            : tr('panel.aiEditor.unattendedStored');
     }
     // Deliberately NOT through onUnattendedChange(): that asks for confirmation,
     // and merely opening Settings must never put a dialog in front of someone
@@ -4070,8 +4067,8 @@ async function loadAiSettingsForm(): Promise<void> {
     const note = document.getElementById('ai-key-note');
     if (note) {
         note.textContent = current.has_api_key
-            ? 'A key is stored. Leave blank to keep it.'
-            : 'No key stored.';
+            ? tr('panel.aiEditor.keyStored')
+            : tr('panel.aiEditor.noKey');
     }
 
     // Only offer "clear the key" when there is one to clear.
@@ -4098,12 +4095,7 @@ function onUnattendedChange(): void {
     // safe direction harder than the unsafe one is the mistake the project
     // removal dialog used to have.
     if (box.checked) {
-        const ok = confirm(
-            'Let the AI agent act without asking permission?\n\n'
-            + 'It will edit files, run commands and install packages in your projects '
-            + 'without stopping for approval each time.\n\n'
-            + 'This is stored in the agent\'s own config and applies wherever you run it, '
-            + 'not just inside Zeltro.');
+        const ok = confirm(tr('panel.aiEditor.unattendedConfirm'));
         if (!ok) box.checked = false;
     }
 
@@ -4142,10 +4134,10 @@ async function onAiAgentChange(): Promise<void> {
         // whichever host that session runs on, and the chooser offers to
         // install the agent there if it is missing.
         status.textContent = editingProfileId !== null && editingProfileId !== HOST_DEFAULT_PROFILE
-            ? 'Needs to be installed on the host a session runs on — Zeltro offers to install it when it is not.'
+            ? tr('panel.aiEditor.statusProfile')
             : agent
-                ? 'Zeltro installs this agent if it is not already present.'
-                : 'Create with AI and Modify with AI stay disabled without an agent.';
+                ? tr('panel.aiEditor.statusInstalls')
+                : tr('panel.aiEditor.statusNoAgent');
     }
 
     // Claude Code talks to Anthropic unless told otherwise, so its endpoint sits
@@ -4163,27 +4155,27 @@ async function onAiAgentChange(): Promise<void> {
     const advancedHelp = document.getElementById('ai-api-base-advanced-help');
     if (advancedHelp) {
         advancedHelp.textContent = agent === 'claude'
-            ? 'Claude Code signs in to Anthropic on its own. Only needed if you are proxying it.'
-            : 'Only needed if you are pointing this agent somewhere other than its default.';
+            ? tr('panel.aiEditor.baseAdvancedClaude')
+            : tr('panel.aiEditor.baseAdvancedOther');
     }
 
     const baseHelp = document.getElementById('ai-api-base-help');
-    if (baseHelp) baseHelp.textContent = rules?.apiBaseNote || '';
+    if (baseHelp) baseHelp.textContent = rules?.apiBaseNoteKey ? tr(rules.apiBaseNoteKey) : '';
 
     renderEndpointPresets(agent);
 
     const modelReq = document.getElementById('ai-model-req');
-    if (modelReq) modelReq.textContent = rules?.modelRequired ? '(required)' : '(optional)';
+    if (modelReq) modelReq.textContent = rules?.modelRequired ? tr('common.required') : tr('common.optional');
 
     const keyReq = document.getElementById('ai-key-req');
-    if (keyReq) keyReq.textContent = rules?.keyRequired ? '(required)' : '(optional)';
+    if (keyReq) keyReq.textContent = rules?.keyRequired ? tr('common.required') : tr('common.optional');
 
     // The endpoint is never enforced on save — blank means "use the agent's
     // default" — so it is always optional wherever the field is shown at all.
     // It was the only one of the three without a marker, which read as required
     // by omission next to two that said otherwise.
     const baseReq = document.getElementById('ai-base-req');
-    if (baseReq) baseReq.textContent = '(optional)';
+    if (baseReq) baseReq.textContent = tr('common.optional');
 
     // Qwen Code wants Node 22+. It runs on 20 with an EBADENGINE warning, which
     // is unsupported — and our own installers pin 20, so say so rather than
@@ -4195,8 +4187,7 @@ async function onAiAgentChange(): Promise<void> {
             const major = await ipcRenderer.invoke('get-node-major');
             if (major > 0 && major < rules.minNode) {
                 nodeWarning.textContent =
-                    `${agent} needs Node ${rules.minNode}+. This machine has Node ${major}, `
-                    + `where it installs with an EBADENGINE warning and is unsupported.`;
+                    tr('panel.aiEditor.nodeTooOld', { agent, min: rules.minNode, major });
                 nodeWarning.style.display = 'block';
             }
         }
@@ -4225,7 +4216,7 @@ async function refreshModelOptions(apiBase: string): Promise<void> {
     if (!list) return;
 
     list.innerHTML = '';
-    if (hint) hint.textContent = 'Looking for available models…';
+    if (hint) hint.textContent = tr('panel.aiEditor.lookingForModels');
 
     // A key is sent only if one is set here; most endpoints that need one will
     // simply return nothing without it, which is the same as not knowing.
@@ -4236,8 +4227,8 @@ async function refreshModelOptions(apiBase: string): Promise<void> {
     if (models.length === 0) {
         if (hint) {
             hint.textContent = isLocalEndpoint(apiBase)
-                ? 'No local server reachable — type the model name.'
-                : 'Could not list models for this endpoint — type the model name.';
+                ? tr('panel.aiEditor.noLocalServer')
+                : tr('panel.aiEditor.noModels');
         }
         return;
     }
@@ -4248,8 +4239,8 @@ async function refreshModelOptions(apiBase: string): Promise<void> {
     list.innerHTML = shown.map((m) => `<option value="${escapeHtml(m)}"></option>`).join('');
     if (hint) {
         hint.textContent = models.length > shown.length
-            ? `${models.length} models available — start typing to filter (showing ${shown.length}).`
-            : `${models.length} model(s) available — start typing to pick one.`;
+            ? tr('panel.aiEditor.modelsTruncated', { count: models.length, shown: shown.length })
+            : tr('panel.aiEditor.modelsAvailable', { count: models.length });
     }
 }
 
@@ -4277,7 +4268,7 @@ async function saveAiSettings(): Promise<void> {
     const rules = AI_AGENT_RULES[agent];
 
     if (agent && rules?.modelRequired && !model) {
-        showFieldError('ai-model', `${agent} requires a model.`);
+        showFieldError('ai-model', tr('panel.aiEditor.modelRequired', { agent }));
         return;
     }
 
@@ -4341,11 +4332,11 @@ async function saveAiSettings(): Promise<void> {
             hostAiCaps.delete(aiHost);
             await renderAiProfileList();
         } else {
-            showError(`Could not set the AI agent (exit ${result.code}). See the output above.`);
+            showError(tr('panel.aiEditor.setFailed', { code: result.code }));
         }
     } catch (error) {
         aiSettingsStreaming = false;
-        showError('Error setting the AI agent: ' + (error as Error).message);
+        showError(tr('panel.aiEditor.setError', { error: (error as Error).message }));
     }
 }
 
@@ -4422,7 +4413,9 @@ function renderCreatePickers(): void {
     if (profileSel) {
         profileSel.innerHTML = aiProfiles.map((p) =>
             `<option value="${escapeHtml(p.id)}"${p.id === createProfileId ? ' selected' : ''}>${
-                escapeHtml(aiProfileLabel(p))}${p.id === defaultAiProfileId ? ' (default)' : ''}</option>`
+                p.id === defaultAiProfileId
+                    ? tr('panel.createAi.defaultProfileOption', { name: escapeHtml(aiProfileLabel(p)) })
+                    : escapeHtml(aiProfileLabel(p))}</option>`
         ).join('');
     }
 }
@@ -4447,7 +4440,7 @@ async function checkCreateReady(): Promise<void> {
     if (warning) {
         warning.innerHTML = escapeHtml(problem.message) + (problem.install
             ? ` <button class="btn btn-secondary btn-small" data-testid="create-install"
-                    onclick="installForCreate('${escapeHtml(problem.install)}')">Install it there</button>`
+                    onclick="installForCreate('${escapeHtml(problem.install)}')">${tr('panel.createAi.installThere')}</button>`
             : '');
         warning.style.display = problem.message ? 'block' : 'none';
     }
@@ -4481,7 +4474,7 @@ function setCreateStage(stage: 'idea' | 'thinking' | 'choose' | 'building'): voi
 
     if (classifyBtn) classifyBtn.style.display = stage === 'idea' ? '' : 'none';
     if (confirmBtn) confirmBtn.style.display = stage === 'choose' ? '' : 'none';
-    if (cancelBtn) cancelBtn.textContent = stage === 'building' ? 'Close' : 'Cancel';
+    if (cancelBtn) cancelBtn.textContent = stage === 'building' ? tr('common.close') : tr('common.cancel');
 }
 
 async function handleClassifyIdea(): Promise<void> {
@@ -4489,7 +4482,7 @@ async function handleClassifyIdea(): Promise<void> {
 
     clearFieldErrors();
     if (!idea) {
-        showFieldError('create-idea', 'Describe what you want to build.');
+        showFieldError('create-idea', tr('panel.createAi.ideaRequired'));
         return;
     }
 
@@ -4499,8 +4492,7 @@ async function handleClassifyIdea(): Promise<void> {
     // only stops Zeltro rejecting it, it does not make the agent accept it.
     // Half-working is worse than declining, so decline with a reason.
     if (idea.startsWith('-')) {
-        showFieldError('create-idea',
-            'Start your description with a word — a leading dash is read as a command-line flag.');
+        showFieldError('create-idea', tr('panel.createAi.leadingDash'));
         return;
     }
 
@@ -4512,7 +4504,7 @@ async function handleClassifyIdea(): Promise<void> {
 
     if (result.status !== 'success' || result.candidates.length === 0) {
         setCreateStage('idea');
-        showFieldError('create-idea', result.message || 'Could not work out a stack for that.');
+        showFieldError('create-idea', result.message || tr('panel.createAi.classifyFailed'));
         return;
     }
 
@@ -4537,10 +4529,10 @@ function renderClassification(result: Classification): void {
 
     list.innerHTML = result.candidates.map((candidate, index) => {
         const tag = candidate.kind === 'app'
-            ? 'ready to run — live in about 2 minutes'
-            : 'custom build — exactly what you asked for, more time and tokens';
+            ? tr('panel.createAi.tagApp')
+            : tr('panel.createAi.tagFramework');
         const badge = index === recommendedIndex
-            ? '<span class="rec-badge">Recommended</span>'
+            ? `<span class="rec-badge">${tr('panel.createAi.recommended')}</span>`
             : '';
 
         return `
@@ -4563,8 +4555,8 @@ function renderClassification(result: Classification): void {
     if (nameInput) nameInput.value = result.project_name || '';
     if (nameHelp) {
         nameHelp.textContent = result.project_name
-            ? 'Becomes the project directory and the hostname.'
-            : 'Your description does not suggest a name — pick one.';
+            ? tr('panel.createAi.nameHelp')
+            : tr('panel.createAi.nameNeeded');
     }
 
     selectCandidate(recommendedIndex >= 0 ? recommendedIndex : 0);
@@ -4594,8 +4586,8 @@ function selectCandidate(index: number): void {
         if (fixed) fixed.style.display = 'block';
         if (fixedText) {
             fixedText.textContent = candidate.database
-                ? `Database: ${candidate.database} — set by the ${candidate.display} installer.`
-                : `Database: managed internally by ${candidate.display}.`;
+                ? tr('panel.createAi.dbFixed', { database: candidate.database, app: candidate.display })
+                : tr('panel.createAi.dbInternal', { app: candidate.display });
         }
     } else {
         if (fixed) fixed.style.display = 'none';
@@ -4610,13 +4602,15 @@ function selectCandidate(index: number): void {
 
         if (dbSelect) {
             dbSelect.innerHTML = ordered.map((db, i) =>
-                `<option value="${escapeHtml(db)}">${escapeHtml(db)}${i === 0 && db === recommended ? ' (recommended)' : ''}</option>`
+                `<option value="${escapeHtml(db)}">${i === 0 && db === recommended
+                    ? tr('panel.createAi.dbRecommendedOption', { database: escapeHtml(db) })
+                    : escapeHtml(db)}</option>`
             ).join('');
         }
         if (dbWhy) {
             dbWhy.textContent = allowed.includes(recommended)
                 ? (classification.database?.reason || '')
-                : `Only engines ${candidate.display} supports are offered.`;
+                : tr('panel.createAi.dbOnlySupported', { framework: candidate.display });
         }
     }
 
@@ -4624,8 +4618,8 @@ function selectCandidate(index: number): void {
     if (confirmBtn) {
         confirmBtn.disabled = false;
         confirmBtn.textContent = candidate.kind === 'app'
-            ? `Install ${candidate.display}`
-            : `Create ${candidate.display} project`;
+            ? tr('panel.createAi.installApp', { app: candidate.display })
+            : tr('panel.createAi.createProject', { framework: candidate.display });
     }
 }
 
@@ -4643,7 +4637,7 @@ async function handleCreateFromChoice(): Promise<void> {
 
     const sanitized = sanitizeContainerName(name);
     if (!sanitized) {
-        showFieldError('create-name', 'Project name must contain at least one valid character.');
+        showFieldError('create-name', tr('panel.createAi.nameInvalid'));
         return;
     }
 
@@ -4653,7 +4647,7 @@ async function handleCreateFromChoice(): Promise<void> {
     if (createHost === 'local') {
         const sudoOk = await ipcRenderer.invoke('ensure-sudo');
         if (!sudoOk) {
-            showError('Could not authenticate for the hosts file change. Run it from a terminal instead.');
+            showError(tr('panel.createAi.sudoFailed'));
             return;
         }
     }
@@ -4665,8 +4659,8 @@ async function handleCreateFromChoice(): Promise<void> {
     const title = document.getElementById('create-build-title');
     if (title) {
         title.textContent = candidate.kind === 'app'
-            ? `Installing ${candidate.display} as "${sanitized}"…`
-            : `Creating ${candidate.display} project "${sanitized}"…`;
+            ? tr('panel.createAi.installing', { app: candidate.display, name: sanitized })
+            : tr('panel.createAi.creating', { framework: candidate.display, name: sanitized });
     }
 
     // Phase 2 is deterministic and identical to the existing flows — no AI.
@@ -4688,8 +4682,8 @@ async function handleCreateFromChoice(): Promise<void> {
         installInProgress = false;
 
         if (result.code !== 0) {
-            showError(`Create failed (exit ${result.code}). See the output above.`);
-            if (title) title.textContent = `Creating "${sanitized}" failed (exit ${result.code}).`;
+            showError(tr('panel.createAi.createFailed', { code: result.code }));
+            if (title) title.textContent = tr('panel.createAi.createFailedTitle', { name: sanitized, code: result.code });
             return;
         }
 
@@ -4702,15 +4696,15 @@ async function handleCreateFromChoice(): Promise<void> {
         const needsBuild = !(candidate.kind === 'app' && classification!.customization_requested === false);
 
         if (needsBuild) {
-            if (title) title.textContent = `"${sanitized}" is ready — now building your idea.`;
+            if (title) title.textContent = tr('panel.createAi.buildingIdea', { name: sanitized });
             openBuildTerminal(sanitized, currentIdea, createHost, createProfileId);
         } else {
-            if (title) title.textContent = `${candidate.display} is installed — http://${sanitized}/`;
-            showSuccess(`${candidate.display} installed at http://${sanitized}/`);
+            if (title) title.textContent = tr('panel.createAi.installedTitle', { app: candidate.display, name: sanitized });
+            showSuccess(tr('panel.createAi.installedToast', { app: candidate.display, name: sanitized }));
         }
     } catch (error) {
         installInProgress = false;
-        showError('Error creating project: ' + (error as Error).message);
+        showError(tr('panel.createAi.createError', { error: (error as Error).message }));
     }
 }
 
@@ -4837,9 +4831,9 @@ function renderWorkspace(): void {
         placeholder.innerHTML = `
             <div class="workspace-empty" data-testid="workspace-empty">
                 <img src="../assets/head-96.png" alt="" width="64" height="64">
-                <h2>Pick a project</h2>
-                <p>Choose one on the left, then ${icon('sparkles')} to open its AI session here.</p>
-                <button class="btn btn-create" onclick="showCreateWithAI()">✨ Create with AI</button>
+                <h2>${tr('panel.workspace.pickProject')}</h2>
+                <p>${tr('panel.workspace.pickProjectHint', { icon: icon('sparkles') })}</p>
+                <button class="btn btn-create" onclick="showCreateWithAI()">${tr('common.createWithAi')}</button>
             </div>`;
         return;
     }
@@ -4853,9 +4847,9 @@ function renderWorkspace(): void {
             ${project.description ? `<p>${escapeHtml(project.description)}</p>` : ''}
             <div class="project-urls">${projectUrls(parsed)}</div>
             ${disabled
-                ? '<p class="form-help">Disabled. Enable it from the list to work on it.</p>'
+                ? `<p class="form-help">${tr('panel.workspace.disabledHint')}</p>`
                 : `<button class="btn btn-create" data-testid="workspace-modify"
-                           onclick="modifyWithAI('${escapeHtml(project.name)}')">✨ Open AI session</button>`}
+                           onclick="modifyWithAI('${escapeHtml(project.name)}')">${tr('panel.workspace.openAiSession')}</button>`}
         </div>`;
 }
 
@@ -4926,14 +4920,15 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     bar.innerHTML = `
         <span class="session-label">${escapeHtml(session.label)}</span>
         ${session.profileLabel ? `<span class="session-profile" data-testid="session-profile-${project}"
-            title="AI profile">${escapeHtml(session.profileLabel)}</span>` : ''}
+            title="${tr('panel.session.aiProfile')}" data-i18n-title="panel.session.aiProfile">${escapeHtml(session.profileLabel)}</span>` : ''}
         <span class="session-status">${escapeHtml(session.status)}</span>
-        <div class="font-size-control" title="Text size — or Ctrl+scroll over the terminal">
-            <button class="icon-btn font-smaller" data-testid="font-smaller" aria-label="Smaller text">A−</button>
+        <div class="font-size-control" title="${tr('panel.session.textSize')}" data-i18n-title="panel.session.textSize">
+            <button class="icon-btn font-smaller" data-testid="font-smaller" aria-label="${tr('panel.session.smallerText')}" data-i18n-aria-label="panel.session.smallerText">A−</button>
             <span class="font-size-readout">${terminalFontSize}px</span>
-            <button class="icon-btn font-larger" data-testid="font-larger" aria-label="Larger text">A+</button>
+            <button class="icon-btn font-larger" data-testid="font-larger" aria-label="${tr('panel.session.largerText')}" data-i18n-aria-label="panel.session.largerText">A+</button>
         </div>
-        <button class="icon-btn icon-danger session-close" title="End this session" aria-label="End this session"
+        <button class="icon-btn icon-danger session-close"
+                title="${tr('panel.session.endSession')}" data-i18n-title="panel.session.endSession" aria-label="${tr('panel.session.endSession')}" data-i18n-aria-label="panel.session.endSession"
                 data-testid="session-close-${project}">${icon('close')}</button>
     `;
     bar.querySelector('.font-smaller')!.addEventListener('click', () => nudgeTerminalFontSize(-1));
@@ -4963,25 +4958,26 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     compose.className = 'tile-compose';
     compose.innerHTML = `
         <div class="compose-bar" data-testid="compose-bar-${project}"
-             title="Drag up to make the message box taller · double-click to reset">
+             title="${tr('panel.session.composeBarTitle')}" data-i18n-title="panel.session.composeBarTitle">
             <button class="compose-toggle" data-testid="compose-toggle-${project}"
-                    aria-label="Hide the message box" title="Hide the message box">
-                <span class="compose-chevron">▾</span> Message the agent</button>
+                    aria-label="${tr('panel.session.hideMessageBox')}" title="${tr('panel.session.hideMessageBox')}">
+                <span class="compose-chevron">▾</span> <span data-i18n="panel.session.messageAgent">${tr('panel.session.messageAgent')}</span></button>
             <span class="compose-grip" aria-hidden="true"></span>
         </div>
         <div class="compose-body">
         <textarea class="tile-compose-input" rows="3"
                   data-testid="compose-input-${project}"
-                  placeholder="Tell the agent what to change…  (Ctrl+Enter to send)"></textarea>
+                  placeholder="${tr('panel.session.composePlaceholder')}" data-i18n-placeholder="panel.session.composePlaceholder"></textarea>
         <div class="tile-compose-actions">
             <button class="btn btn-secondary btn-small"
                     data-testid="compose-attach-${project}"
-                    title="Attach files for the agent to read"
+                    title="${tr('panel.session.attachFiles')}" data-i18n-title="panel.session.attachFiles"
                     onclick="attachFiles('${project}')">📎</button>
             <button class="btn btn-secondary btn-small mic-button"
                     data-testid="compose-mic-${project}"
-                    title="Dictate" onclick="toggleDictation(this)">🎤</button>
-            <button class="icon-btn icon-ai compose-send" title="Send (Ctrl+Enter)" aria-label="Send"
+                    title="${tr('panel.session.dictate')}" onclick="toggleDictation(this)">🎤</button>
+            <button class="icon-btn icon-ai compose-send"
+                    title="${tr('panel.session.sendTitle')}" data-i18n-title="panel.session.sendTitle" aria-label="${tr('common.send')}" data-i18n-aria-label="common.send"
                     data-testid="compose-send-${project}"
                     onclick="sendCompose('${project}')">${icon('send')}</button>
         </div>
@@ -5010,6 +5006,8 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     view.appendChild(bar);
     view.appendChild(viewport);
     view.appendChild(compose);
+    // Tagged above, so a language change relabels the parts that stay put.
+    applyI18n(view);
     // A new view has to agree with the current dictation setting, not the markup.
     setTimeout(refreshMicButtons, 0);
     return view;
