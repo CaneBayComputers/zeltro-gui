@@ -39,6 +39,17 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools zstd
 
       - run: npm ci
+      # The version inside each package is the release tag's. Installed Windows
+      # copies compare it with the newest release to decide whether to update,
+      # so a package.json that was not bumped would offer the same release
+      # forever, or never.
+      - name: Version from the release tag
+        if: github.event_name == 'release' || inputs.attach_to_tag != ''
+        shell: bash
+        run: |
+          tag="${{ github.event_name == 'release' && github.event.release.tag_name || inputs.attach_to_tag }}"
+          npm version --no-git-tag-version --allow-same-version "${tag#v}"
+
       - run: npm run build-ts
 
       - name: Build deb, rpm and pacman
@@ -78,6 +89,17 @@ jobs:
           cache: 'npm'
 
       - run: npm ci
+      # The version inside each package is the release tag's. Installed Windows
+      # copies compare it with the newest release to decide whether to update,
+      # so a package.json that was not bumped would offer the same release
+      # forever, or never.
+      - name: Version from the release tag
+        if: github.event_name == 'release' || inputs.attach_to_tag != ''
+        shell: bash
+        run: |
+          tag="${{ github.event_name == 'release' && github.event.release.tag_name || inputs.attach_to_tag }}"
+          npm version --no-git-tag-version --allow-same-version "${tag#v}"
+
       - run: npm run build-ts
 
       # Both architectures rather than a universal binary: node-pty is a native
@@ -91,10 +113,50 @@ jobs:
           name: macos-packages
           path: release/*.dmg
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - run: npm ci
+      # The version inside each package is the release tag's. Installed Windows
+      # copies compare it with the newest release to decide whether to update,
+      # so a package.json that was not bumped would offer the same release
+      # forever, or never.
+      - name: Version from the release tag
+        if: github.event_name == 'release' || inputs.attach_to_tag != ''
+        shell: bash
+        run: |
+          tag="${{ github.event_name == 'release' && github.event.release.tag_name || inputs.attach_to_tag }}"
+          npm version --no-git-tag-version --allow-same-version "${tag#v}"
+
+      - run: npm run build-ts
+
+      # The installer: NSIS, unsigned. npmRebuild is off because every native
+      # module here ships Windows prebuilds (node-pty's win32-x64, onnxruntime),
+      # and a from-source rebuild of node-pty is what would need Visual Studio.
+      - name: Build the Windows installer
+        run: npx electron-builder --win nsis --x64 --publish never -c.npmRebuild=false
+
+      # latest.yml and the .blockmap are what installed copies read to update
+      # themselves; the .exe alone is not enough.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-packages
+          path: |
+            release/*.exe
+            release/*.exe.blockmap
+            release/latest.yml
+
   attach:
     # Publishing the artifacts onto a release is a separate job so a failed
     # build never half-populates a release's download list.
-    needs: [linux, macos]
+    needs: [linux, macos, windows]
     runs-on: ubuntu-latest
     if: github.event_name == 'release' || inputs.attach_to_tag != ''
     steps:
@@ -105,7 +167,7 @@ jobs:
       - name: Checksums
         run: |
           cd artifacts
-          find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.dmg' \) \
+          find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.dmg' -o -name '*.exe' \) \
             -exec sha256sum {} + | sed 's|\./[a-z-]*/||' > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -117,6 +179,9 @@ jobs:
             artifacts/**/*.rpm
             artifacts/**/*.pkg.tar.zst
             artifacts/**/*.dmg
+            artifacts/**/*.exe
+            artifacts/**/*.exe.blockmap
+            artifacts/**/latest.yml
             artifacts/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

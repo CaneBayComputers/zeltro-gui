@@ -3668,6 +3668,60 @@ async function run() {
         found.length === 0, found.join('; '));
     }
 
+    // --- The Windows installer ------------------------------------------
+    //
+    // A real NSIS .exe built on GitHub's Windows runner, replacing the
+    // PowerShell route for customers. Unsigned by choice, so SmartScreen warns;
+    // everything else should be as a proper install is.
+    {
+      const pkg = JSON.parse(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8'));
+      const nsis = pkg.build?.nsis || {};
+      check('the Windows build is an NSIS installer',
+        (pkg.build?.win?.target || []).some((x) => (x.target || x) === 'nsis'), JSON.stringify(pkg.build?.win));
+      check('it installs for the current user by default, with no admin prompt',
+        nsis.oneClick === false && nsis.perMachine === false, JSON.stringify(nsis));
+      check('it makes Start Menu and Desktop shortcuts and offers to launch',
+        nsis.createStartMenuShortcut && nsis.createDesktopShortcut && nsis.runAfterFinish);
+      check('uninstalling keeps the person\'s settings', nsis.deleteAppDataOnUninstall === false);
+      check('the installer asks for a language, in every one NSIS has of ours',
+        nsis.multiLanguageInstaller && nsis.displayLanguageSelector
+        && ['en_US', 'es_ES', 'pt_BR', 'fr_FR', 'de_DE', 'zh_CN', 'ja_JP'].every((l) => (nsis.installerLanguages || []).includes(l)));
+      const nsh = fsMod.readFileSync(pathMod.join(ROOT, nsis.include || 'packaging/installer.nsh'), 'utf8');
+      check('the installer hands its language to the app', /installer-language\.txt/.test(nsh) && /\$LANGUAGE/.test(nsh));
+      const mainW = fsMod.readFileSync(pathMod.join(ROOT, 'src/main.ts'), 'utf8');
+      check('the app maps each installer language back to its own',
+        [[1033, 'en'], [3082, 'es'], [1046, 'pt'], [1036, 'fr'], [1031, 'de'], [2052, 'zh-Hans'], [1041, 'ja']]
+          .every(([id, code]) => new RegExp(`${id}: '${code}'`).test(mainW)));
+      check('installed copies update from this repo\'s GitHub Releases',
+        (pkg.build?.publish || []).some((p) => p.provider === 'github' && p.repo === 'zeltro-gui')
+        && !!(pkg.dependencies || {})['electron-updater']);
+      // Otherwise moving from the PowerShell install to the installer loses
+      // every SSH host and AI profile: Electron names the folder after the app.
+      check('settings live in one folder however Zeltro was installed',
+        /app\.setPath\('userData', pinned\)/.test(mainW) && /path\.join\(appData, 'zeltro-gui'\)/.test(mainW)
+        && /hasSwitch\('user-data-dir'\)/.test(mainW));
+      check('the taskbar matches the installed shortcuts', /setAppUserModelId\('com\.canebaycomputers\.zeltro'\)/.test(mainW));
+
+      const wf = fsMod.readFileSync(pathMod.join(ROOT, '.github/workflows/build-packages.yml'), 'utf8');
+      check('releases build the Windows installer on a Windows runner',
+        /windows:\s*\n\s*runs-on: windows-latest/.test(wf) && /--win nsis/.test(wf));
+      check('a release carries what installed copies need to update',
+        /artifacts\/\*\*\/latest\.yml/.test(wf) && /artifacts\/\*\*\/\*\.exe\.blockmap/.test(wf) && /artifacts\/\*\*\/\*\.exe/.test(wf));
+      check('each package\'s version is the release tag\'s', (wf.match(/Version from the release tag/g) || []).length >= 3);
+
+      // The Updates panel for an installed copy: a version, a download, a restart.
+      const rows = await win.evaluate(() => ({
+        current: window.__renderAppUpdateRow({ local: '1.2.0', remote: '1.2.0' }),
+        available: window.__renderAppUpdateRow({ local: '1.2.0', remote: '1.3.0', appState: 'available' }),
+        downloading: window.__renderAppUpdateRow({ local: '1.2.0', remote: '1.3.0', appState: 'downloading', percent: 40 }),
+        ready: window.__renderAppUpdateRow({ local: '1.2.0', remote: '1.3.0', appState: 'ready' })
+      }));
+      check('an up-to-date install offers nothing to do', !/<button/.test(rows.current) && /1\.2\.0/.test(rows.current));
+      check('an available update offers to download it', /1\.3\.0/.test(rows.available) && /update-run-app/.test(rows.available));
+      check('a download shows its progress', /40/.test(rows.downloading) && !/<button/.test(rows.downloading));
+      check('a downloaded update waits for the person to restart', /update-install-app/.test(rows.ready));
+    }
+
     // Arch-only landmines, both from the CLI's installer.
     const archBody = fsMod.readFileSync(pathMod.join(ROOT, 'install-arch.sh'), 'utf8');
     check('arch initialises the pacman keyring', /pacman-key --init/.test(archBody));

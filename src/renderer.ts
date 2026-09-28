@@ -541,6 +541,9 @@ async function loadProjects(): Promise<void> {
         // leave its projects on screen forever.
         const configured = new Set(dashboardHosts.map((h) => h.id));
         projects = projects.filter((p) => configured.has((p as any).hostId || 'local'));
+        // Its "did not respond" line too: that was kept after the host was
+        // deleted, naming a machine that is no longer configured.
+        for (const id of Object.keys(hostErrors)) if (!configured.has(id)) delete hostErrors[id];
 
         renderProjects();
         renderFilterBar();   // counts derive from the project list
@@ -7313,6 +7316,9 @@ async function submitEditProject(): Promise<void> {
 (window as any).dismissUpdateBanner = dismissUpdateBanner;
 (window as any).__autoUpdateCheck = autoUpdateCheckEnabled;
 (window as any).runUpdate = runUpdate;
+(window as any).downloadAppUpdate = downloadAppUpdate;
+(window as any).installAppUpdate = installAppUpdate;
+(window as any).__renderAppUpdateRow = renderAppUpdateRow;
 (window as any).__updateStatus = () => updateStatus;
 (window as any).addSshCredential = addSshCredential;
 (window as any).updateSshCredential = updateSshCredential;
@@ -7563,6 +7569,7 @@ function renderUpdates(): void {
     }
 
     host.innerHTML = updateStatus.map((r) => {
+        if ((r as any).kind === 'app') return renderAppUpdateRow(r as any);
         let state: string;
         let cls: string;
         if (r.error)            { state = r.error; cls = 'bad'; }
@@ -7585,6 +7592,60 @@ function renderUpdates(): void {
         </div>`;
     }).join('');
 }
+
+// An installed copy (the Windows installer) updates from GitHub Releases, not
+// git: a version, a download, and a restart to put it in. The restart is the
+// person's call — it ends every open terminal session.
+function renderAppUpdateRow(r: { local: string; remote: string; error?: string; appState?: string; percent?: number }): string {
+    let state = tr('flow.updates.upToDate');
+    let cls = 'ok';
+    let action = '';
+    if (r.error) {
+        state = r.error; cls = 'bad';
+    } else if (r.appState === 'available') {
+        state = tr('flow.updates.appAvailable', { version: r.remote }); cls = 'bad';
+        action = `<button class="btn btn-primary btn-small" data-testid="update-run-app"
+                          onclick="downloadAppUpdate()">${tr('common.update')}</button>`;
+    } else if (r.appState === 'downloading') {
+        state = tr('flow.updates.appDownloading', { percent: r.percent ?? 0 }); cls = 'testing';
+    } else if (r.appState === 'ready') {
+        state = tr('flow.updates.appReady'); cls = 'ok';
+        action = `<button class="btn btn-primary btn-small" data-testid="update-install-app"
+                          onclick="installAppUpdate()">${tr('flow.updates.restartInstall')}</button>`;
+    }
+    return `
+        <div class="update-row" data-testid="update-app">
+            <div class="update-head">
+                <strong>Zeltro</strong>
+                <span class="update-branch">${escapeHtml(tr('flow.updates.version', { version: r.local }))}</span>
+            </div>
+            <p class="ssh-status ${cls}" data-testid="update-state-app">${escapeHtml(state)}</p>
+            ${action}
+        </div>`;
+}
+
+function patchAppUpdate(patch: Record<string, unknown>): void {
+    updateStatus = updateStatus.map((r: any) => (r.kind === 'app' ? { ...r, ...patch } : r));
+    renderUpdates();
+    renderUpdateBanner();
+}
+
+async function downloadAppUpdate(): Promise<void> {
+    patchAppUpdate({ appState: 'downloading', percent: 0 });
+    const result = await ipcRenderer.invoke('download-app-update');
+    if (!result?.ok) {
+        patchAppUpdate({ appState: 'available' });
+        showError(tr('flow.updates.appDownloadFailed', { error: result?.error || '' }));
+    }
+}
+
+async function installAppUpdate(): Promise<void> {
+    await ipcRenderer.invoke('install-app-update');
+}
+
+ipcRenderer.on('app-update-progress', (_event: any, u: { state: string; percent: number }) => {
+    patchAppUpdate({ appState: u.state, percent: u.percent });
+});
 
 async function showUpdates(): Promise<void> {
     showModal('updates-modal');

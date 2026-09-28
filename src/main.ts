@@ -9,6 +9,35 @@ import * as crypto from 'crypto';
 import * as http from 'http';
 import * as https from 'https';
 
+// One settings folder, whichever way Zeltro was installed.
+//
+// Electron names the folder after the app: "zeltro-gui" when run from a
+// checkout, but "Zeltro" in a packaged build (the productName). So someone who
+// moved from the PowerShell or source install to the Windows installer — or
+// from a .deb back to a checkout — would find their SSH hosts, AI profiles and
+// language gone. Pinned to "zeltro-gui", and a packaged build's old "Zeltro"
+// folder is carried over the first time. The test suite passes its own
+// --user-data-dir, which is left alone.
+(() => {
+  if (app.commandLine.hasSwitch('user-data-dir')) return;
+  const appData = app.getPath('appData');
+  const pinned = path.join(appData, 'zeltro-gui');
+  const legacy = path.join(appData, 'Zeltro');
+  try {
+    if (!fs.existsSync(pinned) && legacy !== pinned && fs.existsSync(legacy)) {
+      fs.cpSync(legacy, pinned, { recursive: true });
+    }
+  } catch {
+    // A failed copy only means starting fresh; the old folder is untouched.
+  }
+  app.setPath('userData', pinned);
+})();
+
+// Windows groups taskbar buttons and matches pinned shortcuts by this id. The
+// installer's shortcuts carry the appId; without the same id here, a running
+// Zeltro showed as a second, separate taskbar icon beside its own pin.
+if (process.platform === 'win32') app.setAppUserModelId('com.canebaycomputers.zeltro');
+
 // Debug log file path
 const debugLogPath: string = path.join(os.tmpdir(), 'zeltro-gui-debug.log');
 
@@ -686,7 +715,26 @@ function writeUiSettings(patch: UiSettings): UiSettings {
 // What the OS is set to, as our closest language. Only a suggestion: the
 // first-run screen pre-selects it and asks.
 function suggestedLanguage(): string {
+  const fromInstaller = installerLanguage();
+  if (fromInstaller) return fromInstaller;
   try { return matchLanguage(app.getPreferredSystemLanguages?.()[0] || app.getLocale()); } catch { return 'en'; }
+}
+
+// The language picked in the Windows installer, if this copy came from it
+// (packaging/installer.nsh writes the Windows language id next to resources).
+const WINDOWS_LANGUAGE_IDS: Record<number, string> = {
+  1033: 'en', 2057: 'en', 3082: 'es', 1034: 'es', 2058: 'es', 1046: 'pt', 2070: 'pt',
+  1036: 'fr', 3084: 'fr', 1031: 'de', 3079: 'de', 2052: 'zh-Hans', 4100: 'zh-Hans', 1041: 'ja'
+};
+
+function installerLanguage(): string {
+  if (!app.isPackaged) return '';
+  try {
+    const id = Number(fs.readFileSync(path.join(process.resourcesPath, 'installer-language.txt'), 'utf8').trim());
+    return WINDOWS_LANGUAGE_IDS[id] || '';
+  } catch {
+    return '';
+  }
 }
 
 function applyStoredLanguage(): void {
@@ -1301,10 +1349,96 @@ interface RepoStatus {
   behind: number; ahead: number;
   dirty: boolean;
   error?: string;
+  /** 'app' is an installed copy updated from GitHub Releases, not a checkout. */
+  kind?: 'app';
+  /** For kind 'app': where the update has got to. */
+  appState?: 'available' | 'downloading' | 'ready';
+  percent?: number;
 }
 
-ipcMain.handle('check-updates', async (): Promise<RepoStatus[]> => {
-  return repoPaths().map(({ id, label, dir }) => {
+// --- Updating an installed copy (the Windows installer) -----------------------
+//
+// A checkout updates itself with git. An installed copy has no checkout: it
+// updates from this repo's GitHub Releases through electron-updater, which the
+// installer's latest.yml there describes. Download on request, install on
+// restart — never silently mid-session, since restarting ends every terminal.
+//
+// Windows only for now: that is where the installer is. The .deb/.rpm are
+// updated by the system's package manager.
+
+let appUpdater: any = null;
+let appUpdate: { state: 'none' | 'available' | 'downloading' | 'ready'; version: string; percent: number; error: string } =
+  { state: 'none', version: '', percent: 0, error: '' };
+
+function updaterFor(sender?: Electron.WebContents): any {
+  if (appUpdater) return appUpdater;
+  const { autoUpdater } = require('electron-updater');
+  autoUpdater.autoDownload = false;
+  // If someone downloads an update and then quits instead of restarting, it
+  // still goes in on the way out.
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('download-progress', (p: { percent: number }) => {
+    appUpdate = { ...appUpdate, state: 'downloading', percent: Math.round(p.percent) };
+    if (sender && !sender.isDestroyed()) sender.send('app-update-progress', appUpdate);
+  });
+  autoUpdater.on('update-downloaded', () => {
+    appUpdate = { ...appUpdate, state: 'ready', percent: 100 };
+    if (sender && !sender.isDestroyed()) sender.send('app-update-progress', appUpdate);
+  });
+  autoUpdater.on('error', (e: Error) => { appUpdate = { ...appUpdate, error: e.message }; });
+  appUpdater = autoUpdater;
+  return appUpdater;
+}
+
+function updatesFromReleases(): boolean {
+  return app.isPackaged && process.platform === 'win32';
+}
+
+async function appUpdateStatus(sender: Electron.WebContents): Promise<RepoStatus> {
+  const version = app.getVersion();
+  const base: RepoStatus = {
+    id: 'app', kind: 'app', label: PRODUCT, dir: '', branch: '', local: version, remote: version,
+    behind: 0, ahead: 0, dirty: false
+  };
+  // A download in flight or finished is the answer; checking again would only
+  // lose track of it.
+  if (appUpdate.state === 'downloading' || appUpdate.state === 'ready') {
+    return { ...base, remote: appUpdate.version, behind: 1, appState: appUpdate.state, percent: appUpdate.percent };
+  }
+  try {
+    const result = await updaterFor(sender).checkForUpdates();
+    const latest = result?.updateInfo?.version || version;
+    const newer = latest !== version && result?.isUpdateAvailable !== false;
+    appUpdate = { state: newer ? 'available' : 'none', version: latest, percent: 0, error: '' };
+    return newer ? { ...base, remote: latest, behind: 1, appState: 'available' } : { ...base, remote: latest };
+  } catch (error) {
+    return { ...base, error: t('sys.update.unreachable', { detail: String((error as Error).message).split('\n')[0] }) };
+  }
+}
+
+ipcMain.handle('download-app-update', async (event: IpcMainInvokeEvent) => {
+  if (!updatesFromReleases()) return { ok: false };
+  try {
+    appUpdate = { ...appUpdate, state: 'downloading', percent: 0 };
+    await updaterFor(event.sender).downloadUpdate();
+    return { ok: true };
+  } catch (error) {
+    appUpdate = { ...appUpdate, state: 'available' };
+    return { ok: false, error: (error as Error).message };
+  }
+});
+
+ipcMain.handle('install-app-update', async () => {
+  if (!updatesFromReleases() || appUpdate.state !== 'ready') return { ok: false };
+  // isSilent: the installer runs without its pages; forceRunAfter: Zeltro comes
+  // back up when it is done.
+  setImmediate(() => updaterFor().quitAndInstall(true, true));
+  return { ok: true };
+});
+
+ipcMain.handle('check-updates', async (event: IpcMainInvokeEvent): Promise<RepoStatus[]> => {
+  const installed = updatesFromReleases() ? [await appUpdateStatus(event.sender)] : [];
+  return installed.concat(repoPaths().map(({ id, label, dir }) => {
     const branch = git(dir, ['rev-parse', '--abbrev-ref', 'HEAD']).out;
     const base: RepoStatus = {
       id, label, dir, branch, local: '', remote: '', behind: 0, ahead: 0, dirty: false
@@ -1325,7 +1459,7 @@ ipcMain.handle('check-updates', async (): Promise<RepoStatus[]> => {
     const dirty = git(dir, ['status', '--porcelain']).out !== '';
 
     return { ...base, local, remote, ahead: ahead || 0, behind: behind || 0, dirty };
-  });
+  }));
 });
 
 // Pull one repo. Refuses rather than risking someone's uncommitted work.
