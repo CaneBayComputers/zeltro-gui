@@ -3746,7 +3746,7 @@ async function run() {
       // A clean Windows machine has no Visual C++ runtime, and onnxruntime
       // (dictation) cannot load without it. It ships app-local, beside the module.
       check('the Windows build ships the Visual C++ runtime beside onnxruntime',
-        /msvcp140\.dll/.test(wf) && /vcruntime140\.dll/.test(wf) && /vcruntime140_1\.dll/.test(wf)
+        /msvcp140\.dll/.test(wf) && /msvcp140_1\.dll/.test(wf) && /vcruntime140\.dll/.test(wf) && /vcruntime140_1\.dll/.test(wf)
         && /onnxruntime-node\/bin\/napi-v6\/win32\/x64/.test(wf));
       const pkgU = JSON.parse(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8'));
       check('native libraries are unpacked from the asar so the OS can load them',

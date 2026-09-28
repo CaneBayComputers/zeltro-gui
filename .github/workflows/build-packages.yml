@@ -155,7 +155,10 @@ jobs:
           crt=$(ls -d "$vs"/VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT | sort | tail -1)
           echo "VC++ runtime from: $crt"
           dest=node_modules/onnxruntime-node/bin/napi-v6/win32/x64
-          cp "$crt"/msvcp140.dll "$crt"/vcruntime140.dll "$crt"/vcruntime140_1.dll "$dest"/
+          # Exactly what the binaries import (objdump -p): onnxruntime.dll also
+          # needs msvcp140_1, which a first attempt missed. The api-ms-win-crt
+          # imports are the Universal CRT, part of Windows 10 and 11.
+          cp "$crt"/msvcp140.dll "$crt"/msvcp140_1.dll "$crt"/vcruntime140.dll "$crt"/vcruntime140_1.dll "$dest"/
           ls -la "$dest"
 
       # bash, not the runner's default PowerShell: pwsh splits -c.npmRebuild
