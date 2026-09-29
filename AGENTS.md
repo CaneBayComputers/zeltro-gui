@@ -448,7 +448,12 @@ changed and why it is safe — the commit list is already on the PR page.
     passes `scrub()`, and usage fields are an allowlist. Addresses come from
     `src/services.ts` (empty until production, overridable by env or
     `services.json` in the settings folder).
-  - **Production requirement:** nginx in front of Umami, Bugsink and the
-    license server must not log client IPs. /privacy promises it.
+  - **Production services** (EC2, `/opt/zeltro-telemetry`, Docker compose):
+    Umami at `stats.zeltro.build`, Bugsink at `errors.zeltro.build`. nginx
+    in front logs client IPs, kept 14 days by logrotate, and passes the real
+    IP to Umami for location. Umami and Bugsink store no IP themselves. That
+    is what /privacy says (Shawn, 2026-09-29): change the policy with the
+    servers, never one without the other. The license server is not deployed
+    yet (`licenseUrl` stays empty in `PRODUCTION`).
   - `private: true` stays in package.json. It blocks an accidental
     `npm publish` and has nothing to do with the licence.

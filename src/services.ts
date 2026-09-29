@@ -31,13 +31,16 @@ export interface Services {
 }
 
 const PRODUCTION: Services = {
+  // Usage counts and error reports: Umami and Bugsink on the EC2 box
+  // (/opt/zeltro-telemetry, 2026-09-29). The license server is not deployed
+  // yet, so license checks stay off in released builds.
   licenseUrl: '',
   // The production signing key's public half (zeltro-license, 2026-09-28). The
   // private half is in CREDENTIALS.md and must be the one the deployed server uses.
   licensePublicKey: 'ygP7E6vb5aekoHiI3nOvLqJF8EzTwc2DbCW1JvofvLk=',
-  errorsDsn: '',
-  usageUrl: '',
-  usageSite: ''
+  errorsDsn: 'https://dcb5b430b231412ea62cfb37607ffc32@errors.zeltro.build/1',
+  usageUrl: 'https://stats.zeltro.build',
+  usageSite: '4fe14e02-aee7-48e4-8074-8ec99256ac90'
 };
 
 const ENV: Record<keyof Services, string> = {
@@ -51,7 +54,12 @@ const ENV: Record<keyof Services, string> = {
 export function loadServices(userData: string, env: NodeJS.ProcessEnv = process.env, packaged = false): Services {
   let file: Partial<Services> = {};
   try { file = JSON.parse(fs.readFileSync(path.join(userData, 'services.json'), 'utf8')); } catch { /* none */ }
-  const out = { ...PRODUCTION };
+  // Only a packaged build reports to production. A development run (npm run
+  // dev, the suite, a script) would otherwise land in the real stats and error
+  // list; it reports nowhere unless pointed somewhere by env or services.json.
+  const out: Services = packaged
+    ? { ...PRODUCTION }
+    : { licenseUrl: '', licensePublicKey: PRODUCTION.licensePublicKey, errorsDsn: '', usageUrl: '', usageSite: '' };
   for (const k of Object.keys(ENV) as Array<keyof Services>) {
     if (k === 'licensePublicKey' && packaged) continue;
     const v = env[ENV[k]] ?? (typeof file[k] === 'string' ? file[k] : undefined);

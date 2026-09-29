@@ -720,7 +720,7 @@ async function loadConfiguration(): Promise<void> {
             const homeDir = await ipcRenderer.invoke('get-home-directory');
             console.log('🏠 Home directory:', homeDir);
             
-            const defaultProjectsDir = `${homeDir}/podium-projects`;
+            const defaultProjectsDir = `${homeDir}/zeltro-projects`;
             console.log('📁 Default projects directory:', defaultProjectsDir);
             
             projectsDirInputDefault.value = defaultProjectsDir;
@@ -729,8 +729,8 @@ async function loadConfiguration(): Promise<void> {
         } catch (error) {
             console.error('❌ Error getting home directory:', error);
             // Fallback to a reasonable default
-            projectsDirInputDefault.value = '~/podium-projects';
-            console.log('🔄 Fallback: Set projects directory to ~/podium-projects');
+            projectsDirInputDefault.value = '~/zeltro-projects';
+            console.log('🔄 Fallback: Set projects directory to ~/zeltro-projects');
         }
     } else {
         console.error('❌ Projects directory input element not found for default setting!');

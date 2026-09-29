@@ -14,7 +14,7 @@ import {
 } from './wsl';
 import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage } from 'electron';
 import * as path from 'path';
-import { spawn, ChildProcess, execSync } from 'child_process';
+import { spawn, spawnSync, ChildProcess, execSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as crypto from 'crypto';
@@ -192,28 +192,17 @@ type ZeltroStatus = 'configured' | 'not-configured' | 'not-installed';
 
 // Zeltro's machine-wide config. Written by `zeltro configure`; the CLI reads it
 // from this fixed path, so there is nothing to search for.
-// Same transition as the binary name: the CLI moves its config directory
-// separately, so a machine can be mid-rename with the old one still in place.
-// Whichever exists is the real one; a GUI that only looks at the new path
-// reports "not configured" on a configured install.
-const ZELTRO_ENV_CANDIDATES = ['/etc/zeltro-cli/.env', '/etc/podium-cli/.env'];
-
+// The CLI's configuration, written by `zeltro configure`.
 function zeltroEnvPath(): string {
-  return ZELTRO_ENV_CANDIDATES.find((p) => fs.existsSync(p)) || ZELTRO_ENV_CANDIDATES[0]!;
+  return '/etc/zeltro-cli/.env';
 }
 
 // Installed location of the CLI itself. Only used as a fallback when `zeltro`
-// is not on PATH.
-// Same transition as the binary and the config dir. Observed mid-rename on this
-// machine: the CLI's entry script had already become src/zeltro while the
-// install directory was still podium-cli and /usr/local/bin/podium had become a
-// DANGLING symlink — so neither name resolved and a working install looked
-// absent. Whichever directory exists is the real one.
+// is not on PATH (a .desktop launch, say). Whichever directory exists is the
+// real one.
 const ZELTRO_CLI_DIR_CANDIDATES = [
   '/usr/local/share/zeltro-cli',
-  '/usr/local/share/podium-cli',
-  '/opt/zeltro-cli',
-  '/opt/podium-cli'
+  '/opt/zeltro-cli'
 ];
 
 function zeltroCliDir(): string {
@@ -261,17 +250,8 @@ function resolveBinary(name: string): string | null {
   return null;
 }
 
-// The CLI was renamed from podium to zeltro, and the two do not update in
-// lockstep — a GUI update can land before the CLI one, or the other way round.
-// A machine mid-upgrade has the old binary and nothing else, and a GUI that
-// only knows the new name reports "not installed" on a working install.
-//
-// Transitional on purpose: remove the fallback once the rename has been out
-// long enough that nobody is running the old CLI.
-const LEGACY_CLI_BIN = 'podium';
-
 function resolveZeltro(): { command: string; prefix: string[] } {
-  const found = resolveBinary(CLI_BIN) || resolveBinary(LEGACY_CLI_BIN);
+  const found = resolveBinary(CLI_BIN);
   if (found) return { command: found, prefix: [] };
 
   // Last resort: the CLI's own entry script, run through bash so it does not
@@ -280,11 +260,9 @@ function resolveZeltro(): { command: string; prefix: string[] } {
   // install can flip while the app is running, which is precisely what happened
   // here.
   for (const dir of ZELTRO_CLI_DIR_CANDIDATES) {
-    for (const name of [CLI_BIN, LEGACY_CLI_BIN]) {
-      const shipped = path.join(dir, 'src', name);
-      if (fs.existsSync(shipped)) {
-        return { command: 'bash', prefix: [shipped] };
-      }
+    const shipped = path.join(dir, 'src', CLI_BIN);
+    if (fs.existsSync(shipped)) {
+      return { command: 'bash', prefix: [shipped] };
     }
   }
 
@@ -1168,7 +1146,7 @@ ipcMain.handle('test-ssh-profile', async (
       // `zeltro configure` writes PROJECTS_DIR into that file, and every project
       // command depends on it — same file path on macOS as on Linux.
       const probe = REMOTE_ZELTRO_CANDIDATES.map((c) => `test -x ${c} && echo BIN=${c}`).join('; ')
-        + '; { grep -qs "^PROJECTS_DIR=" /etc/zeltro-cli/.env || grep -qs "^PROJECTS_DIR=" /etc/podium-cli/.env; }'
+        + '; grep -qs "^PROJECTS_DIR=" /etc/zeltro-cli/.env'
         + ' && echo CONFIGURED';
 
       conn.exec(probe, (probeErr: any, probeStream: any) => {
@@ -1382,8 +1360,7 @@ interface RepoStatus {
 // installer's latest.yml there describes. Download on request, install on
 // restart — never silently mid-session, since restarting ends every terminal.
 //
-// Windows only for now: that is where the installer is. The .deb/.rpm are
-// updated by the system's package manager.
+// Windows here; Linux and macOS have their own paths below.
 
 let appUpdater: any = null;
 let appUpdate: { state: 'none' | 'available' | 'downloading' | 'ready'; version: string; percent: number; error: string } =
@@ -1410,7 +1387,7 @@ function updaterFor(sender?: Electron.WebContents): any {
 }
 
 function updatesFromReleases(): boolean {
-  return app.isPackaged && (process.platform === 'win32' || process.platform === 'linux');
+  return app.isPackaged && ['win32', 'linux', 'darwin'].includes(process.platform);
 }
 
 // --- Linux packages ----------------------------------------------------------------
@@ -1535,6 +1512,87 @@ async function installLinuxUpdate(): Promise<{ ok: boolean; error?: string }> {
   return { ok: true };
 }
 
+// --- macOS ---------------------------------------------------------------------------
+//
+// The Mac app is not signed, and electron-updater's Mac updater (Squirrel)
+// refuses an unsigned app. It is installed from our Homebrew tap, so it updates
+// the same way: `brew upgrade` replaces the app bundle, and a restart runs the
+// new one. A copy not installed through brew (a zip unpacked by hand) is
+// replaced directly: the release's zip for this Mac's architecture is
+// downloaded, checked against SHA256SUMS.txt, unpacked, and swapped in for the
+// running bundle once Zeltro has quit. Downloaded here with Node, so it carries
+// no quarantine flag and opens without Gatekeeper's unsigned-app block.
+
+const MAC_CASK = 'canebaycomputers/zeltro/zeltro';
+let macUpdateBundle = '';
+
+function macBrew(): string | null {
+  for (const p of ['/opt/homebrew/bin/brew', '/usr/local/bin/brew']) {
+    try { fs.accessSync(p, fs.constants.X_OK); return p; } catch { /* next */ }
+  }
+  return null;
+}
+
+/** The running app's bundle, e.g. /Applications/Zeltro.app. */
+function macAppBundle(): string {
+  return path.resolve(process.execPath, '..', '..', '..');
+}
+
+function macZipName(): string {
+  return `Zeltro-mac-${process.arch === 'arm64' ? 'arm64' : 'x64'}.zip`;
+}
+
+async function downloadMacUpdate(sender: Electron.WebContents): Promise<void> {
+  const send = () => { if (!sender.isDestroyed()) sender.send('app-update-progress', appUpdate); };
+  const brew = macBrew();
+  if (brew && spawnSync(brew, ['list', '--cask', 'zeltro'], { stdio: 'ignore' }).status === 0) {
+    const child = spawn(brew, ['upgrade', '--cask', MAC_CASK], {
+      stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, HOMEBREW_NO_ENV_HINTS: '1' }
+    });
+    const result = await collect(child);
+    if (result.code !== 0) throw new Error(result.stderr.trim().split('\n').pop() || `brew exited ${result.code}`);
+    macUpdateBundle = '';
+    appUpdate = { ...appUpdate, state: 'ready', percent: 100 };
+    send();
+    return;
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zeltro-update-'));
+  const file = path.join(dir, macZipName());
+  await fetchUrl(`${RELEASES_LATEST}/${macZipName()}`, { toFile: file, onProgress: (pct) => {
+    if (pct !== appUpdate.percent) { appUpdate = { ...appUpdate, state: 'downloading', percent: pct }; send(); }
+  } });
+  const sums = await fetchUrl(`${RELEASES_LATEST}/SHA256SUMS.txt`);
+  const want = sums.body.split('\n').map((l) => l.trim().split(/\s+/)).find((p) => p[1] === macZipName())?.[0];
+  const have = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  if (!want || want !== have) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    throw new Error(t('sys.update.checksum'));
+  }
+  const unpacked = path.join(dir, 'app');
+  const unzip = await collect(spawn('/usr/bin/ditto', ['-x', '-k', file, unpacked], { stdio: ['ignore', 'pipe', 'pipe'] }));
+  if (unzip.code !== 0 || !fs.existsSync(path.join(unpacked, 'Zeltro.app'))) throw new Error(unzip.stderr || 'unzip failed');
+  macUpdateBundle = path.join(unpacked, 'Zeltro.app');
+  appUpdate = { ...appUpdate, state: 'ready', percent: 100 };
+  send();
+}
+
+function installMacUpdate(): { ok: boolean; error?: string } {
+  if (macUpdateBundle) {
+    // Swapped in once this process has gone, then opened: a running bundle is
+    // not replaced from inside itself.
+    const target = macAppBundle();
+    const script = `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.2; done; `
+      + `rm -rf ${JSON.stringify(target)} && mv ${JSON.stringify(macUpdateBundle)} ${JSON.stringify(target)} && open ${JSON.stringify(target)}`;
+    spawn('/bin/sh', ['-c', script], { detached: true, stdio: 'ignore' }).unref();
+    app.exit(0);
+    return { ok: true };
+  }
+  // brew has already put the new version in place.
+  app.relaunch();
+  app.exit(0);
+  return { ok: true };
+}
+
 async function appUpdateStatus(sender: Electron.WebContents): Promise<RepoStatus> {
   const version = appVersion();
   const base: RepoStatus = {
@@ -1546,7 +1604,7 @@ async function appUpdateStatus(sender: Electron.WebContents): Promise<RepoStatus
   if (appUpdate.state === 'downloading' || appUpdate.state === 'ready') {
     return { ...base, remote: appUpdate.version, behind: 1, appState: appUpdate.state, percent: appUpdate.percent };
   }
-  if (process.platform === 'linux') {
+  if (process.platform === 'linux' || process.platform === 'darwin') {
     try {
       const latest = await latestReleasedVersion();
       const newer = compareVersions(latest, version) > 0;
@@ -1579,6 +1637,10 @@ ipcMain.handle('download-app-update', async (event: IpcMainInvokeEvent) => {
       await downloadLinuxUpdate(event.sender);
       return { ok: true };
     }
+    if (process.platform === 'darwin') {
+      await downloadMacUpdate(event.sender);
+      return { ok: true };
+    }
     await updaterFor(event.sender).downloadUpdate();
     return { ok: true };
   } catch (error) {
@@ -1590,6 +1652,7 @@ ipcMain.handle('download-app-update', async (event: IpcMainInvokeEvent) => {
 ipcMain.handle('install-app-update', async () => {
   if (!updatesFromReleases() || appUpdate.state !== 'ready') return { ok: false };
   if (process.platform === 'linux') return installLinuxUpdate();
+  if (process.platform === 'darwin') return installMacUpdate();
   // isSilent: the installer runs without its pages; forceRunAfter: Zeltro comes
   // back up when it is done.
   setImmediate(() => updaterFor().quitAndInstall(true, true));
@@ -2596,31 +2659,23 @@ function mentionedOutsideAComment(body: string, host: string): boolean {
 // The service hostnames a project's compose file would name if it used them.
 // Shared by the local scan and the remote grep so the two cannot disagree about
 // what "in use" means.
-// Both prefixes, deliberately.
-//
-// The rename moved these to zeltro-*, and that silently broke the guard: the
-// containers on an upgraded machine are still podium-* (the CLI pins
-// COMPOSE_PROJECT_NAME so the shared network keeps its name and existing
-// projects are not orphaned), and every project .env still says
-// DB_HOST=podium-mariadb. Twelve projects here reference the old hostname, so
-// the guard matched none of them and would have let someone disable a database
-// all twelve depend on — which is exactly the bug this guard exists to prevent,
-// reintroduced by a find-and-replace.
-const SERVICE_HOSTNAME_PREFIXES = ['zeltro', 'podium'];
-
+// The container prefix is the CLI's SERVICE_PREFIX, not assumed: a machine's
+// shared containers are named by it, and every project's .env names them the
+// same way (DB_HOST=<prefix>-mariadb). A guard that looked for the wrong prefix
+// would match no project and let someone disable a database they all depend on.
 function serviceHostnames(service: string): string[] {
-  const suffix = SERVICE_HOSTNAMES[service];
-  if (!suffix) return [];
-  const bare = suffix.replace(/^(zeltro|podium)-/, '');
-  return SERVICE_HOSTNAME_PREFIXES.map((prefix) => `${prefix}-${bare}`);
+  const bare = SERVICE_HOSTNAMES[service];
+  if (!bare) return [];
+  const prefixes = new Set(['zeltro', (readEnvValue('SERVICE_PREFIX') || 'zeltro').trim()]);
+  return [...prefixes].map((prefix) => `${prefix}-${bare}`);
 }
 
 const SERVICE_HOSTNAMES: Record<string, string> = {
-  mysql: 'zeltro-mariadb',
-  postgres: 'zeltro-postgres',
-  mongo: 'zeltro-mongo',
-  minio: 'zeltro-minio',
-  meilisearch: 'zeltro-meilisearch'
+  mysql: 'mariadb',
+  postgres: 'postgres',
+  mongo: 'mongo',
+  minio: 'minio',
+  meilisearch: 'meilisearch'
 };
 
 // Same question as the local scan, asked over SSH. One grep per service across
@@ -3859,7 +3914,7 @@ ipcMain.handle('project-idea-get', async (
 });
 
 function getProjectsDir(): string {
-  return readEnvValue('PROJECTS_DIR') ?? path.join(os.homedir(), 'podium-projects');
+  return readEnvValue('PROJECTS_DIR') ?? path.join(os.homedir(), 'zeltro-projects');
 }
 
 // Run a zeltro subcommand and collect its text output. The service panels use
@@ -4341,12 +4396,12 @@ function disposeExecutors(): void {
 //
 // Zeltro GUI is closed source (Shawn, 2026-09-28): free for personal use, and a
 // lifetime commercial license (per business; the price is on zeltro.build) for commercial use. The
-// terms are accepted on first run and include sending anonymous usage counts
+// terms are accepted on first run and include sending usage counts
 // and scrubbed error reports — required, not a setting. Declining quits.
 // Nothing is sent before they are accepted.
 // ---------------------------------------------------------------------------
 
-const TERMS_VERSION = '2026-09-28';
+const TERMS_VERSION = '2026-09-29';
 const COMMERCIAL_URL = 'https://zeltro.build/commercial';
 const TERMS_URL = 'https://zeltro.build/terms';
 const PRIVACY_URL = 'https://zeltro.build/privacy';
