@@ -858,7 +858,7 @@
   "flow.updates.cliUpdateFailed": "无法更新 {host} 上的 Zeltro CLI：{detail}",
   "flow.updates.cliAutoUpdated": "已更新 {hosts} 上的 Zeltro CLI。",
   "flow.updates.hostUnreachable": "无法连接此主机。",
-  "sys.update.linuxUnsupported": "此 Linux 不支持更新。请从 zeltro.build 安装新版本。",
+  "sys.update.linuxUnsupported": "此 Linux 不支持更新。请从 zeltro.ai 安装新版本。",
   "sys.update.checksum": "下载内容与校验和不符，因此未安装。请重试。",
   "sys.update.cancelled": "更新在密码提示处被取消。",
   "sys.update.installFailed": "软件包管理器以代码 {code} 退出。",

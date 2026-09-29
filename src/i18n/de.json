@@ -874,7 +874,7 @@
   "flow.updates.cliUpdateFailed": "Zeltro CLI auf {host} konnte nicht aktualisiert werden: {detail}",
   "flow.updates.cliAutoUpdated": "Zeltro CLI auf {hosts} aktualisiert.",
   "flow.updates.hostUnreachable": "Dieser Host ist nicht erreichbar.",
-  "sys.update.linuxUnsupported": "Updates werden auf diesem Linux nicht unterstützt. Installiere die neue Version von zeltro.build.",
+  "sys.update.linuxUnsupported": "Updates werden auf diesem Linux nicht unterstützt. Installiere die neue Version von zeltro.ai.",
   "sys.update.checksum": "Der Download passte nicht zu seiner Prüfsumme und wurde daher nicht installiert. Versuch es erneut.",
   "sys.update.cancelled": "Das Update wurde bei der Passwortabfrage abgebrochen.",
   "sys.update.installFailed": "Der Paketmanager wurde mit Code {code} beendet.",

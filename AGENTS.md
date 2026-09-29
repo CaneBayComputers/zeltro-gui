@@ -19,7 +19,7 @@ In this order:
    call. The docs describe intent; `--help` is the argument contract, and it is the
    thing that has actually moved.
 
-Full published docs: <https://zeltro.build/guide/>
+Full published docs: <https://zeltro.ai/guide/>
 
 ### The zeltro-cli directory is READ-ONLY to you
 
@@ -417,7 +417,7 @@ changed and why it is safe — the commit list is already on the PR page.
 - **Closed source (Shawn, 2026-09-28).** This repo is private, and `LICENSE` is
   a proprietary EULA: free for personal use, and a Lifetime Commercial License
   (paid once, per business) for commercial use. **The price lives only on
-  zeltro.build/commercial**: never put it in the app, LICENSE or READMEs
+  zeltro.ai/commercial**: never put it in the app, LICENSE or READMEs
   (Shawn, 2026-09-28), so a price change is a website change. `package.json` says
   `SEE LICENSE IN LICENSE`. Releases up to 1.0.0-beta.2 were MIT; zeltro-cli
   stays MIT.

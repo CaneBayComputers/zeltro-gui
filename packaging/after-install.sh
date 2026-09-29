@@ -35,7 +35,7 @@ if hash update-desktop-database 2>/dev/null; then update-desktop-database /usr/s
 # Which package this is, from how the package manager called us: a deb's
 # postinst gets "configure", an rpm's %post gets 1 (install) or 2 (upgrade).
 # pacman's is left alone: editing pacman.conf from a package is not done; the
-# installer at zeltro.build sets the Arch repo up instead.
+# installer at zeltro.ai sets the Arch repo up instead.
 ZELTRO_KEY='-----BEGIN PGP PUBLIC KEY BLOCK-----
 
 mQINBGq7MdkBEADCzWp3nxiq1isFntODLbmAfW05mpILlqYw5awZ/lt2seRl2PIY

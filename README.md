@@ -80,10 +80,10 @@ Zeltro can also drive other machines over SSH: a Linux box, a Mac, a Raspberry P
 
 ## License
 
-Zeltro GUI is proprietary software under the [End User License Agreement](LICENSE), also published at [zeltro.build/terms](https://zeltro.build/terms):
+Zeltro GUI is proprietary software under the [End User License Agreement](LICENSE), also published at [zeltro.ai/terms](https://zeltro.ai/terms):
 - **Free for personal use**, hobby projects, learning, and noncommercial organizations such as schools and charities.
-- **Commercial use needs a Lifetime Commercial License**, paid once, per business, covering everyone in it and every future version. The price is on the website only. [zeltro.build/commercial](https://zeltro.build/commercial). The key starts with `zeltro-gui-key-` and goes in **Settings → License**.
-- Anonymous usage counts and scrubbed error reports are part of the terms ([zeltro.build/privacy](https://zeltro.build/privacy)).
+- **Commercial use needs a Lifetime Commercial License**, paid once, per business, covering everyone in it and every future version. The price is on the website only. [zeltro.ai/commercial](https://zeltro.ai/commercial). The key starts with `zeltro-gui-key-` and goes in **Settings → License**.
+- Usage counts and scrubbed error reports are part of the terms, and our servers record the IP address they come from ([zeltro.ai/privacy](https://zeltro.ai/privacy)).
 
 Versions up to and including 1.0.0-beta.2 were released under the MIT License. [Zeltro CLI](https://github.com/CaneBayComputers/zeltro-cli) is a separate, open-source project (MIT).
 
@@ -91,7 +91,7 @@ Versions up to and including 1.0.0-beta.2 were released under the MIT License. [
 
 - 📧 canebaycomputers@gmail.com
 - 🐛 [Issues](https://github.com/CaneBayComputers/zeltro-gui/issues)
-- 📖 [Zeltro documentation](https://zeltro.build/guide/)
+- 📖 [Zeltro documentation](https://zeltro.ai/guide/)
 
 ---
 
