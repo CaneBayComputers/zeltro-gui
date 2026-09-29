@@ -1876,12 +1876,15 @@ async function run() {
             closedAfter: !modal.classList.contains('show') };
         } finally { window.openUrl = real; }
       });
-      check('Buy a license opens the in-app steps first', buy.shown && buy.steps === 4, JSON.stringify(buy).slice(0, 200));
+      check('Buy a license opens the in-app steps first', buy.shown && buy.steps === 5, JSON.stringify(buy).slice(0, 200));
       check('…every Buy button goes through them', buy.buttons.length >= 6 && buy.buttons.every((o) => o === 'showBuyLicense()'), buy.buttons.join(' | '));
       check('…Continue opens zeltro.ai/buy and closes the window; the explainer link opens /commercial',
         buy.opened.includes('https://zeltro.ai/buy') && buy.opened.includes('https://zeltro.ai/commercial') && buy.closedAfter,
         JSON.stringify(buy.opened));
       check('…and no price is shown', !/\$\s?\d|US\$|99[.,]99/.test(buy.text), buy.text.slice(0, 120));
+      // The payment page has no note field (name, email, phone only), so no
+      // step may ask for one.
+      check('…and never asks for a payment note, which the payment page does not have', !/payment note/i.test(buy.text));
     }
 
     // --- Clone modal (mode selector added during the CLI re-sync) -------

@@ -900,9 +900,10 @@
   "page.settings.general.dictationTitle": "🎤 Dictado",
   "license.buy.title": "🔑 Comprar una licencia comercial",
   "license.buy.pay": "Paga con tarjeta a través del procesador de pagos de Cane Bay Computers. No necesitas cuenta, y allí se muestra el precio.",
-  "license.buy.note_html": "Escribe el <strong>nombre de tu empresa y tu correo electrónico</strong> en la nota del pago.",
   "license.buy.key": "Tu clave, que empieza por zeltro-gui-key-, llega por correo cuando se procesa el pago. Pégala en Ajustes → Licencia.",
   "license.buy.invoice": "¿Necesitas una factura? Escribe a canebaycomputers@gmail.com.",
   "license.buy.whatIs": "¿Qué es una licencia comercial?",
-  "license.buy.continue": "Continuar al pago"
+  "license.buy.continue": "Continuar al pago",
+  "license.buy.email": "Escribe el correo electrónico al que debe llegar tu clave de licencia. Ahí la recibirás.",
+  "license.buy.business": "Si la licencia debe ir a nombre de tu empresa, escribe a canebaycomputers@gmail.com con el nombre de la empresa después de pagar."
 }

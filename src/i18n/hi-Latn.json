@@ -884,9 +884,10 @@
   "page.settings.general.dictationTitle": "🎤 Dictation",
   "license.buy.title": "🔑 Commercial license khareedein",
   "license.buy.pay": "Cane Bay Computers ke payment processor se card se pay karein. Koi account nahi chahiye, aur price wahin dikhta hai.",
-  "license.buy.note_html": "Payment note mein apna <strong>business ka naam aur email address</strong> daalein.",
   "license.buy.key": "Payment ho jaane par aapki key, jo zeltro-gui-key- se shuru hoti hai, email se aati hai. Use Settings → License mein paste karein.",
   "license.buy.invoice": "Invoice chahiye? canebaycomputers@gmail.com par email karein.",
   "license.buy.whatIs": "Commercial license kya hai?",
-  "license.buy.continue": "Payment par jaayein"
+  "license.buy.continue": "Payment par jaayein",
+  "license.buy.email": "Woh email address daalein jahan aapki license key aani chahiye. Key wahin aayegi.",
+  "license.buy.business": "Agar license aapke business ke naam par hona chahiye, to pay karne ke baad business ka naam canebaycomputers@gmail.com par email karein."
 }
