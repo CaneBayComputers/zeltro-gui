@@ -134,7 +134,8 @@ jobs:
           lipo -archs "$app/Contents/MacOS/Zeltro"
           # The source must not ship: only obfuscated JS and bytecode.
           npx --yes @electron/asar list "$app/Contents/Resources/app.asar" > asar.txt
-          if grep -E '\.ts$' asar.txt | grep -v '\.d\.ts$'; then echo "TypeScript source shipped"; exit 1; fi
+          # Zeltro's own source, that is; libraries may ship theirs.
+          if grep -E '^/src/.*\.ts$' asar.txt; then echo "TypeScript source shipped"; exit 1; fi
           grep -q 'dist/main.jsc' asar.txt
 
       - name: Fixed-name copy
