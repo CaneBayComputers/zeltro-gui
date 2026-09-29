@@ -79,6 +79,7 @@ baseurl=https://packages.zeltro.build/rpm
 enabled=1
 gpgcheck=1
 repo_gpgcheck=1
+metadata_expire=6h
 gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-zeltro
 REPO
     fi

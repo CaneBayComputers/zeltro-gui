@@ -80,6 +80,7 @@ baseurl=https://packages.zeltro.build/rpm
 enabled=1
 gpgcheck=1
 repo_gpgcheck=1
+metadata_expire=6h
 gpgkey=https://packages.zeltro.build/zeltro.asc
 REPO
 
