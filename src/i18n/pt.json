@@ -890,7 +890,7 @@
   "flow.updates.cliUpdateFailed": "Não foi possível atualizar o Zeltro CLI em {host}: {detail}",
   "flow.updates.cliAutoUpdated": "Zeltro CLI atualizado em {hosts}.",
   "flow.updates.hostUnreachable": "Não foi possível acessar este host.",
-  "sys.update.linuxUnsupported": "Atualizações não são suportadas neste Linux. Instale a nova versão em zeltro.build.",
+  "sys.update.linuxUnsupported": "Atualizações não são suportadas neste Linux. Instale a nova versão em zeltro.ai.",
   "sys.update.checksum": "O download não bateu com a soma de verificação, então não foi instalado. Tente de novo.",
   "sys.update.cancelled": "A atualização foi cancelada na solicitação de senha.",
   "sys.update.installFailed": "O gerenciador de pacotes parou com o código {code}.",

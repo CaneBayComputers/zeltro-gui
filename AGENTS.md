@@ -19,7 +19,7 @@ In this order:
    call. The docs describe intent; `--help` is the argument contract, and it is the
    thing that has actually moved.
 
-Full published docs: <https://zeltro.build/guide/>
+Full published docs: <https://zeltro.ai/guide/>
 
 ### The zeltro-cli directory is READ-ONLY to you
 
@@ -417,7 +417,7 @@ changed and why it is safe — the commit list is already on the PR page.
 - **Closed source (Shawn, 2026-09-28).** This repo is private, and `LICENSE` is
   a proprietary EULA: free for personal use, and a Lifetime Commercial License
   (paid once, per business) for commercial use. **The price lives only on
-  zeltro.build/commercial**: never put it in the app, LICENSE or READMEs
+  zeltro.ai/commercial**: never put it in the app, LICENSE or READMEs
   (Shawn, 2026-09-28), so a price change is a website change. `package.json` says
   `SEE LICENSE IN LICENSE`. Releases up to 1.0.0-beta.2 were MIT; zeltro-cli
   stays MIT.
@@ -453,7 +453,8 @@ changed and why it is safe — the commit list is already on the PR page.
     in front logs client IPs, kept 14 days by logrotate, and passes the real
     IP to Umami for location. Umami and Bugsink store no IP themselves. That
     is what /privacy says (Shawn, 2026-09-29): change the policy with the
-    servers, never one without the other. The license server is not deployed
-    yet (`licenseUrl` stays empty in `PRODUCTION`).
+    servers, never one without the other. The license server is at
+    `license.zeltro.build` (Laravel in `/var/www/zeltro-license`, from the
+    zeltro-license repo); its nginx logs IPs the same way.
   - `private: true` stays in package.json. It blocks an accidental
     `npm publish` and has nothing to do with the licence.

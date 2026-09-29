@@ -31,10 +31,9 @@ export interface Services {
 }
 
 const PRODUCTION: Services = {
-  // Usage counts and error reports: Umami and Bugsink on the EC2 box
-  // (/opt/zeltro-telemetry, 2026-09-29). The license server is not deployed
-  // yet, so license checks stay off in released builds.
-  licenseUrl: '',
+  // All on the EC2 box (2026-09-29): the license server (/var/www/zeltro-license),
+  // and Umami and Bugsink for usage counts and error reports (/opt/zeltro-telemetry).
+  licenseUrl: 'https://license.zeltro.build/api/v1/licenses/verify',
   // The production signing key's public half (zeltro-license, 2026-09-28). The
   // private half is in CREDENTIALS.md and must be the one the deployed server uses.
   licensePublicKey: 'ygP7E6vb5aekoHiI3nOvLqJF8EzTwc2DbCW1JvofvLk=',

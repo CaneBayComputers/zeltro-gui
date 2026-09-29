@@ -858,7 +858,7 @@
   "flow.updates.cliUpdateFailed": "{host} の Zeltro CLI を更新できませんでした: {detail}",
   "flow.updates.cliAutoUpdated": "{hosts} の Zeltro CLI を更新しました。",
   "flow.updates.hostUnreachable": "このホストに接続できません。",
-  "sys.update.linuxUnsupported": "この Linux では更新に対応していません。zeltro.build から新しいバージョンをインストールしてください。",
+  "sys.update.linuxUnsupported": "この Linux では更新に対応していません。zeltro.ai から新しいバージョンをインストールしてください。",
   "sys.update.checksum": "ダウンロードがチェックサムと一致しなかったため、インストールしませんでした。もう一度お試しください。",
   "sys.update.cancelled": "パスワードの入力で更新がキャンセルされました。",
   "sys.update.installFailed": "パッケージマネージャーがコード {code} で終了しました。",

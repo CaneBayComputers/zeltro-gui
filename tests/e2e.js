@@ -198,9 +198,10 @@ async function run() {
       const shipped = loadServices(empty, {}, true);
       check('a development run reports nowhere unless told to',
         !dev.usageUrl && !dev.errorsDsn && !dev.licenseUrl, JSON.stringify(dev));
-      check('…while a packaged build reports to stats.zeltro.build and errors.zeltro.build',
+      check('…while a packaged build reports to stats.zeltro.build and errors.zeltro.build, and checks keys at license.zeltro.build',
         /^https:\/\/stats\.zeltro\.build/.test(shipped.usageUrl) && /@errors\.zeltro\.build\//.test(shipped.errorsDsn)
-          && Boolean(shipped.usageSite), JSON.stringify(shipped));
+          && Boolean(shipped.usageSite) && shipped.licenseUrl === 'https://license.zeltro.build/api/v1/licenses/verify',
+        JSON.stringify(shipped));
       require('fs').rmSync(empty, { recursive: true, force: true });
     }
 
@@ -4388,13 +4389,13 @@ async function run() {
         const lic = fsMod.readFileSync(pathMod.join(ROOT, 'LICENSE'), 'utf8');
         const html = fsMod.readFileSync(pathMod.join(ROOT, 'src/index.html'), 'utf8');
         check('the license is the closed-source EULA, everywhere it is stated',
-          /END USER LICENSE AGREEMENT/.test(lic) && /zeltro\.build\/commercial/.test(lic) && !/99[.,]99|for US\$\d/.test(lic) && !/PolyForm/.test(lic)
+          /END USER LICENSE AGREEMENT/.test(lic) && /zeltro\.ai\/commercial/.test(lic) && !/99[.,]99|for US\$\d/.test(lic) && !/PolyForm/.test(lic)
           && pkg.license === 'SEE LICENSE IN LICENSE'
-          && /data-testid="footer-commercial"[^>]*zeltro\.build\/commercial/.test(html)
-          && /data-testid="license-buy"[\s\S]{0,80}zeltro\.build\/commercial/.test(html)
+          && /data-testid="footer-commercial"[^>]*zeltro\.ai\/commercial/.test(html)
+          && /data-testid="license-buy"[\s\S]{0,80}zeltro\.ai\/commercial/.test(html)
           && !/patreon|ko-fi|github\.com\/sponsors/i.test(html));
         const cats = fsMod.readdirSync(pathMod.join(ROOT, 'src/i18n')).map((f) => fsMod.readFileSync(pathMod.join(ROOT, 'src/i18n', f), 'utf8'));
-        check('no price anywhere in the app: it lives on zeltro.build only',
+        check('no price anywhere in the app: it lives on zeltro.ai only',
           !/\$\s?\d|\d\s?\$|US\$|99[.,]99/.test(html) && cats.every((c) => !/\$\s?\d|\d\s?\$|US\$|99[.,]99|美元|米ドル/.test(c)));
       }
       check('the taskbar matches the installed shortcuts', /setAppUserModelId\('com\.canebaycomputers\.zeltro'\)/.test(mainW));

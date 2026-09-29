@@ -874,7 +874,7 @@
   "flow.updates.cliUpdateFailed": "{host} par Zeltro CLI update nahi ho paya: {detail}",
   "flow.updates.cliAutoUpdated": "{hosts} par Zeltro CLI update ho gaya.",
   "flow.updates.hostUnreachable": "Is host tak nahi pahunch paye.",
-  "sys.update.linuxUnsupported": "Is Linux par updates support nahi hain. Naya version zeltro.build se install karein.",
+  "sys.update.linuxUnsupported": "Is Linux par updates support nahi hain. Naya version zeltro.ai se install karein.",
   "sys.update.checksum": "Download apne checksum se match nahi hua, isliye install nahi kiya. Phir try karein.",
   "sys.update.cancelled": "Password prompt par update cancel ho gaya.",
   "sys.update.installFailed": "Package manager code {code} ke saath ruk gaya.",

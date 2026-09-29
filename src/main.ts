@@ -4395,16 +4395,16 @@ function disposeExecutors(): void {
 // Terms, license key, usage counts and error reports
 //
 // Zeltro GUI is closed source (Shawn, 2026-09-28): free for personal use, and a
-// lifetime commercial license (per business; the price is on zeltro.build) for commercial use. The
+// lifetime commercial license (per business; the price is on zeltro.ai) for commercial use. The
 // terms are accepted on first run and include sending usage counts
 // and scrubbed error reports — required, not a setting. Declining quits.
 // Nothing is sent before they are accepted.
 // ---------------------------------------------------------------------------
 
 const TERMS_VERSION = '2026-09-29';
-const COMMERCIAL_URL = 'https://zeltro.build/commercial';
-const TERMS_URL = 'https://zeltro.build/terms';
-const PRIVACY_URL = 'https://zeltro.build/privacy';
+const COMMERCIAL_URL = 'https://zeltro.ai/commercial';
+const TERMS_URL = 'https://zeltro.ai/terms';
+const PRIVACY_URL = 'https://zeltro.ai/privacy';
 
 function services(): Services {
   return loadServices(app.getPath('userData'), process.env, app.isPackaged);
