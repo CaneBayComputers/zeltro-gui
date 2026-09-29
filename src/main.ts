@@ -3859,7 +3859,7 @@ ipcMain.handle('project-idea-get', async (
 });
 
 function getProjectsDir(): string {
-  return readEnvValue('PROJECTS_DIR') ?? path.join(os.homedir(), 'podium-projects');
+  return readEnvValue('PROJECTS_DIR') ?? path.join(os.homedir(), 'zeltro-projects');
 }
 
 // Run a zeltro subcommand and collect its text output. The service panels use
