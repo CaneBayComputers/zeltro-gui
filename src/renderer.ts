@@ -6433,9 +6433,13 @@ async function openBuildTerminal(projectName: string, idea: string, host: string
         status: tr('flow.session.running'),
         cwd: `${projectsDir}/${projectName}`,
         command: 'zeltro',
-        args: ['ai', idea],
+        // --interactive is the whole point: since zeltro-cli 195517b (2026-07-28)
+        // plain `zeltro ai` is one-off, which runs the agent headless (`claude
+        // -p`): it builds out of sight, prints nothing until done, and cannot be
+        // talked to. The build is meant to be a live session, seeded with the idea.
+        args: ['ai', '--interactive', idea],
         sessionKey: `build-${host}-${projectName}`,
-        fallbackHint: `cd ${projectsDir}/${projectName} && zeltro ai`,
+        fallbackHint: `cd ${projectsDir}/${projectName} && zeltro ai --interactive`,
         project: projectName,
         hostId: host,
         profileId: profileId === HOST_DEFAULT_PROFILE ? '' : profileId

@@ -50,6 +50,7 @@ The signatures the GUI depends on:
 | `zeltro create --classify-only --json-output "<idea>"` | phase 1 on its own — see §2A. |
 | `zeltro ai-set --json-output` | reports the configured agent; installs one when `--agent` is set. |
 | `zeltro resume <project>` | reopens the AI session in that project. |
+| `zeltro ai --interactive "<idea>"` | the Create with AI build session. Plain `zeltro ai` has been **one-off** (headless, `claude -p`) since zeltro-cli `195517b`: the agent builds out of sight, prints nothing until done, and cannot be talked to. |
 | `start-services` / `stop-services` | take no arguments the GUI needs; judge by exit code. |
 | `ai-set --json-output` | **read-only** since zeltro-cli#75. Reports the host default plus `session_overrides`, `installed_agents` and `agent_bus` — the GUI's probe for everything below. |
 | `ai-set --install-only --agent X` | installs an agent WITHOUT making it the host default. |

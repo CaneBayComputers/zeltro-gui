@@ -178,18 +178,18 @@ async function run() {
       const text = "A webhook catcher. It's \"simple\": $(echo no) `echo no` \\n\nsecond line ✓";
       const sh = (script) => execFileSync('sh', ['-c', script]).toString();
       try {
-        execFileSync('git', ['init', '-q', dir]);
+        // Saved BEFORE the repo exists: a scaffold may have none, and the agent
+        // runs `git init` later. It must stay out of git all the same.
         sh(idea.ideaSaveScript(dir, text));
+        execFileSync('git', ['init', '-q', dir]);
         const written = fs.readFileSync(path.join(dir, '.zeltro', 'idea.md'), 'utf8');
         check('create saves the idea in the project, byte for byte', written === text, JSON.stringify(written));
         check('…and reads it back exactly', idea.decodeIdea(sh(idea.ideaReadScript(dir))) === text);
         const porcelain = execFileSync('git', ['-C', dir, 'status', '--porcelain', '--untracked-files=all']).toString();
-        check('…kept out of git by .git/info/exclude, not the project\'s .gitignore',
+        check('…kept out of git even when the repo is created afterwards, without touching the project\'s .gitignore',
           !porcelain.includes('.zeltro') && !fs.existsSync(path.join(dir, '.gitignore')), porcelain);
         sh(idea.ideaSaveScript(dir, 'again'));
-        const exclude = fs.readFileSync(path.join(dir, '.git', 'info', 'exclude'), 'utf8');
-        check('…and saving again does not repeat the exclude line',
-          exclude.split('\n').filter((l) => l === '.zeltro/').length === 1, exclude);
+        check('…and saving again replaces it', fs.readFileSync(path.join(dir, '.zeltro', 'idea.md'), 'utf8') === 'again');
         check('…a project with no idea reads as none',
           idea.decodeIdea(sh(idea.ideaReadScript(path.join(dir, 'nope')))) === '');
         check('…and a project name cannot point outside the projects folder',
@@ -1845,6 +1845,22 @@ async function run() {
     check('a create keeps its own idea and host even if another starts while it runs',
       raced.length === 1 && raced[0][0] === 'local' && raced[0][1] === 'e2e-first' && raced[0][2] === 'first idea',
       JSON.stringify(raced));
+    // The build is a live agent session seeded with the idea. Plain `zeltro ai`
+    // is one-off since zeltro-cli 195517b: headless `claude -p`, a blank
+    // terminal and no session. That regression shipped once; never again.
+    const buildLaunch = await win.evaluate(async () => {
+      const real = window.openAgentTerminal;
+      let seen = null;
+      window.openAgentTerminal = async (options) => { seen = options; };
+      try { await openBuildTerminal('e2e-build', 'make a thing', 'local', HOST_DEFAULT_PROFILE); }
+      finally { window.openAgentTerminal = real; }
+      return seen && { command: seen.command, args: seen.args, project: seen.project };
+    });
+    check('the build opens an interactive agent session seeded with the idea, never a headless one',
+      !!buildLaunch && buildLaunch.command === 'zeltro'
+        && JSON.stringify(buildLaunch.args) === JSON.stringify(['ai', '--interactive', 'make a thing']),
+      JSON.stringify(buildLaunch));
+
     await win.evaluate(() => showCreateWithAI());
     await win.evaluate((fixture) => { renderClassification(fixture); setCreateStage('choose'); }, FIXTURE);
 

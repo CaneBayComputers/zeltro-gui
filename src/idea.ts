@@ -4,9 +4,11 @@
 // it: when that session died (the app closed mid-build), the idea survived
 // only in the agent's own transcript, if the agent keeps one. The scripts here
 // run through a host's shell, so the same code serves this machine, SSH hosts
-// and WSL. `.zeltro/` goes in the repo's .git/info/exclude, never its
-// .gitignore: the idea may name a client, and it must not reach a public repo
-// by way of the agent's next commit.
+// and WSL. The idea may name a client, so it must not reach a public repo by
+// way of the agent's next commit: `.zeltro/` carries its own .gitignore of
+// `*`. Not .git/info/exclude, which needs the repo to exist already: a
+// scaffold may have none, and the agent runs `git init` minutes later. Not the
+// project's own .gitignore either, which is the project's business.
 
 export const IDEA_MAX_CHARS = 200_000;
 
@@ -25,8 +27,8 @@ export function ideaSaveScript(dir: string, idea: string): string {
   return [
     `[ -d ${d} ] || exit 3`,
     `mkdir -p ${d}/.zeltro`,
+    `printf '*\\n' > ${d}/.zeltro/.gitignore`,
     `printf %s ${shq(body)} | base64 -d > ${d}/.zeltro/idea.md || exit 4`,
-    `if [ -d ${d}/.git ]; then mkdir -p ${d}/.git/info; grep -qxF '.zeltro/' ${d}/.git/info/exclude 2>/dev/null || echo '.zeltro/' >> ${d}/.git/info/exclude; fi`,
     'exit 0'
   ].join('\n');
 }
