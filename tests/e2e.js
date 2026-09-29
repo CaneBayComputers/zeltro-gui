@@ -198,9 +198,10 @@ async function run() {
       const shipped = loadServices(empty, {}, true);
       check('a development run reports nowhere unless told to',
         !dev.usageUrl && !dev.errorsDsn && !dev.licenseUrl, JSON.stringify(dev));
-      check('…while a packaged build reports to stats.zeltro.build and errors.zeltro.build',
+      check('…while a packaged build reports to stats.zeltro.build and errors.zeltro.build, and checks keys at license.zeltro.build',
         /^https:\/\/stats\.zeltro\.build/.test(shipped.usageUrl) && /@errors\.zeltro\.build\//.test(shipped.errorsDsn)
-          && Boolean(shipped.usageSite), JSON.stringify(shipped));
+          && Boolean(shipped.usageSite) && shipped.licenseUrl === 'https://license.zeltro.build/api/v1/licenses/verify',
+        JSON.stringify(shipped));
       require('fs').rmSync(empty, { recursive: true, force: true });
     }
 
