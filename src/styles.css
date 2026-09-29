@@ -2711,15 +2711,6 @@ label > .form-help {
    the palette in renderer.ts; this is the chrome around it. */
 .terminal-pane { background: var(--term-bg); }
 
-/* Donate: one column so the four destinations read as a list of equals rather
-   than a grid implying a preferred option. */
-.donate-links {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    margin-top: 0.75rem;
-}
-.donate-links .btn { justify-content: flex-start; text-align: left; }
 
 /* Project filter bar */
 /*
@@ -3285,13 +3276,6 @@ body { overflow: hidden; }
 .wsl-log summary { cursor: pointer; color: var(--text-muted); font-size: 0.85rem; }
 .wsl-log .install-output { margin-top: 0.5rem; max-height: 30vh; }
 
-/* The donate window's commercial-license note, set apart from the tips above it. */
-.donate-commercial {
-    margin-top: 1.1rem;
-    padding-top: 1rem;
-    border-top: 1px solid var(--border-subtle);
-}
-.donate-commercial p { margin: 0 0 0.7rem; color: var(--text-secondary); }
 
 /* Settings → GitHub: the host's git identity, under its sign-in status. */
 .git-identity {
