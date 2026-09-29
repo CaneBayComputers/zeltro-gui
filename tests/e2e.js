@@ -4210,11 +4210,14 @@ async function run() {
         const lic = fsMod.readFileSync(pathMod.join(ROOT, 'LICENSE'), 'utf8');
         const html = fsMod.readFileSync(pathMod.join(ROOT, 'src/index.html'), 'utf8');
         check('the license is the closed-source EULA, everywhere it is stated',
-          /END USER LICENSE AGREEMENT/.test(lic) && /US\$99\.99/.test(lic) && !/PolyForm/.test(lic)
+          /END USER LICENSE AGREEMENT/.test(lic) && /zeltro\.build\/commercial/.test(lic) && !/99[.,]99|for US\$\d/.test(lic) && !/PolyForm/.test(lic)
           && pkg.license === 'SEE LICENSE IN LICENSE'
           && /data-testid="footer-commercial"[^>]*zeltro\.build\/commercial/.test(html)
           && /data-testid="license-buy"[\s\S]{0,80}zeltro\.build\/commercial/.test(html)
           && !/patreon|ko-fi|github\.com\/sponsors/i.test(html));
+        const cats = fsMod.readdirSync(pathMod.join(ROOT, 'src/i18n')).map((f) => fsMod.readFileSync(pathMod.join(ROOT, 'src/i18n', f), 'utf8'));
+        check('no price anywhere in the app: it lives on zeltro.build only',
+          !/\$\s?\d|\d\s?\$|US\$|99[.,]99/.test(html) && cats.every((c) => !/\$\s?\d|\d\s?\$|US\$|99[.,]99|美元|米ドル/.test(c)));
       }
       check('the taskbar matches the installed shortcuts', /setAppUserModelId\('com\.canebaycomputers\.zeltro'\)/.test(mainW));
 

@@ -4262,7 +4262,7 @@ function disposeExecutors(): void {
 // Terms, license key, usage counts and error reports
 //
 // Zeltro GUI is closed source (Shawn, 2026-09-28): free for personal use, and a
-// lifetime commercial license (US$99.99, per business) for commercial use. The
+// lifetime commercial license (per business; the price is on zeltro.build) for commercial use. The
 // terms are accepted on first run and include sending anonymous usage counts
 // and scrubbed error reports — required, not a setting. Declining quits.
 // Nothing is sent before they are accepted.

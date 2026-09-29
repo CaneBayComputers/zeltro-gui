@@ -414,7 +414,9 @@ changed and why it is safe — the commit list is already on the PR page.
   mean unprotected.
 - **Closed source (Shawn, 2026-09-28).** This repo is private, and `LICENSE` is
   a proprietary EULA: free for personal use, and a Lifetime Commercial License
-  (US$99.99 once, per business) for commercial use. `package.json` says
+  (paid once, per business) for commercial use. **The price lives only on
+  zeltro.build/commercial**: never put it in the app, LICENSE or READMEs
+  (Shawn, 2026-09-28), so a price change is a website change. `package.json` says
   `SEE LICENSE IN LICENSE`. Releases up to 1.0.0-beta.2 were MIT; zeltro-cli
   stays MIT.
   - **Public downloads** live in `CaneBayComputers/zeltro-releases` (binaries,
