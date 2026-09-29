@@ -897,5 +897,12 @@
   "sys.update.hostUnreachable": "Não foi possível acessar este host.",
   "sys.update.fetchFailed": "Não foi possível verificar atualizações (o git fetch falhou).",
   "panel.workspace.idea": "Ideia original",
-  "page.settings.general.dictationTitle": "🎤 Ditado"
+  "page.settings.general.dictationTitle": "🎤 Ditado",
+  "license.buy.title": "🔑 Comprar uma licença comercial",
+  "license.buy.pay": "Pague com cartão pelo processador de pagamentos da Cane Bay Computers. Não é preciso criar conta, e o preço aparece lá.",
+  "license.buy.note_html": "Coloque o <strong>nome da sua empresa e seu e-mail</strong> na observação do pagamento.",
+  "license.buy.key": "Sua chave, que começa com zeltro-gui-key-, chega por e-mail quando o pagamento é aprovado. Cole-a em Configurações → Licença.",
+  "license.buy.invoice": "Precisa de nota fiscal? Escreva para canebaycomputers@gmail.com.",
+  "license.buy.whatIs": "O que é uma licença comercial?",
+  "license.buy.continue": "Continuar para o pagamento"
 }

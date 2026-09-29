@@ -881,5 +881,12 @@
   "sys.update.hostUnreachable": "Couldn't reach this host.",
   "sys.update.fetchFailed": "Couldn't check for updates (git fetch failed).",
   "panel.workspace.idea": "Original idea",
-  "page.settings.general.dictationTitle": "🎤 Dictation"
+  "page.settings.general.dictationTitle": "🎤 Dictation",
+  "license.buy.title": "🔑 Buy a commercial license",
+  "license.buy.pay": "Pay by card through Cane Bay Computers' payment processor. No account is needed, and the price is shown there.",
+  "license.buy.note_html": "Put your <strong>business name and email address</strong> in the payment note.",
+  "license.buy.key": "Your key, starting with zeltro-gui-key-, arrives by email once the payment goes through. Paste it into Settings → License.",
+  "license.buy.invoice": "Need an invoice? Email canebaycomputers@gmail.com.",
+  "license.buy.whatIs": "What's a commercial license?",
+  "license.buy.continue": "Continue to payment"
 }

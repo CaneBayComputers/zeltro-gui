@@ -1855,6 +1855,35 @@ async function run() {
     await win.click('#create-ai-modal .modal-close');
     await win.waitForTimeout(200);
 
+    // Buying starts in the app (Shawn, 2026-09-29): every Buy button opens the
+    // steps, and Continue opens zeltro.ai/buy, which forwards to the payment
+    // page. The price is never shown in the app; it's on the payment page.
+    {
+      const buy = await win.evaluate(async () => {
+        const opened = [];
+        const real = window.openUrl;
+        window.openUrl = (u) => opened.push(u);
+        try {
+          showBuyLicense();
+          await new Promise((r) => setTimeout(r, 300));
+          const modal = document.getElementById('buy-license-modal');
+          const shown = modal.classList.contains('show');
+          const text = modal.innerText;
+          document.querySelector('[data-testid="buy-license-whatis"]').click();
+          document.querySelector('[data-testid="buy-license-continue"]').click();
+          const buttons = [...document.querySelectorAll('button[data-i18n="license.panel.buy"]')].map((b) => b.getAttribute('onclick'));
+          return { shown, steps: modal.querySelectorAll('.buy-steps li').length, text, opened, buttons,
+            closedAfter: !modal.classList.contains('show') };
+        } finally { window.openUrl = real; }
+      });
+      check('Buy a license opens the in-app steps first', buy.shown && buy.steps === 4, JSON.stringify(buy).slice(0, 200));
+      check('…every Buy button goes through them', buy.buttons.length >= 6 && buy.buttons.every((o) => o === 'showBuyLicense()'), buy.buttons.join(' | '));
+      check('…Continue opens zeltro.ai/buy and closes the window; the explainer link opens /commercial',
+        buy.opened.includes('https://zeltro.ai/buy') && buy.opened.includes('https://zeltro.ai/commercial') && buy.closedAfter,
+        JSON.stringify(buy.opened));
+      check('…and no price is shown', !/\$\s?\d|US\$|99[.,]99/.test(buy.text), buy.text.slice(0, 120));
+    }
+
     // --- Clone modal (mode selector added during the CLI re-sync) -------
     console.log('\nclone');
     await win.click(t('clone-project'));
@@ -4392,7 +4421,7 @@ async function run() {
           /END USER LICENSE AGREEMENT/.test(lic) && /zeltro\.ai\/commercial/.test(lic) && !/99[.,]99|for US\$\d/.test(lic) && !/PolyForm/.test(lic)
           && pkg.license === 'SEE LICENSE IN LICENSE'
           && /data-testid="footer-commercial"[^>]*zeltro\.ai\/commercial/.test(html)
-          && /data-testid="license-buy"[\s\S]{0,80}zeltro\.ai\/commercial/.test(html)
+          && /data-testid="license-buy"[\s\S]{0,80}showBuyLicense\(\)/.test(html)
           && !/patreon|ko-fi|github\.com\/sponsors/i.test(html));
         const cats = fsMod.readdirSync(pathMod.join(ROOT, 'src/i18n')).map((f) => fsMod.readFileSync(pathMod.join(ROOT, 'src/i18n', f), 'utf8'));
         check('no price anywhere in the app: it lives on zeltro.ai only',

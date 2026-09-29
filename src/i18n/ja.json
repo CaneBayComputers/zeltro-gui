@@ -865,5 +865,12 @@
   "sys.update.hostUnreachable": "このホストに接続できません。",
   "sys.update.fetchFailed": "更新を確認できませんでした（git fetch に失敗）。",
   "panel.workspace.idea": "最初のアイデア",
-  "page.settings.general.dictationTitle": "🎤 音声入力"
+  "page.settings.general.dictationTitle": "🎤 音声入力",
+  "license.buy.title": "🔑 商用ライセンスを購入",
+  "license.buy.pay": "Cane Bay Computers の決済サービスでカード払いします。アカウントは不要で、価格は決済ページに表示されます。",
+  "license.buy.note_html": "支払いのメモに<strong>会社名とメールアドレス</strong>を記入してください。",
+  "license.buy.key": "支払いが完了すると、zeltro-gui-key- で始まるキーがメールで届きます。設定 → ライセンス に貼り付けてください。",
+  "license.buy.invoice": "請求書が必要な場合は canebaycomputers@gmail.com までメールしてください。",
+  "license.buy.whatIs": "商用ライセンスとは？",
+  "license.buy.continue": "支払いに進む"
 }

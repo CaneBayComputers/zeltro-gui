@@ -865,5 +865,12 @@
   "sys.update.hostUnreachable": "无法连接此主机。",
   "sys.update.fetchFailed": "无法检查更新（git fetch 失败）。",
   "panel.workspace.idea": "最初的想法",
-  "page.settings.general.dictationTitle": "🎤 语音输入"
+  "page.settings.general.dictationTitle": "🎤 语音输入",
+  "license.buy.title": "🔑 购买商业许可",
+  "license.buy.pay": "通过 Cane Bay Computers 的支付服务用银行卡付款。无需注册账户，价格会在付款页面显示。",
+  "license.buy.note_html": "请在付款备注中填写<strong>公司名称和电子邮箱</strong>。",
+  "license.buy.key": "付款完成后，你的密钥（以 zeltro-gui-key- 开头）会通过邮件发送给你。请把它粘贴到 设置 → 许可。",
+  "license.buy.invoice": "需要发票？请发邮件至 canebaycomputers@gmail.com。",
+  "license.buy.whatIs": "什么是商业许可？",
+  "license.buy.continue": "继续付款"
 }
