@@ -58,19 +58,13 @@ jobs:
       - name: Build deb, rpm and pacman
         run: npx electron-builder --linux deb rpm pacman --publish never
 
-      # electron-builder emits an XZ-compressed .pacman. Current Arch expects
-      # zstd, so repack it — only the outer compression changes, .PKGINFO,
-      # .MTREE and .INSTALL are preserved exactly, which is what pacman reads.
+      # electron-builder emits an XZ-compressed .pacman; Arch wants zstd, root
+      # ownership, a setuid chrome-sandbox and a post_upgrade. See the script.
       - name: Repack pacman as .pkg.tar.zst
         run: |
           set -euo pipefail
           src=$(ls release/*.pacman)
-          base=$(basename "$src" .pacman)
-          work=$(mktemp -d)
-          bsdtar -xf "$src" -C "$work"
-          ( cd "$work" && bsdtar -cf - --format=gnutar \
-              $(ls -a | grep -vE '^\.\.?$') \
-            | zstd -q -19 -T0 -o "$GITHUB_WORKSPACE/release/${base}-x86_64.pkg.tar.zst" )
+          scripts/repack-pacman.sh "$src" "release/$(basename "$src" .pacman)-x86_64.pkg.tar.zst"
           ls -la release/
 
       # Fixed names too, so the public installer can always fetch the newest
