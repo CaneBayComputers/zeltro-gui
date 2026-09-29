@@ -265,6 +265,22 @@ jobs:
             artifacts/**/latest.yml
             artifacts/SHA256SUMS.txt
 
+      # Only the newest release stays downloadable (Shawn, 2026-09-29). Older
+      # ones are deleted with their tags. Nothing needs them: Windows updates
+      # from the newest latest.yml, Linux from the package repos (which hold one
+      # version) and macOS from the Homebrew cask (which names one version).
+      - name: Remove older releases
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          keep="${{ github.event_name == 'release' && github.event.release.tag_name || inputs.attach_to_tag }}"
+          gh release list -R CaneBayComputers/zeltro-releases --limit 200 --json tagName --jq '.[].tagName' \
+            | { grep -vxF "$keep" || true; } | while read -r old; do
+                echo "deleting $old"
+                gh release delete "$old" -R CaneBayComputers/zeltro-releases --cleanup-tag --yes
+              done
+
 # The package repositories, packages.zeltro.build (2026-09-29).
 
   repos:
