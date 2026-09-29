@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Builds the Zeltro GUI package repositories and uploads them to S3, where
-# https://packages.zeltro.build serves them (an nginx 302 on the EC2 box):
+# https://packages.zeltro.ai serves them (an nginx 302 on the EC2 box):
 #
-#   apt/   deb https://packages.zeltro.build/apt stable main
-#   rpm/   baseurl=https://packages.zeltro.build/rpm
-#   arch/  Server = https://packages.zeltro.build/arch/$arch
+#   apt/   deb https://packages.zeltro.ai/apt stable main
+#   rpm/   baseurl=https://packages.zeltro.ai/rpm
+#   arch/  Server = https://packages.zeltro.ai/arch/$arch
 #
 # Each holds the one current release: every repo is rebuilt from the packages
 # given here and uploaded with --delete. Everything is signed with the Zeltro
 # Packages key (fingerprint below), whose public half is packaging/repo/zeltro.asc
-# and https://packages.zeltro.build/zeltro.asc.
+# and https://packages.zeltro.ai/zeltro.asc.
 #
 # Usage:  publish.sh <dir with the versioned .deb, .rpm and .pkg.tar.zst>
 # Needs:  docker, gpg, apt-ftparchive, aws (credentials for the bucket), and the
@@ -76,12 +76,12 @@ docker run --rm -v "$OUT/rpm:/repo" -v "$KEY_FILE:/key.asc:ro" -v "$HERE/zeltro.
 cat > "$OUT/rpm/zeltro.repo" <<'REPO'
 [zeltro]
 name=Zeltro
-baseurl=https://packages.zeltro.build/rpm
+baseurl=https://packages.zeltro.ai/rpm
 enabled=1
 gpgcheck=1
 repo_gpgcheck=1
 metadata_expire=6h
-gpgkey=https://packages.zeltro.build/zeltro.asc
+gpgkey=https://packages.zeltro.ai/zeltro.asc
 REPO
 
 # --- pacman: sign the package, then repo-add (which records the signature) ------------

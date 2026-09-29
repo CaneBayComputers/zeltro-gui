@@ -24,7 +24,7 @@ export interface Services {
   licensePublicKey: string;
   /** Sentry-style DSN for error reports: https://<key>@<host>/<project>. */
   errorsDsn: string;
-  /** Umami base URL, e.g. https://stats.zeltro.build. */
+  /** Umami base URL, e.g. https://stats.zeltro.ai. */
   usageUrl: string;
   /** Umami website id for the app. */
   usageSite: string;
@@ -33,12 +33,12 @@ export interface Services {
 const PRODUCTION: Services = {
   // All on the EC2 box (2026-09-29): the license server (/var/www/zeltro-license),
   // and Umami and Bugsink for usage counts and error reports (/opt/zeltro-telemetry).
-  licenseUrl: 'https://license.zeltro.build/api/v1/licenses/verify',
+  licenseUrl: 'https://license.zeltro.ai/api/v1/licenses/verify',
   // The production signing key's public half (zeltro-license, 2026-09-28). The
   // private half is in CREDENTIALS.md and must be the one the deployed server uses.
   licensePublicKey: 'ygP7E6vb5aekoHiI3nOvLqJF8EzTwc2DbCW1JvofvLk=',
-  errorsDsn: 'https://dcb5b430b231412ea62cfb37607ffc32@errors.zeltro.build/1',
-  usageUrl: 'https://stats.zeltro.build',
+  errorsDsn: 'https://dcb5b430b231412ea62cfb37607ffc32@errors.zeltro.ai/1',
+  usageUrl: 'https://stats.zeltro.ai',
   usageSite: '4fe14e02-aee7-48e4-8074-8ec99256ac90'
 };
 

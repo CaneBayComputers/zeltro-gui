@@ -208,9 +208,9 @@ async function run() {
       const shipped = loadServices(empty, {}, true);
       check('a development run reports nowhere unless told to',
         !dev.usageUrl && !dev.errorsDsn && !dev.licenseUrl, JSON.stringify(dev));
-      check('…while a packaged build reports to stats.zeltro.build and errors.zeltro.build, and checks keys at license.zeltro.build',
-        /^https:\/\/stats\.zeltro\.build/.test(shipped.usageUrl) && /@errors\.zeltro\.build\//.test(shipped.errorsDsn)
-          && Boolean(shipped.usageSite) && shipped.licenseUrl === 'https://license.zeltro.build/api/v1/licenses/verify',
+      check('…while a packaged build reports to stats.zeltro.ai and errors.zeltro.ai, and checks keys at license.zeltro.ai',
+        /^https:\/\/stats\.zeltro\.ai/.test(shipped.usageUrl) && /@errors\.zeltro\.ai\//.test(shipped.errorsDsn)
+          && Boolean(shipped.usageSite) && shipped.licenseUrl === 'https://license.zeltro.ai/api/v1/licenses/verify',
         JSON.stringify(shipped));
       require('fs').rmSync(empty, { recursive: true, force: true });
     }
@@ -4356,7 +4356,7 @@ async function run() {
       check('…makes chrome-sandbox setuid and links the command, as electron-builder\'s own did',
         /chmod 4755 '\/opt\/\$\{sanitizedProductName\}\/chrome-sandbox'/.test(post) && /\/usr\/bin\/\$\{executable\}/.test(post));
       check('…and adds the signed Zeltro repo for apt and dnf, so system updates update it',
-        /packages\.zeltro\.build\/apt stable main/.test(post) && /baseurl=https:\/\/packages\.zeltro\.build\/rpm/.test(post)
+        /packages\.zeltro\.ai\/apt stable main/.test(post) && /baseurl=https:\/\/packages\.zeltro\.ai\/rpm/.test(post)
           && /gpgcheck=1/.test(post) && /BEGIN PGP PUBLIC KEY BLOCK/.test(post));
     }
 
