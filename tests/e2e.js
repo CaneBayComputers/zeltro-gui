@@ -167,6 +167,28 @@ async function run() {
       statusJson !== null && typeof statusJson.shared_services === 'object',
       statusJson === null ? 'stdout did not parse as JSON' : '');
 
+    // The original idea lives in the project's x-metadata, through the CLI
+    // (zeltro-cli #98). Read-only here: the suite never writes to a project.
+    {
+      const ideaCheck = await app.evaluate(async ({ ipcMain }) => {
+        const save = ipcMain._invokeHandlers.get('project-idea-save');
+        const get = ipcMain._invokeHandlers.get('project-idea-get');
+        return {
+          badName: await save({}, 'local', '../outside', 'x'),
+          emptyIdea: await save({}, 'local', 'anything', '   '),
+          missing: await get({}, 'local', 'zeltro-no-such-project-e2e'),
+          badGet: await get({}, 'local', 'a/b')
+        };
+      });
+      check('saving an idea refuses a project name that points outside the projects folder',
+        ideaCheck.badName.success === false && ideaCheck.emptyIdea.success === false, JSON.stringify(ideaCheck));
+      check('…and reading one for a project without it gives nothing, not an error',
+        ideaCheck.missing === '' && ideaCheck.badGet === '', JSON.stringify(ideaCheck));
+      const helpText = require('child_process').execFileSync('zeltro', ['set-metadata', '--help']).toString();
+      check('the installed CLI stores ideas (set-metadata --idea), which the app probes for',
+        /--idea\b/.test(helpText), helpText.slice(0, 200));
+    }
+
     // --- Dashboard ------------------------------------------------------
     console.log('\ndashboard');
 
@@ -186,8 +208,18 @@ async function run() {
         return style.display === 'none' || style.visibility === 'hidden';
       },
       null,
-      { timeout: 45000 }
+      { polling: 250, timeout: 45000 }
     );
+
+    // A copy with no license key shows the commercial reminder once per launch.
+    // It's one click to go on, which the rest of the suite needs anyway.
+    await win.waitForSelector('#license-nag-modal.show', { timeout: 20000 }).catch(() => {});
+    check('an unlicensed copy shows the commercial reminder at startup', await win.isVisible('#license-nag-modal.show'));
+    await screenshot(win, '00-license-reminder');
+    await win.click(t('license-nag-continue'));
+    await win.waitForTimeout(300);
+    check('…and one click continues', !(await win.isVisible('#license-nag-modal.show')));
+
 
     // Real project cards replace the hardcoded placeholder. Asserting on any
     // .project-card would pass on that static placeholder and prove nothing, so
@@ -208,7 +240,7 @@ async function run() {
       await win.waitForFunction(
         () => document.querySelectorAll('#projects-grid .project-card:not(.placeholder)').length > 0,
         null,
-        { timeout: 15000 }
+        { polling: 250, timeout: 15000 }
       ).catch(() => {});
     }
 
@@ -412,6 +444,16 @@ async function run() {
     });
     if (!badgeOverlap.skipped) {
       check('the host badge does not sit under the status dot', !badgeOverlap.overlaps);
+    }
+    const badgeLine = await win.evaluate(() => {
+      const card = document.querySelector('#projects-grid .project-card:not(.placeholder)');
+      const badge = card?.querySelector('.host-badge');
+      const title = card?.querySelector('.row-name');
+      if (!badge || !title) return { skipped: true };
+      return { skipped: false, below: badge.getBoundingClientRect().top >= title.getBoundingClientRect().bottom - 1 };
+    });
+    if (!badgeLine.skipped) {
+      check('the host badge has its own line under the title, leaving the title the full width', badgeLine.below);
     }
 
     // --- Dashboard union --------------------------------------------------
@@ -1566,7 +1608,7 @@ async function run() {
     await win.waitForFunction(
       () => document.querySelectorAll('#install-app-list .app-entry').length > 0,
       null,
-      { timeout: 10000 }
+      { polling: 250, timeout: 10000 }
     );
     const total = await win.locator('#install-app-list .app-entry').count();
     check('app catalogue loaded from the CLI', total > 50, `${total} apps rendered`);
@@ -1594,7 +1636,7 @@ async function run() {
     await win.waitForFunction(
       () => document.querySelectorAll('#install-app-list .app-entry').length < 10,
       null,
-      { timeout: 5000 }
+      { polling: 250, timeout: 5000 }
     );
     const filtered = await win.locator('#install-app-list .app-entry').count();
     check('search filters the catalogue', filtered > 0 && filtered < total,
@@ -1726,6 +1768,101 @@ async function run() {
     const nameHelp = await win.textContent('#create-name-help');
     check('prompts for a name instead of inventing one',
       /pick one|does not suggest/i.test(nameHelp || ''), nameHelp || '');
+
+    // Creating shows the CLI's own output. The pane used to exist but was never
+    // fed, so a create looked like an empty bar doing nothing. The CLI is
+    // stubbed at the IPC boundary: the last chunk arrives AFTER the reply, as it
+    // can for real, and must not be dropped.
+    await win.click(t('candidate-trilium'));
+    await win.fill(t('create-name'), 'e2e-stream-check');
+    const streamed = await win.evaluate(async () => {
+      const real = ipcRenderer.invoke;
+      const send = (data) => ipcRenderer.emit('command-stream-data', {}, { type: 'stdout', data });
+      ipcRenderer.invoke = async (channel, ...args) => {
+        if (channel === 'ensure-sudo') return true;
+        if (channel === 'execute-command-stream') {
+          send('\x1b[32mPulling trilium image…\x1b[0m\n');
+          setTimeout(() => send('Port 8080 already in use\n'), 150);
+          return { code: 1, stdout: 'Pulling trilium image…\nPort 8080 already in use\n', stderr: '' };
+        }
+        return real.call(ipcRenderer, channel, ...args);
+      };
+      try {
+        await handleCreateFromChoice();
+        await new Promise((r) => setTimeout(r, 400));
+      } finally {
+        ipcRenderer.invoke = real;
+      }
+      return {
+        shown: getComputedStyle(document.getElementById('create-stage-building')).display !== 'none',
+        output: document.getElementById('create-output').textContent,
+        title: document.getElementById('create-build-title').textContent
+      };
+    });
+    check('creating shows the CLI output as it streams, colour codes stripped',
+      streamed.shown && streamed.output.includes('Pulling trilium image') && !streamed.output.includes('\x1b'),
+      JSON.stringify(streamed.output));
+    check('…including the last line exactly once, even when it arrives after the command ends',
+      streamed.output.split('Port 8080 already in use').length === 2, JSON.stringify(streamed.output));
+    check('…and a failure says so above the output', /exit 1/.test(streamed.title), streamed.title);
+    await screenshot(win, '06b-create-output');
+
+    // Closing the window leaves the create running. A second Create with AI
+    // started meanwhile must not hand the first project the second's idea.
+    const raced = await win.evaluate(async (fixture) => {
+      const realInvoke = ipcRenderer.invoke;
+      const realSend = ipcRenderer.send;
+      const saved = [];
+      let finish;
+      ipcRenderer.send = (channel, ...args) => { if (channel !== 'telemetry-event') realSend.call(ipcRenderer, channel, ...args); };
+      ipcRenderer.invoke = async (channel, ...args) => {
+        if (channel === 'ensure-sudo') return true;
+        if (channel === 'project-idea-save') { saved.push(args); return { success: true }; }
+        if (channel === 'execute-command-stream') return new Promise((r) => { finish = r; });
+        return realInvoke.call(ipcRenderer, channel, ...args);
+      };
+      try {
+        currentIdea = 'first idea';
+        renderClassification(fixture);
+        selectCandidate(0);
+        document.getElementById('create-name').value = 'e2e-first';
+        const run = handleCreateFromChoice();
+        await new Promise((r) => setTimeout(r, 100));
+        closeModal();
+        currentIdea = 'second idea';
+        createHost = 'somewhere-else';
+        finish({ code: 0, stdout: '', stderr: '' });
+        await run;
+      } finally {
+        ipcRenderer.invoke = realInvoke;
+        ipcRenderer.send = realSend;
+        currentIdea = '';
+        createHost = 'local';
+        ideaCache.clear();
+      }
+      return saved;
+    }, FIXTURE);
+    check('a create keeps its own idea and host even if another starts while it runs',
+      raced.length === 1 && raced[0][0] === 'local' && raced[0][1] === 'e2e-first' && raced[0][2] === 'first idea',
+      JSON.stringify(raced));
+    // The build is a live agent session seeded with the idea. Plain `zeltro ai`
+    // is one-off since zeltro-cli 195517b: headless `claude -p`, a blank
+    // terminal and no session. That regression shipped once; never again.
+    const buildLaunch = await win.evaluate(async () => {
+      const real = window.openAgentTerminal;
+      let seen = null;
+      window.openAgentTerminal = async (options) => { seen = options; };
+      try { await openBuildTerminal('e2e-build', 'make a thing', 'local', HOST_DEFAULT_PROFILE); }
+      finally { window.openAgentTerminal = real; }
+      return seen && { command: seen.command, args: seen.args, project: seen.project };
+    });
+    check('the build opens an interactive agent session seeded with the idea, never a headless one',
+      !!buildLaunch && buildLaunch.command === 'zeltro'
+        && JSON.stringify(buildLaunch.args) === JSON.stringify(['ai', '--interactive', 'make a thing']),
+      JSON.stringify(buildLaunch));
+
+    await win.evaluate(() => showCreateWithAI());
+    await win.evaluate((fixture) => { renderClassification(fixture); setCreateStage('choose'); }, FIXTURE);
 
     await win.click('#create-ai-modal .modal-close');
     await win.waitForTimeout(200);
@@ -1867,7 +2004,7 @@ async function run() {
     // reachable through some runtime — not that they are all on screen at once.
     await win.waitForFunction(
       () => document.querySelectorAll('#framework-runtime option').length > 0,
-      null, { timeout: 10000 }
+      null, { polling: 250, timeout: 10000 }
     );
 
     const offered = await win.evaluate(() => {
@@ -2937,6 +3074,26 @@ async function run() {
       const [first, second] = names;
       if (!first) check('a visible project exists to host a session', false, 'no visible projects');
 
+      // The project page shows the idea it was created from, folded away and
+      // escaped. Seeded in the cache: the suite never writes into a project.
+      if (first) {
+        const shownIdea = await win.evaluate((n) => {
+          const key = projectKey('local', n);
+          ideaCache.set(key, 'Catch webhooks <b>raw</b>\nline two');
+          selectProject(key);
+          const el = document.querySelector('[data-testid="workspace-idea"]');
+          const out = el ? { open: el.open, text: el.querySelector('.workspace-idea-text').textContent,
+            bold: !!el.querySelector('b') } : null;
+          if (el) el.open = true;
+          return out;
+        }, first);
+        check('the project page shows the idea it was created from, folded and escaped',
+          !!shownIdea && !shownIdea.open && !shownIdea.bold && shownIdea.text === 'Catch webhooks <b>raw</b>\nline two',
+          JSON.stringify(shownIdea));
+        await screenshot(win, '08a-project-idea');
+        await win.evaluate((n) => { ideaCache.delete(projectKey('local', n)); selectProject(''); }, first);
+      }
+
       const echoLoop = 'stty -echo; echo ws-hello; while IFS= read -r l; do printf "GOT: %s\\n" "$l"; done';
       const open = (name) => win.evaluate(async ([n, cmd]) => {
         await window.openAgentTerminal({ title: '✨ ' + n, status: 'test', cwd: '/tmp', command: 'bash',
@@ -3695,6 +3852,9 @@ async function run() {
           `exit ${status.code}: ${(status.stderr || status.stdout || '').slice(0, 160)}`);
         const names = await ipcW('bus-host-names', ['wsl']);
         check('the agent bus can name the WSL host', names.wsl === osW.hostname().split('.')[0], JSON.stringify(names));
+        const cliStatus = await ipcW('cli-host-status', 'wsl');
+        check('a host\'s Zeltro CLI version is read over whatever reaches it',
+          cliStatus.kind === 'git' && /^[0-9a-f]{7,}$/.test(cliStatus.local) && typeof cliStatus.behind === 'number', JSON.stringify(cliStatus));
         const aiCaps = await ipcW('get-ai-caps', 'wsl');
         check('AI profiles can be probed on the WSL host', typeof aiCaps.overrides === 'boolean' && aiCaps.overrides === true);
 
@@ -3812,6 +3972,19 @@ async function run() {
       const clean = TEL.scrub(dirty, { home: '/home/shawn', user: 'shawn' });
       check('error text is scrubbed of paths, users, hosts, IPs, emails and keys',
         !/shawn|acme-corp|build-server|192\.168|jane@|Jane|ghp_a|AAAA/.test(clean), clean);
+      {
+        const SVC = require(pathT.join(require('./helpers').ROOT, 'dist/services.js'));
+        const tmp = require('fs').mkdtempSync(pathT.join(require('os').tmpdir(), 'zeltro-svc-'));
+        require('fs').writeFileSync(pathT.join(tmp, 'services.json'),
+          JSON.stringify({ licenseUrl: 'http://fake/verify', licensePublicKey: 'ZmFrZWtleWZha2VrZXlmYWtla2V5ZmFrZWtleWZha2U=' }));
+        const packaged = SVC.loadServices(tmp, {}, true);
+        const dev = SVC.loadServices(tmp, {}, false);
+        check('a packaged build ignores any override of the license key, so nobody can license themselves',
+          packaged.licensePublicKey === 'ygP7E6vb5aekoHiI3nOvLqJF8EzTwc2DbCW1JvofvLk=' && packaged.licenseUrl === 'http://fake/verify'
+          && SVC.loadServices(tmp, { ZELTRO_LICENSE_PUBLIC_KEY: 'x' }, true).licensePublicKey === packaged.licensePublicKey);
+        check('…while a development run may still point at a test key', dev.licensePublicKey.startsWith('ZmFrZ'));
+        require('fs').rmSync(tmp, { recursive: true, force: true });
+      }
       check('usage events carry only listed, plain fields',
         JSON.stringify(TEL.usageData({ framework: 'laravel', project: 'acme-corp', app: 'has space', count: 3 })) === '{"framework":"laravel","count":3}');
 
@@ -3837,12 +4010,14 @@ async function run() {
 
       await win.fill(t('license-key'), VALID_KEY);
       await win.click(t('license-activate'));
-      await win.waitForFunction(() => /Acme Test Co/.test(document.getElementById('license-status')?.textContent || ''), null, { timeout: 8000 });
+      await win.waitForFunction(() => /Acme Test Co/.test(document.getElementById('license-status')?.textContent || ''), null, { polling: 250, timeout: 8000 });
       const sent = received.license[received.license.length - 1] || {};
       check('the key is checked with the license server: key, install id, version and OS only',
         sent.key === VALID_KEY && /^[0-9a-f-]{36}$/.test(sent.install_id) && !!sent.app_version && !!sent.platform
         && Object.keys(sent).sort().join() === 'app_version,install_id,key,platform', JSON.stringify(Object.keys(sent)));
       check('a valid key hides the license panel', !(await win.isVisible(t('license-panel'))));
+      check('…and the reminder on the project-creation screens',
+        await win.evaluate(() => [...document.querySelectorAll('[data-license-nag]')].every((e) => e.style.display === 'none')));
       await screenshot(win, '37-license-settings');
       const stored = require('fs').readFileSync(pathT.join(require('./helpers').testUserDataDir(), 'license.json'), 'utf8');
       check('the key is not stored in plain text', !stored.includes(VALID_KEY.slice(15)));
@@ -3850,7 +4025,8 @@ async function run() {
       await win.evaluate(() => { window.__realConfirm = window.confirm; window.confirm = () => true; });
       await win.click(t('license-remove'));
       await win.waitForTimeout(500);
-      check('removing the key brings the panel back', await win.isVisible(t('license-panel')));
+      check('removing the key brings the panel back', await win.isVisible(t('license-panel'))
+        && await win.evaluate(() => [...document.querySelectorAll('[data-license-nag]')].every((e) => e.style.display === '')));
       await win.fill(t('license-key'), DISABLED_KEY);
       await win.click(t('license-activate'));
       await win.waitForTimeout(1200);
@@ -4121,6 +4297,22 @@ async function run() {
         found.length === 0, found.join('; '));
     }
 
+    // The Linux packages' post-install. electron-builder replaces its own with
+    // this file and expands every ${word} as a macro, failing the build on one
+    // it does not know. Up to beta.5 it also dropped electron-builder's own
+    // steps, so chrome-sandbox was never setuid and Electron would not start.
+    {
+      const post = fsMod.readFileSync(pathMod.join(ROOT, 'packaging/after-install.sh'), 'utf8');
+      const macros = [...new Set((post.match(/\$\{([a-zA-Z]+)\}/g) || []))];
+      check('the Linux post-install uses only macros electron-builder defines',
+        macros.every((m) => ['${executable}', '${sanitizedProductName}'].includes(m)), macros.join(' '));
+      check('…makes chrome-sandbox setuid and links the command, as electron-builder\'s own did',
+        /chmod 4755 '\/opt\/\$\{sanitizedProductName\}\/chrome-sandbox'/.test(post) && /\/usr\/bin\/\$\{executable\}/.test(post));
+      check('…and adds the signed Zeltro repo for apt and dnf, so system updates update it',
+        /packages\.zeltro\.build\/apt stable main/.test(post) && /baseurl=https:\/\/packages\.zeltro\.build\/rpm/.test(post)
+          && /gpgcheck=1/.test(post) && /BEGIN PGP PUBLIC KEY BLOCK/.test(post));
+    }
+
     // --- The Windows installer ------------------------------------------
     //
     // A real NSIS .exe built on GitHub's Windows runner, replacing the
@@ -4194,11 +4386,14 @@ async function run() {
         const lic = fsMod.readFileSync(pathMod.join(ROOT, 'LICENSE'), 'utf8');
         const html = fsMod.readFileSync(pathMod.join(ROOT, 'src/index.html'), 'utf8');
         check('the license is the closed-source EULA, everywhere it is stated',
-          /END USER LICENSE AGREEMENT/.test(lic) && /US\$99\.99/.test(lic) && !/PolyForm/.test(lic)
+          /END USER LICENSE AGREEMENT/.test(lic) && /zeltro\.build\/commercial/.test(lic) && !/99[.,]99|for US\$\d/.test(lic) && !/PolyForm/.test(lic)
           && pkg.license === 'SEE LICENSE IN LICENSE'
           && /data-testid="footer-commercial"[^>]*zeltro\.build\/commercial/.test(html)
           && /data-testid="license-buy"[\s\S]{0,80}zeltro\.build\/commercial/.test(html)
           && !/patreon|ko-fi|github\.com\/sponsors/i.test(html));
+        const cats = fsMod.readdirSync(pathMod.join(ROOT, 'src/i18n')).map((f) => fsMod.readFileSync(pathMod.join(ROOT, 'src/i18n', f), 'utf8'));
+        check('no price anywhere in the app: it lives on zeltro.build only',
+          !/\$\s?\d|\d\s?\$|US\$|99[.,]99/.test(html) && cats.every((c) => !/\$\s?\d|\d\s?\$|US\$|99[.,]99|美元|米ドル/.test(c)));
       }
       check('the taskbar matches the installed shortcuts', /setAppUserModelId\('com\.canebaycomputers\.zeltro'\)/.test(mainW));
 

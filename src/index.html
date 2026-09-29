@@ -67,7 +67,8 @@
                 <!-- Free for personal use; shown until a valid commercial key is in
                      (Shawn: always visible until licensed, no dismiss). -->
                 <div id="license-panel" class="license-panel" data-testid="license-panel" style="display: none;">
-                    <p data-i18n="license.panel.text">Free for personal use. Using Zeltro for work? A lifetime commercial license is US$99.99.</p>
+                    <strong class="license-panel-title" data-i18n="license.panel.title">🔑 Commercial use needs a license</strong>
+                    <p data-i18n="license.panel.text">Free for personal use. Using Zeltro for work? A lifetime commercial license covers your whole business.</p>
                     <div class="license-panel-actions">
                         <button class="btn btn-primary btn-small" data-testid="license-buy"
                                 onclick="openUrl('https://zeltro.build/commercial')" data-i18n="license.panel.buy">Buy a license</button>
@@ -366,7 +367,7 @@
                             onclick="switchSettingsTab('appearance')" data-i18n="page.settings.tabs.appearance">🎨 Appearance</button>
                     <button class="settings-tab" data-settings-tab="services"
                             data-testid="settings-tab-services"
-                            onclick="switchSettingsTab('services')" data-i18n="page.settings.tabs.services">🗄️ Shared Services</button>
+                            onclick="switchSettingsTab('services')" data-i18n="page.settings.tabs.services">🗄️ Services</button>
                     <button class="settings-tab" data-settings-tab="hosts"
                             data-testid="settings-tab-hosts"
                             onclick="switchSettingsTab('hosts')" data-i18n="page.settings.tabs.hosts">🖧 Remotes</button>
@@ -452,33 +453,6 @@
                         </label>
                     </div>
                 
-                    <div class="form-group">
-                        <label class="checkbox-row">
-                            <input type="checkbox" id="dictation-enabled" data-testid="dictation-enabled"
-                                   onchange="setDictationEnabled(this.checked)">
-                            <span data-i18n="page.settings.general.dictationEnable">Enable dictation</span>
-                        </label>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="dictation-quality" data-i18n="page.settings.general.dictationQuality">Dictation quality</label>
-                        <select id="dictation-quality" data-testid="dictation-quality"
-                                onchange="setDictationQuality(this.value)">
-                            <option value="good" data-i18n="page.settings.general.dictationQualityGood">Good — 180 MB</option>
-                            <option value="best" data-i18n="page.settings.general.dictationQualityBest">Best — 547 MB</option>
-                        </select>
-                        <span class="form-help" data-i18n="page.settings.general.dictationQualityHelp">Best is more accurate with accents or background noise, and slower.</span>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="dictation-language" data-i18n="page.settings.general.dictationLanguage">Language</label>
-                        <select id="dictation-language" data-testid="dictation-language"
-                                onchange="setDictationLanguageMode(this.value === 'multi')">
-                            <option value="en" data-i18n="page.settings.general.dictationLanguageEnglish">English</option>
-                            <option value="multi" data-i18n="page.settings.general.dictationLanguageMulti">Multilingual</option>
-                        </select>
-                        <span class="form-help" data-i18n="page.settings.general.dictationLanguageHelp">English is more accurate for English. Same download size.</span>
-                    </div>
 
                     <div class="form-group">
                         <label class="checkbox-row">
@@ -497,6 +471,14 @@
                         </label>
                         <span class="form-help" data-i18n="page.settings.general.agentGuiHelp">Open a Settings page, ask you a question, ask you for a secret, open the project in your browser, or send you a notification. Nothing destructive, and each request says which project asked.</span>
                     </div>
+                    <div class="form-group">
+                        <label class="checkbox-row">
+                            <input type="checkbox" id="auto-cli-updates" data-testid="auto-cli-updates"
+                                   onchange="setAutoCliUpdates(this.checked)" checked>
+                            <span data-i18n="page.settings.general.autoCli">Keep Zeltro CLI up to date on remote hosts</span>
+                        </label>
+                        <span class="form-help" data-i18n="page.settings.general.autoCliHelp">At startup, each remote host and WSL whose Zeltro CLI is behind gets `zeltro update`, a quick pull that leaves running projects alone. Updates, in the footer, shows each host and can update it by hand.</span>
+                    </div>
                     <div class="form-group notify-prefs" data-testid="notify-prefs">
                         <label data-i18n="page.settings.general.notifyTitle">Notifications from agents</label>
                         <label class="checkbox-row"><input type="checkbox" id="notify-turn" data-testid="notify-turn"
@@ -514,20 +496,51 @@
                         <span class="form-help" data-i18n="page.settings.general.notifyHelp">These come from the agents' own hooks, or from Zeltro watching the terminal. None of them costs AI tokens.</span>
                     </div>
 
-                    <div id="dictation-status" data-testid="dictation-status"></div>
-
-                    <div id="dictation-device-group" class="form-group" style="display: none;">
-                        <label for="dictation-device" data-i18n="page.settings.general.microphone">Microphone</label>
-                        <select id="dictation-device" data-testid="dictation-device"
-                                onchange="setDictationDevice(this.value)"></select>
-                        <div class="level-meter" title="Input level" data-i18n-title="page.settings.general.inputLevel">
-                            <div id="dictation-level" class="level-meter-fill" data-testid="dictation-level"></div>
+                    <section class="settings-section" data-testid="settings-dictation">
+                        <h4 data-i18n="page.settings.general.dictationTitle">🎤 Dictation</h4>
+                        <div class="form-group">
+                            <label class="checkbox-row">
+                                <input type="checkbox" id="dictation-enabled" data-testid="dictation-enabled"
+                                       onchange="setDictationEnabled(this.checked)">
+                                <span data-i18n="page.settings.general.dictationEnable">Enable dictation</span>
+                            </label>
                         </div>
-                        <label for="dictation-gain"><span data-i18n="page.settings.general.inputGain">Input gain</span> <span id="dictation-gain-value">1.0×</span></label>
-                        <input type="range" id="dictation-gain" data-testid="dictation-gain"
-                               min="0.5" max="4" step="0.1" value="1"
-                               oninput="setDictationGain(this.value)">
-                    </div>
+
+                        <div class="form-group">
+                            <label for="dictation-quality" data-i18n="page.settings.general.dictationQuality">Dictation quality</label>
+                            <select id="dictation-quality" data-testid="dictation-quality"
+                                    onchange="setDictationQuality(this.value)">
+                                <option value="good" data-i18n="page.settings.general.dictationQualityGood">Good — 180 MB</option>
+                                <option value="best" data-i18n="page.settings.general.dictationQualityBest">Best — 547 MB</option>
+                            </select>
+                            <span class="form-help" data-i18n="page.settings.general.dictationQualityHelp">Best is more accurate with accents or background noise, and slower.</span>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="dictation-language" data-i18n="page.settings.general.dictationLanguage">Language</label>
+                            <select id="dictation-language" data-testid="dictation-language"
+                                    onchange="setDictationLanguageMode(this.value === 'multi')">
+                                <option value="en" data-i18n="page.settings.general.dictationLanguageEnglish">English</option>
+                                <option value="multi" data-i18n="page.settings.general.dictationLanguageMulti">Multilingual</option>
+                            </select>
+                            <span class="form-help" data-i18n="page.settings.general.dictationLanguageHelp">English is more accurate for English. Same download size.</span>
+                        </div>
+
+                        <div id="dictation-status" data-testid="dictation-status"></div>
+
+                        <div id="dictation-device-group" class="form-group" style="display: none;">
+                            <label for="dictation-device" data-i18n="page.settings.general.microphone">Microphone</label>
+                            <select id="dictation-device" data-testid="dictation-device"
+                                    onchange="setDictationDevice(this.value)"></select>
+                            <div class="level-meter" title="Input level" data-i18n-title="page.settings.general.inputLevel">
+                                <div id="dictation-level" class="level-meter-fill" data-testid="dictation-level"></div>
+                            </div>
+                            <label for="dictation-gain"><span data-i18n="page.settings.general.inputGain">Input gain</span> <span id="dictation-gain-value">1.0×</span></label>
+                            <input type="range" id="dictation-gain" data-testid="dictation-gain"
+                                   min="0.5" max="4" step="0.1" value="1"
+                                   oninput="setDictationGain(this.value)">
+                        </div>
+                    </section>
                 </div>
 
                 <div class="modal-body" data-settings-panel="appearance" style="display: none;">
@@ -622,7 +635,7 @@
                 
 
                 <div class="modal-body" data-settings-panel="license" style="display: none;">
-                    <p class="stage-intro" data-i18n="license.settings.intro">Zeltro is free for personal use. Using it for a business, or for paid work, needs a lifetime commercial license: US$99.99 once, one per business, covering everyone in it and every future version.</p>
+                    <p class="stage-intro" data-i18n="license.settings.intro">Zeltro is free for personal use. Using it for a business, or for paid work, needs a lifetime commercial license: one per business, paid once, covering everyone in it and every future version.</p>
                     <p id="license-status" class="license-status" data-testid="license-status"></p>
                     <div class="form-group">
                         <label for="license-key" data-i18n="license.settings.keyLabel">License key</label>
@@ -871,6 +884,11 @@
                     <!-- Stage 4: building -->
                     <div id="create-stage-building" style="display: none;">
                         <p id="create-build-title">Creating…</p>
+                        <div class="license-nag" data-license-nag style="display: none;">
+                            <strong data-i18n="license.nag.title">Building this for work?</strong>
+                            <span data-i18n="license.nag.text">Zeltro is free for personal use. For a business, or paid work, get a lifetime commercial license: paid once, for your whole business.</span>
+                            <button class="btn btn-primary btn-small" onclick="openUrl('https://zeltro.build/commercial')" data-i18n="license.panel.buy">Buy a license</button>
+                        </div>
                         <pre id="create-output" class="install-output" data-testid="create-output"></pre>
                     </div>
                 </div>
@@ -969,7 +987,7 @@
                 <div class="modal-body">
                     <ul class="terms-points">
                         <li data-i18n="terms.personal">Zeltro is free for personal use.</li>
-                        <li data-i18n="terms.commercial">Using it for a business, or for paid work, needs a lifetime commercial license: US$99.99 once, one per business.</li>
+                        <li data-i18n="terms.commercial">Using it for a business, or for paid work, needs a lifetime commercial license: one per business, paid once.</li>
                         <li data-i18n="terms.telemetry">The app sends anonymous usage counts (which features are used) and error reports, so problems get found and fixed. This is required and can't be switched off.</li>
                         <li data-i18n="terms.never">Your code, prompts, files, project names and keys never go to Zeltro. Error reports have paths, usernames, computer names and tokens removed before they leave your computer.</li>
                     </ul>
@@ -982,6 +1000,26 @@
                 <div class="form-actions">
                     <button class="btn btn-secondary" data-testid="terms-decline" onclick="declineTerms()" data-i18n="terms.quit">Quit</button>
                     <button class="btn btn-primary" data-testid="terms-accept" onclick="acceptTerms()" data-i18n="terms.agree">I agree</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Once per launch, for copies with no license: one click to go on. -->
+        <div id="license-nag-modal" class="modal" data-testid="license-nag-modal">
+            <div class="modal-content" style="max-width: 540px;">
+                <div class="modal-header">
+                    <h3 data-i18n="license.startup.title">🔑 Using Zeltro for work?</h3>
+                </div>
+                <div class="modal-body">
+                    <p class="stage-intro" data-i18n="license.startup.text">Zeltro is free for personal use. If you use it in a business, or for paid work, please get a lifetime commercial license: paid once, for everyone in your business and every future version.</p>
+                </div>
+                <div class="form-actions">
+                    <button class="btn btn-secondary" data-testid="license-nag-continue"
+                            onclick="closeLicenseNag()" data-i18n="license.startup.personal">Continue for personal use</button>
+                    <button class="btn btn-secondary" data-testid="license-nag-key"
+                            onclick="closeLicenseNag(); showSettings('license')" data-i18n="license.panel.enterKey">Enter key</button>
+                    <button class="btn btn-primary" data-testid="license-nag-buy"
+                            onclick="openUrl('https://zeltro.build/commercial')" data-i18n="license.panel.buy">Buy a license</button>
                 </div>
             </div>
         </div>
@@ -1044,6 +1082,11 @@
                     </div>
 
                     <div id="install-progress" style="display: none;">
+                        <div class="license-nag" data-license-nag style="display: none;">
+                            <strong data-i18n="license.nag.title">Building this for work?</strong>
+                            <span data-i18n="license.nag.text">Zeltro is free for personal use. For a business, or paid work, get a lifetime commercial license: paid once, for your whole business.</span>
+                            <button class="btn btn-primary btn-small" onclick="openUrl('https://zeltro.build/commercial')" data-i18n="license.panel.buy">Buy a license</button>
+                        </div>
                         <p id="install-progress-title">Installing…</p>
                         <pre id="install-output" class="install-output" data-testid="install-output"></pre>
                     </div>
@@ -1105,6 +1148,12 @@
                 <div class="loading-spinner"></div>
                 <h3 id="loading-message">Please wait...</h3>
                 <p id="loading-details">Processing your request</p>
+                <!-- While a project is being created: the wait is the moment. -->
+                <div class="license-nag" data-license-nag style="display: none;">
+                    <strong data-i18n="license.nag.title">Building this for work?</strong>
+                    <span data-i18n="license.nag.text">Zeltro is free for personal use. For a business, or paid work, get a lifetime commercial license: paid once, for your whole business.</span>
+                    <button class="btn btn-primary btn-small" onclick="openUrl('https://zeltro.build/commercial')" data-i18n="license.panel.buy">Buy a license</button>
+                </div>
                 <!-- Live CLI output for long operations. Hidden unless the
                      caller streams something, so short actions stay clean. -->
                 <pre id="loading-output" class="loading-output" data-testid="loading-output" style="display: none;"></pre>

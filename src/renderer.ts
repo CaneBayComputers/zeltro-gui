@@ -138,6 +138,8 @@ interface SharedService {
   status: string;
   port: string;
   ip_address: string;
+  /** The web UI, by IP, for services status probes over HTTP. */
+  http_url?: string;
 }
 
 interface SharedServices {
@@ -640,6 +642,8 @@ function parseProjectStatusJSON(statusOutput: string, hostId: string = 'local',
                 // exact string disabled disables" stays on this side.
                 (project as any).last_on = meta.last_on || '';
                 (project as any).status_meta = meta.status || '';
+                // Only the flag: the idea itself is fetched when its page opens.
+                (project as any).has_idea = meta.has_idea === true;
                 // Which machine this project lives on. Everything downstream —
                 // the tile's actions, its terminal, its key — needs it.
                 (project as any).hostId = hostId;
@@ -1433,10 +1437,10 @@ function renderProjects(): void {
                     <span class="project-status-dot ${statusClass}" title="${statusLabel}"></span>
                     <span class="row-emoji">${projectIcon}</span>
                     <h3 class="row-name" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</h3>
-                    ${hostBadge}
                     ${sessionBadge}
                     ${attentionBadge(key)}
                 </div>
+                ${hostBadge ? `<div class="row-host">${hostBadge}</div>` : ''}
                 ${project.description ? `<p class="project-description">${escapeHtml(project.description)}</p>` : ''}
                 <div class="project-urls">${projectUrls(parsed)}</div>
                 <div class="project-actions">${actions}</div>
@@ -1579,6 +1583,25 @@ async function showServiceManager(): Promise<void> {
     showServicesTab('optional');
 }
 
+// A service address with its host swapped for the service's IP. The CLI
+// listing names hosts by container (podium-phpmyadmin:8080), which resolves
+// only inside Docker; from this machine the IP is what works.
+function addressByIp(address: string, ip?: string): string {
+    const cleanIp = (ip || '').replace(/"/g, '');
+    if (!address || !cleanIp) return address;
+    const m = address.match(/^([a-z]+:\/\/)?([^/:]+)(.*)$/i);
+    if (!m) return address;
+    return `${m[1] || ''}${cleanIp}${m[3] || ''}`;
+}
+
+// The status entry for a listing slug. status keys by container, with either
+// prefix, and calls MariaDB what the listing calls mysql.
+function serviceStatusFor(slug: string): SharedService | undefined {
+    const container = slug === 'mysql' ? 'mariadb' : slug;
+    const key = Object.keys(sharedServices).find((k) => k.replace(/^(zeltro|podium)-/, '') === container);
+    return key ? sharedServices[key] : undefined;
+}
+
 async function refreshServiceCatalog(): Promise<void> {
     const catalog = await ipcRenderer.invoke('get-service-catalog', servicesHost);
     optionalServices = catalog.services || [];
@@ -1650,7 +1673,7 @@ function renderServiceManager(): void {
                 <div class="service-row${locked ? ' locked' : ''}" data-testid="service-row-${svc.slug}">
                     <div class="service-row-main">
                         <strong>${escapeHtml(svc.slug)}</strong>
-                        <code class="app-slug">${escapeHtml(svc.address || '')}</code>
+                        <code class="app-slug">${escapeHtml(addressByIp(svc.address || '', serviceStatusFor(svc.slug)?.ip_address))}</code>
                         <span class="service-state ${running ? 'on' : on ? 'stale' : 'off'}">${label}</span>
                     </div>
                     <p class="service-note">${escapeHtml(svc.description || '')}</p>
@@ -1762,13 +1785,14 @@ function renderServices(): void {
         const listed = optionalServices.find(
             svc => svc.slug === slug || (svc.slug === 'mysql' && slug === 'mariadb'));
 
-        // Web UI address comes from the CLI listing, which is rewritten on every
-        // enable — optional services moved to .250-.254, so anything hardcoded
-        // here would point at the old address.
-        const webUi = listed && listed.group === 'admin-ui' && listed.address
-            ? (listed.address.startsWith('http') ? listed.address : `http://${listed.address}`)
-            : slug === 'mailhog' ? 'http://localhost:8025'
-            : '';
+        // The web UI by its IP. status reports it as http_url for the services
+        // it probes; otherwise the CLI listing's address, whose host is the
+        // container name (podium-phpmyadmin), which only resolves inside
+        // Docker, so the service's own IP goes in its place.
+        const webUi = service.http_url
+            || (listed && listed.group === 'admin-ui' && listed.address
+                ? addressByIp(listed.address, service.ip_address)
+                : '');
         
         // Handle IP and port display
         let ipInfo = '';
@@ -4579,6 +4603,23 @@ let currentIdea = '';
 let createHost = 'local';
 let createProfileId = HOST_DEFAULT_PROFILE;
 
+// The build stage shows the CLI's own output as it scaffolds or installs.
+// Like installStreamActive, cleared only when a new run starts or the modal
+// reopens, never on completion, so the last chunk (the URL) is not dropped.
+let createStreamActive = false;
+
+ipcRenderer.on('command-stream-data', (_event: any, payload: { type: string; data: string }) => {
+    if (!createStreamActive) return;
+    const output = document.getElementById('create-output');
+    if (!output) return;
+    output.textContent += unseenStreamText('create-output', { ...payload, data: stripAnsi(payload.data) });
+    output.scrollTop = output.scrollHeight;
+});
+
+function stripAnsi(text: string): string {
+    return text.replace(/\x1b\[[0-9;]*m/g, '');
+}
+
 async function showCreateWithAI(): Promise<void> {
     refreshMicButtons();
     classification = null;
@@ -4588,6 +4629,7 @@ async function showCreateWithAI(): Promise<void> {
     (document.getElementById('create-idea') as HTMLTextAreaElement).value = '';
     (document.getElementById('create-name') as HTMLInputElement).value = '';
     (document.getElementById('create-output') as HTMLElement).textContent = '';
+    createStreamActive = false;
     clearFieldErrors();
     setCreateStage('idea');
     showModal('create-ai-modal');
@@ -4667,8 +4709,10 @@ function setCreateStage(stage: 'idea' | 'thinking' | 'choose' | 'building'): voi
 
     for (const [name, id] of Object.entries(stages)) {
         const el = document.getElementById(id);
-        if (el) el.style.display = name === stage ? 'block' : 'none';
+        // Building is a column whose output fills the window (styles.css).
+        if (el) el.style.display = name === stage ? (name === 'building' ? 'flex' : 'block') : 'none';
     }
+    document.getElementById('create-ai-modal')?.classList.toggle('building', stage === 'building');
 
     const classifyBtn = document.getElementById('create-classify-btn') as HTMLButtonElement;
     const confirmBtn = document.getElementById('create-confirm-btn') as HTMLButtonElement;
@@ -4854,8 +4898,20 @@ async function handleCreateFromChoice(): Promise<void> {
         }
     }
 
+    // Everything this run needs, taken now. The window can be closed while it
+    // runs and a second Create with AI started, which replaces these globals;
+    // read after the await, the first project would get the second's idea.
     const candidate = chosenCandidate;
+    const idea = currentIdea;
+    const host = createHost;
+    const profileId = createProfileId;
+    const customizationRequested = classification.customization_requested;
     installInProgress = true;
+    const createOutput = document.getElementById('create-output');
+    if (createOutput) createOutput.textContent = '';
+    streamSkip['create-output'] = 0;
+    createStreamActive = true;
+    installStreamActive = false;
     setCreateStage('building');
 
     const title = document.getElementById('create-build-title');
@@ -4878,10 +4934,11 @@ async function handleCreateFromChoice(): Promise<void> {
         // Routed to the chosen host. This used to spawn `zeltro` on this
         // machine no matter what — the same bug as the AI settings panel, and
         // just as fatal on Windows, where there is no local zeltro to spawn.
-        const result = createHost === 'local'
+        const result = host === 'local'
             ? await ipcRenderer.invoke('execute-command-stream', 'zeltro', args)
-            : await ipcRenderer.invoke('execute-zeltro-stream-on', createHost, args[0], args.slice(1));
+            : await ipcRenderer.invoke('execute-zeltro-stream-on', host, args[0], args.slice(1));
         installInProgress = false;
+        reconcileStreamOutput('create-output', { ...result, stdout: stripAnsi(result.stdout || '') });
 
         if (result.code !== 0) {
             showError(tr('panel.createAi.createFailed', { code: result.code }));
@@ -4890,17 +4947,25 @@ async function handleCreateFromChoice(): Promise<void> {
         }
         track('project_created', { method: 'ai', [args[0] === 'install' ? 'app' : 'framework']: String(args[1] || '') });
 
+        // Kept with the project: otherwise the idea survives only in the agent's
+        // transcript, if it keeps one. Best effort: a failed save must not stop
+        // the build.
+        if (idea) {
+            ideaCache.set(projectKey(host, sanitized), idea);
+            ipcRenderer.invoke('project-idea-save', host, sanitized, idea).catch(() => { /* best effort */ });
+        }
+
         loadProjects();
         loadServices();
 
         // Phase 3. The build is skipped only for a ready-to-run app that the
         // idea asked nothing extra of — a framework scaffold is empty, so it
         // always needs building regardless of customization_requested.
-        const needsBuild = !(candidate.kind === 'app' && classification!.customization_requested === false);
+        const needsBuild = !(candidate.kind === 'app' && customizationRequested === false);
 
         if (needsBuild) {
             if (title) title.textContent = tr('panel.createAi.buildingIdea', { name: sanitized });
-            openBuildTerminal(sanitized, currentIdea, createHost, createProfileId);
+            openBuildTerminal(sanitized, idea, host, profileId);
         } else {
             if (title) title.textContent = tr('panel.createAi.installedTitle', { app: candidate.display, name: sanitized });
             showSuccess(tr('panel.createAi.installedToast', { app: candidate.display, name: sanitized }));
@@ -5044,6 +5109,9 @@ function renderWorkspace(): void {
 
     const project = withMetadata(parsed);
     const disabled = isDisabled(parsed);
+    const key = selectedProjectKey;
+    const idea = ideaCache.get(key);
+    if (idea === undefined && (parsed as any).has_idea) void loadProjectIdea(hostId, name, key);
     placeholder.innerHTML = `
         <div class="workspace-empty" data-testid="workspace-project-${escapeHtml(project.name)}">
             <div class="workspace-emoji">${projectEmoji(parsed)}</div>
@@ -5054,7 +5122,25 @@ function renderWorkspace(): void {
                 ? `<p class="form-help">${tr('panel.workspace.disabledHint')}</p>`
                 : `<button class="btn btn-create" data-testid="workspace-modify"
                            onclick="modifyWithAI('${escapeHtml(project.name)}')">${tr('panel.workspace.openAiSession')}</button>`}
+            ${idea ? `
+            <details class="workspace-idea" data-testid="workspace-idea">
+                <summary>${tr('panel.workspace.idea')}</summary>
+                <p class="workspace-idea-text" data-no-i18n>${escapeHtml(idea)}</p>
+            </details>` : ''}
         </div>`;
+}
+
+// Each project's original idea (x-metadata, saved by Create with AI), by
+// project key: '' while loading or when unreadable, absent until asked. Asked
+// once per project per run, and only when status says it has one.
+const ideaCache = new Map<string, string>();
+
+async function loadProjectIdea(hostId: string, name: string, key: string): Promise<void> {
+    ideaCache.set(key, '');
+    let idea = '';
+    try { idea = await ipcRenderer.invoke('project-idea-get', hostId, name) || ''; } catch { /* none */ }
+    ideaCache.set(key, idea);
+    if (idea && selectedProjectKey === key && !terminalSessions.has(activeTerminalId)) renderWorkspace();
 }
 
 // Tile terminals resize when a tile expands or the window changes, so the pty
@@ -6374,9 +6460,13 @@ async function openBuildTerminal(projectName: string, idea: string, host: string
         status: tr('flow.session.running'),
         cwd: `${projectsDir}/${projectName}`,
         command: 'zeltro',
-        args: ['ai', idea],
+        // --interactive is the whole point: since zeltro-cli 195517b (2026-07-28)
+        // plain `zeltro ai` is one-off, which runs the agent headless (`claude
+        // -p`): it builds out of sight, prints nothing until done, and cannot be
+        // talked to. The build is meant to be a live session, seeded with the idea.
+        args: ['ai', '--interactive', idea],
         sessionKey: `build-${host}-${projectName}`,
-        fallbackHint: `cd ${projectsDir}/${projectName} && zeltro ai`,
+        fallbackHint: `cd ${projectsDir}/${projectName} && zeltro ai --interactive`,
         project: projectName,
         hostId: host,
         profileId: profileId === HOST_DEFAULT_PROFILE ? '' : profileId
@@ -6723,6 +6813,8 @@ async function handleInstallApp(): Promise<void> {
 
     installInProgress = true;
     installStreamActive = true;
+    createStreamActive = false;
+    streamSkip['install-output'] = 0;
     setInstallView('progress');
 
     const title = document.getElementById('install-progress-title');
@@ -6825,7 +6917,7 @@ ipcRenderer.on('command-stream-data', (_event: any, payload: { type: string; dat
     const output = document.getElementById('install-output');
     if (!output || !installStreamActive) return;
 
-    output.textContent += payload.data;
+    output.textContent += unseenStreamText('install-output', payload);
     output.scrollTop = output.scrollHeight;
 });
 
@@ -6837,7 +6929,11 @@ ipcRenderer.on('command-stream-data', (_event: any, payload: { type: string; dat
 // prefix of the captured stdout — the case when a trailing chunk was lost —
 // this restores the tail exactly.
 function reconcileInstallOutput(result: { stdout?: string; stderr?: string }): void {
-    const output = document.getElementById('install-output');
+    reconcileStreamOutput('install-output', result);
+}
+
+function reconcileStreamOutput(id: string, result: { stdout?: string; stderr?: string }): void {
+    const output = document.getElementById(id);
     if (!output) return;
 
     const captured = result.stdout || '';
@@ -6846,12 +6942,28 @@ function reconcileInstallOutput(result: { stdout?: string; stderr?: string }): v
 
     if (captured.startsWith(shown)) {
         output.textContent = captured;
+        // The chunks just filled in are usually still in flight, and would be
+        // appended a second time when they land.
+        streamSkip[id] = captured.length - shown.length;
     } else if (!shown.includes(captured.trimEnd().split('\n').pop() || '')) {
         // Not a clean prefix (stderr interleaved) and the final line never
         // arrived — append the captured tail rather than lose it.
         output.textContent = `${shown}\n${captured.slice(shown.length)}`;
+        streamSkip[id] = captured.length - shown.length;
     }
     output.scrollTop = output.scrollHeight;
+}
+
+// Characters of stdout already shown by reconcileStreamOutput, per pane, that a
+// late stream chunk must not add again. Reset when a pane starts a new run.
+const streamSkip: Record<string, number> = {};
+
+function unseenStreamText(id: string, payload: { type: string; data: string }): string {
+    const skip = streamSkip[id] || 0;
+    if (skip <= 0 || payload.type !== 'stdout') return payload.data;
+    const n = Math.min(skip, payload.data.length);
+    streamSkip[id] = skip - n;
+    return payload.data.slice(n);
 }
 
 function cloneProject(): void {
@@ -7806,8 +7918,10 @@ async function checkUpdatesInBackground(): Promise<void> {
     } catch {
         updateStatus = [];
     }
+    await refreshHostCliStatus();
     renderUpdateBanner();
-    const behind = updateStatus.filter((r) => r.behind > 0);
+    const behind = [...updateStatus.filter((r) => r.behind > 0),
+        ...Object.values(hostCliStatus).filter((h) => h.kind === 'git' && h.behind > 0)];
     const badge = document.getElementById('update-badge');
     if (badge) {
         // Only shown when there is something to do. A permanent badge is
@@ -7821,7 +7935,7 @@ function renderUpdates(): void {
     const host = document.getElementById('updates-list');
     if (!host) return;
 
-    if (updateStatus.length === 0) {
+    if (updateStatus.length === 0 && Object.keys(hostCliStatus).length === 0) {
         host.innerHTML = `<p class="app-list-empty">${tr('flow.updates.noCheckouts')}</p>`;
         return;
     }
@@ -7848,7 +7962,95 @@ function renderUpdates(): void {
                            onclick="runUpdate('${escapeHtml(r.id)}')">${tr('common.update')}</button>`
                 : ''}
         </div>`;
-    }).join('');
+    }).join('') + Object.values(hostCliStatus).map(renderHostCliRow).join('');
+}
+
+// --- Zeltro CLI on the other hosts --------------------------------------------
+//
+// The local CLI shows above with the checkouts. Remote hosts and WSL each have
+// their own, asked for over whatever reaches them. At startup their CLIs are
+// brought up to date automatically (a fast-forward pull; running projects are
+// left alone) unless that is switched off in Settings; the Update button here
+// does the same by hand.
+
+interface HostCliStatus {
+    hostId: string; kind: 'git' | 'package' | 'unknown';
+    local: string; remote: string; behind: number; dirty: boolean; error?: string;
+    updating?: boolean;
+}
+
+let hostCliStatus: Record<string, HostCliStatus> = {};
+const AUTO_CLI_KEY = 'zeltro-gui-auto-cli-update';
+
+function autoCliUpdates(): boolean {
+    try { return localStorage.getItem(AUTO_CLI_KEY) !== 'off'; } catch { return true; }
+}
+
+function setAutoCliUpdates(on: boolean): void {
+    try { localStorage.setItem(AUTO_CLI_KEY, on ? 'on' : 'off'); } catch { /* private mode */ }
+}
+
+function remoteHostIds(): string[] {
+    return dashboardHosts.filter((h) => h.id !== 'local').map((h) => h.id);
+}
+
+async function refreshHostCliStatus(): Promise<void> {
+    const ids = remoteHostIds();
+    const results = await Promise.all(ids.map((id) =>
+        ipcRenderer.invoke('cli-host-status', id).catch(() => ({ hostId: id, kind: 'unknown', local: '', remote: '', behind: 0, dirty: false, error: tr('flow.updates.hostUnreachable') }))));
+    hostCliStatus = Object.fromEntries(results.map((r: HostCliStatus) => [r.hostId, r]));
+}
+
+function renderHostCliRow(h: HostCliStatus): string {
+    const label = dashboardHosts.find((d) => d.id === h.hostId)?.label || h.hostId;
+    let state: string; let cls: string; let action = '';
+    if (h.updating)                     { state = tr('flow.updates.updating'); cls = 'testing'; }
+    else if (h.error)                   { state = h.error; cls = 'bad'; }
+    else if (h.kind === 'package')      { state = tr('flow.updates.cliPackage'); cls = 'ok'; }
+    else if (h.behind > 0 && h.dirty)   { state = tr('flow.updates.dirty'); cls = 'bad'; }
+    else if (h.behind > 0) {
+        state = tr('flow.updates.commitsBehind', { count: h.behind }); cls = 'bad';
+        action = `<button class="btn btn-primary btn-small" data-testid="update-run-host-cli-${escapeHtml(h.hostId)}"
+                          onclick="runHostCliUpdate('${escapeHtml(h.hostId)}')">${tr('common.update')}</button>`;
+    } else                              { state = tr('flow.updates.upToDate'); cls = 'ok'; }
+    return `
+        <div class="update-row" data-testid="update-host-cli-${escapeHtml(h.hostId)}">
+            <div class="update-head">
+                <strong>${escapeHtml(tr('flow.updates.cliOn', { host: label }))}</strong>
+                <span class="update-branch" data-no-i18n>${escapeHtml(h.local || '')}</span>
+            </div>
+            <p class="ssh-status ${cls}" data-testid="update-state-host-cli-${escapeHtml(h.hostId)}">${escapeHtml(state)}</p>
+            ${action}
+        </div>`;
+}
+
+async function runHostCliUpdate(hostId: string, quiet = false): Promise<boolean> {
+    if (hostCliStatus[hostId]) hostCliStatus[hostId]!.updating = true;
+    renderUpdates();
+    const result = await ipcRenderer.invoke('cli-host-update', hostId);
+    const label = dashboardHosts.find((d) => d.id === hostId)?.label || hostId;
+    if (!quiet || !result.ok) {
+        if (result.ok) showSuccess(tr('flow.updates.cliUpdated', { host: label }));
+        else showError(tr('flow.updates.cliUpdateFailed', { host: label, detail: result.output || '' }));
+    }
+    const fresh = await ipcRenderer.invoke('cli-host-status', hostId).catch(() => null);
+    if (fresh) hostCliStatus[hostId] = fresh;
+    renderUpdates();
+    return !!result.ok;
+}
+
+// Startup: every remote host whose CLI is a clean checkout behind its upstream
+// is updated, and one line says which. Unreachable hosts are skipped quietly;
+// the Updates panel shows them.
+async function autoUpdateHostClis(): Promise<void> {
+    if (!autoCliUpdates()) return;
+    await refreshHostCliStatus();
+    const due = Object.values(hostCliStatus).filter((h) => h.kind === 'git' && h.behind > 0 && !h.dirty && !h.error);
+    const updated: string[] = [];
+    for (const h of due) {
+        if (await runHostCliUpdate(h.hostId, true)) updated.push(dashboardHosts.find((d) => d.id === h.hostId)?.label || h.hostId);
+    }
+    if (updated.length) showSuccess(tr('flow.updates.cliAutoUpdated', { hosts: updated.join(', ') }));
 }
 
 // An installed copy (the Windows installer) updates from GitHub Releases, not
@@ -7898,7 +8100,8 @@ async function downloadAppUpdate(): Promise<void> {
 }
 
 async function installAppUpdate(): Promise<void> {
-    await ipcRenderer.invoke('install-app-update');
+    const result = await ipcRenderer.invoke('install-app-update');
+    if (result && result.ok === false && result.error) showError(result.error);
 }
 
 ipcRenderer.on('app-update-progress', (_event: any, u: { state: string; percent: number }) => {
@@ -8062,6 +8265,8 @@ function setNotifyPref(which: NotifyPref, on: boolean): void {
 function renderAgentGuiSettings(): void {
     const box = document.getElementById('agent-gui-enabled') as HTMLInputElement | null;
     if (box) box.checked = agentGuiEnabled();
+    const cli = document.getElementById('auto-cli-updates') as HTMLInputElement | null;
+    if (cli) cli.checked = autoCliUpdates();
     for (const which of Object.keys(NOTIFY_KEYS) as NotifyPref[]) {
         const el = document.getElementById(`notify-${which}`) as HTMLInputElement | null;
         if (el) el.checked = notifyPref(which);
@@ -8462,7 +8667,9 @@ function afterTermsAccepted(): void {
             hosts_ssh: dashboardHosts.filter((h) => h.id !== 'local' && h.id !== WSL_HOST).length
         });
     }
-    void maybeResumeWslSetup();
+    void maybeShowLicenseNag();
+    // After the dashboard has its hosts; nothing on screen waits for it.
+    setTimeout(() => { void autoUpdateHostClis(); }, 20000);
 }
 
 // --- The license --------------------------------------------------------------
@@ -8487,6 +8694,9 @@ function renderLicense(): void {
     const info = licenseInfo;
     const panel = document.getElementById('license-panel');
     if (panel) panel.style.display = info && info.kind !== 'licensed' ? '' : 'none';
+    document.querySelectorAll<HTMLElement>('[data-license-nag]').forEach((el) => {
+        el.style.display = info && info.kind !== 'licensed' ? '' : 'none';
+    });
 
     const status = document.getElementById('license-status');
     if (status && info) {
@@ -8529,6 +8739,25 @@ async function removeLicense(): Promise<void> {
     if (!confirm(tr('license.removeConfirm'))) return;
     await ipcRenderer.invoke('license-remove');
     await refreshLicense();
+}
+
+// Once per launch, for a copy with no valid key; then whatever else startup had
+// to show (Windows' WSL setup).
+let licenseNagShown = false;
+
+async function maybeShowLicenseNag(): Promise<void> {
+    await refreshLicense();
+    if (licenseNagShown || licenseInfo?.kind === 'licensed') {
+        void maybeResumeWslSetup();
+        return;
+    }
+    licenseNagShown = true;
+    showModal('license-nag-modal');
+}
+
+function closeLicenseNag(): void {
+    document.getElementById('license-nag-modal')?.classList.remove('show');
+    void maybeResumeWslSetup();
 }
 
 function copyInstallId(): void {

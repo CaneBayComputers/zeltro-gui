@@ -82,7 +82,7 @@ Zeltro can also drive other machines over SSH: a Linux box, a Mac, a Raspberry P
 
 Zeltro GUI is proprietary software under the [End User License Agreement](LICENSE), also published at [zeltro.build/terms](https://zeltro.build/terms):
 - **Free for personal use**, hobby projects, learning, and noncommercial organizations such as schools and charities.
-- **Commercial use needs a Lifetime Commercial License: US$99.99 once, per business**, covering everyone in it and every future version. [zeltro.build/commercial](https://zeltro.build/commercial). The key starts with `zeltro-gui-key-` and goes in **Settings → License**.
+- **Commercial use needs a Lifetime Commercial License**, paid once, per business, covering everyone in it and every future version. The price is on the website only. [zeltro.build/commercial](https://zeltro.build/commercial). The key starts with `zeltro-gui-key-` and goes in **Settings → License**.
 - Anonymous usage counts and scrubbed error reports are part of the terms ([zeltro.build/privacy](https://zeltro.build/privacy)).
 
 Versions up to and including 1.0.0-beta.2 were released under the MIT License. [Zeltro CLI](https://github.com/CaneBayComputers/zeltro-cli) is a separate, open-source project (MIT).

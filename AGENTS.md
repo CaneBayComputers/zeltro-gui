@@ -50,6 +50,8 @@ The signatures the GUI depends on:
 | `zeltro create --classify-only --json-output "<idea>"` | phase 1 on its own — see §2A. |
 | `zeltro ai-set --json-output` | reports the configured agent; installs one when `--agent` is set. |
 | `zeltro resume <project>` | reopens the AI session in that project. |
+| `zeltro set-metadata <p> --idea -` / `get-metadata <p> --json-output` | the Create with AI idea, in x-metadata (zeltro-cli #98). Sent on **stdin**: Linux caps one argument at 128 KB. `status` carries only `has_idea`. Probe `set-metadata --help` for `--idea` first. |
+| `zeltro ai --interactive "<idea>"` | the Create with AI build session. Plain `zeltro ai` has been **one-off** (headless, `claude -p`) since zeltro-cli `195517b`: the agent builds out of sight, prints nothing until done, and cannot be talked to. |
 | `start-services` / `stop-services` | take no arguments the GUI needs; judge by exit code. |
 | `ai-set --json-output` | **read-only** since zeltro-cli#75. Reports the host default plus `session_overrides`, `installed_agents` and `agent_bus` — the GUI's probe for everything below. |
 | `ai-set --install-only --agent X` | installs an agent WITHOUT making it the host default. |
@@ -414,12 +416,22 @@ changed and why it is safe — the commit list is already on the PR page.
   mean unprotected.
 - **Closed source (Shawn, 2026-09-28).** This repo is private, and `LICENSE` is
   a proprietary EULA: free for personal use, and a Lifetime Commercial License
-  (US$99.99 once, per business) for commercial use. `package.json` says
+  (paid once, per business) for commercial use. **The price lives only on
+  zeltro.build/commercial**: never put it in the app, LICENSE or READMEs
+  (Shawn, 2026-09-28), so a price change is a website change. `package.json` says
   `SEE LICENSE IN LICENSE`. Releases up to 1.0.0-beta.2 were MIT; zeltro-cli
   stays MIT.
   - **Public downloads** live in `CaneBayComputers/zeltro-releases` (binaries,
     release notes and user installers only). CI publishes there, and
     electron-updater reads from there.
+  - **Linux package repositories** at `packages.zeltro.build` (apt, dnf,
+    pacman; S3 bucket `zeltro-packages` behind an EC2 nginx 302), signed with
+    the Zeltro Packages key (`packaging/repo/zeltro.asc`). CI's `repos` job
+    runs `packaging/repo/publish.sh` after each release. The deb and rpm add
+    the repo themselves in `packaging/after-install.sh`; the installer in
+    zeltro-releases adds it on Arch too. That script REPLACES
+    electron-builder's own, so it must keep the chrome-sandbox setuid and the
+    /usr/bin link, and use no `${word}` other than electron-builder's macros.
   - **Never ship source.** `npm run protect` runs in every packaging script:
     obfuscation for all code, plus V8 bytecode (bytenode) for the main process.
     Each platform's `files` list repeats the source exclusions, because a

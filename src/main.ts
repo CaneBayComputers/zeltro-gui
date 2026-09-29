@@ -1410,11 +1410,133 @@ function updaterFor(sender?: Electron.WebContents): any {
 }
 
 function updatesFromReleases(): boolean {
-  return app.isPackaged && process.platform === 'win32';
+  return app.isPackaged && (process.platform === 'win32' || process.platform === 'linux');
+}
+
+// --- Linux packages ----------------------------------------------------------------
+//
+// electron-updater's Linux support is marked beta and writes its update files
+// after the first package is already built, so the Linux packages update
+// themselves here instead. It mirrors the public installer (zeltro-releases'
+// install.sh): the newest version is read from the release's latest.yml, the
+// fixed-name package for this distro is downloaded and checked against
+// SHA256SUMS.txt, and the system's package manager installs it through pkexec,
+// which asks for the administrator password the way the desktop does.
+
+const RELEASES_LATEST = 'https://github.com/CaneBayComputers/zeltro-releases/releases/latest/download';
+let linuxUpdateFile = '';
+
+interface LinuxPackage { file: string; install: (pkg: string) => string[] }
+
+function linuxPackage(): LinuxPackage | null {
+  let ids = '';
+  try {
+    const osr = fs.readFileSync('/etc/os-release', 'utf8');
+    ids = ` ${(osr.match(/^ID=(.*)$/m)?.[1] || '')} ${(osr.match(/^ID_LIKE=(.*)$/m)?.[1] || '')} `.replace(/"/g, '');
+  } catch { return null; }
+  if (/ (ubuntu|debian) /.test(ids)) return { file: 'zeltro-gui_amd64.deb', install: (p) => ['apt-get', 'install', '-y', p] };
+  if (/ (fedora|rhel|centos) /.test(ids)) return { file: 'zeltro-gui.x86_64.rpm', install: (p) => ['dnf', 'install', '-y', p] };
+  if (/ arch /.test(ids)) return { file: 'zeltro-gui-x86_64.pkg.tar.zst', install: (p) => ['pacman', '-U', '--noconfirm', p] };
+  return null;
+}
+
+// GET with redirects (GitHub hands downloads to its storage host), to memory or
+// to a file with progress.
+function fetchUrl(url: string, opts: { toFile?: string; onProgress?: (pct: number) => void } = {}, hops = 0):
+    Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { headers: { 'User-Agent': `ZeltroGUI/${appVersion()}` }, timeout: 30000 }, (res) => {
+      const status = res.statusCode || 0;
+      if (status >= 300 && status < 400 && res.headers.location && hops < 6) {
+        res.resume();
+        resolve(fetchUrl(new URL(res.headers.location, url).toString(), opts, hops + 1));
+        return;
+      }
+      if (!opts.toFile || status !== 200) {
+        let body = '';
+        res.on('data', (d) => { body += d; });
+        res.on('end', () => resolve({ status, body }));
+        return;
+      }
+      const total = Number(res.headers['content-length'] || 0);
+      let got = 0;
+      const out = fs.createWriteStream(opts.toFile);
+      res.on('data', (d: Buffer) => { got += d.length; if (total) opts.onProgress?.(Math.round((got / total) * 100)); });
+      res.pipe(out);
+      out.on('finish', () => resolve({ status, body: '' }));
+      out.on('error', reject);
+    });
+    req.on('error', reject);
+    req.on('timeout', () => req.destroy(new Error('timed out')));
+  });
+}
+
+/** -1, 0 or 1. Understands 1.0.0-beta.5 style pre-releases. */
+function compareVersions(a: string, b: string): number {
+  const parse = (v: string) => {
+    const [core, pre = ''] = String(v).replace(/^v/, '').split('-');
+    return { nums: core!.split('.').map((n) => Number(n) || 0), pre: pre.split('.').map((p) => (/^\d+$/.test(p) ? Number(p) : p)) };
+  };
+  const x = parse(a); const y = parse(b);
+  for (let i = 0; i < 3; i++) if ((x.nums[i] || 0) !== (y.nums[i] || 0)) return (x.nums[i] || 0) > (y.nums[i] || 0) ? 1 : -1;
+  const xp = x.pre.filter((p) => p !== ''); const yp = y.pre.filter((p) => p !== '');
+  if (!xp.length || !yp.length) return xp.length === yp.length ? 0 : (xp.length ? -1 : 1);
+  for (let i = 0; i < Math.max(xp.length, yp.length); i++) {
+    const p = xp[i]; const q = yp[i];
+    if (p === undefined) return -1;
+    if (q === undefined) return 1;
+    if (p !== q) return (typeof p === 'number' && typeof q === 'number') ? (p > q ? 1 : -1) : (String(p) > String(q) ? 1 : -1);
+  }
+  return 0;
+}
+
+async function latestReleasedVersion(): Promise<string> {
+  const res = await fetchUrl(`${RELEASES_LATEST}/latest.yml`);
+  if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+  const v = res.body.match(/^version:\s*(\S+)/m)?.[1];
+  if (!v) throw new Error('no version in latest.yml');
+  return v;
+}
+
+async function downloadLinuxUpdate(sender: Electron.WebContents): Promise<void> {
+  const pkg = linuxPackage();
+  if (!pkg) throw new Error(t('sys.update.linuxUnsupported'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zeltro-update-'));
+  fs.chmodSync(dir, 0o755);   // the package manager reads it as root or its own user
+  const file = path.join(dir, pkg.file);
+  const send = () => { if (!sender.isDestroyed()) sender.send('app-update-progress', appUpdate); };
+  await fetchUrl(`${RELEASES_LATEST}/${pkg.file}`, { toFile: file, onProgress: (pct) => {
+    if (pct !== appUpdate.percent) { appUpdate = { ...appUpdate, state: 'downloading', percent: pct }; send(); }
+  } });
+  const sums = await fetchUrl(`${RELEASES_LATEST}/SHA256SUMS.txt`);
+  const want = sums.body.split('\n').map((l) => l.trim().split(/\s+/)).find((p) => p[1] === pkg.file)?.[0];
+  const have = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  if (!want || want !== have) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    throw new Error(t('sys.update.checksum'));
+  }
+  linuxUpdateFile = file;
+  appUpdate = { ...appUpdate, state: 'ready', percent: 100 };
+  send();
+}
+
+async function installLinuxUpdate(): Promise<{ ok: boolean; error?: string }> {
+  const pkg = linuxPackage();
+  if (!pkg || !linuxUpdateFile) return { ok: false, error: t('sys.update.linuxUnsupported') };
+  const child = spawn('pkexec', pkg.install(linuxUpdateFile), { stdio: ['ignore', 'pipe', 'pipe'] });
+  const result = await collect(child);
+  if (result.code !== 0) {
+    // 126/127: the password prompt was dismissed or pkexec is missing.
+    return { ok: false, error: result.code === 126 ? t('sys.update.cancelled')
+      : (result.stderr.trim().split('\n').pop() || t('sys.update.installFailed', { code: result.code })) };
+  }
+  app.relaunch();
+  app.exit(0);
+  return { ok: true };
 }
 
 async function appUpdateStatus(sender: Electron.WebContents): Promise<RepoStatus> {
-  const version = app.getVersion();
+  const version = appVersion();
   const base: RepoStatus = {
     id: 'app', kind: 'app', label: PRODUCT, dir: '', branch: '', local: version, remote: version,
     behind: 0, ahead: 0, dirty: false
@@ -1423,6 +1545,16 @@ async function appUpdateStatus(sender: Electron.WebContents): Promise<RepoStatus
   // lose track of it.
   if (appUpdate.state === 'downloading' || appUpdate.state === 'ready') {
     return { ...base, remote: appUpdate.version, behind: 1, appState: appUpdate.state, percent: appUpdate.percent };
+  }
+  if (process.platform === 'linux') {
+    try {
+      const latest = await latestReleasedVersion();
+      const newer = compareVersions(latest, version) > 0;
+      appUpdate = { state: newer ? 'available' : 'none', version: latest, percent: 0, error: '' };
+      return newer ? { ...base, remote: latest, behind: 1, appState: 'available' } : { ...base, remote: latest };
+    } catch (error) {
+      return { ...base, error: t('sys.update.unreachable', { detail: String((error as Error).message).split('\n')[0] }) };
+    }
   }
   try {
     const result = await updaterFor(sender).checkForUpdates();
@@ -1443,6 +1575,10 @@ ipcMain.handle('download-app-update', async (event: IpcMainInvokeEvent) => {
   if (!updatesFromReleases()) return { ok: false };
   try {
     appUpdate = { ...appUpdate, state: 'downloading', percent: 0 };
+    if (process.platform === 'linux') {
+      await downloadLinuxUpdate(event.sender);
+      return { ok: true };
+    }
     await updaterFor(event.sender).downloadUpdate();
     return { ok: true };
   } catch (error) {
@@ -1453,10 +1589,61 @@ ipcMain.handle('download-app-update', async (event: IpcMainInvokeEvent) => {
 
 ipcMain.handle('install-app-update', async () => {
   if (!updatesFromReleases() || appUpdate.state !== 'ready') return { ok: false };
+  if (process.platform === 'linux') return installLinuxUpdate();
   // isSilent: the installer runs without its pages; forceRunAfter: Zeltro comes
   // back up when it is done.
   setImmediate(() => updaterFor().quitAndInstall(true, true));
   return { ok: true };
+});
+
+// --- Zeltro CLI on each host ------------------------------------------------------
+//
+// Script installs of the CLI are a git checkout (/usr/local/share/zeltro-cli),
+// updated by `zeltro update`: a fast-forward pull that leaves running projects
+// alone. So a host is "behind" when its checkout is behind its upstream, which
+// is asked of the host itself, over whatever reaches it. A package install
+// (/opt/zeltro-cli) updates through the system's package manager instead and
+// is only reported.
+
+const CLI_STATUS_SCRIPT = [
+  'z=$(command -v zeltro || echo /usr/local/bin/zeltro)',
+  'd=$(dirname "$(dirname "$(readlink -f "$z")")")',
+  'if [ ! -d "$d/.git" ]; then echo KIND=package; exit 0; fi',
+  'echo KIND=git',
+  'git -C "$d" fetch --quiet origin 2>/dev/null || echo FETCH=failed',
+  'echo "LOCAL=$(git -C "$d" rev-parse --short HEAD 2>/dev/null)"',
+  'echo "REMOTE=$(git -C "$d" rev-parse --short @{u} 2>/dev/null)"',
+  'echo "BEHIND=$(git -C "$d" rev-list --count HEAD..@{u} 2>/dev/null)"',
+  'echo "DIRTY=$(git -C "$d" status --porcelain --untracked-files=no 2>/dev/null | head -1 | wc -l)"'
+].join('; ');
+
+interface CliHostStatus {
+  hostId: string;
+  kind: 'git' | 'package' | 'unknown';
+  local: string;
+  remote: string;
+  behind: number;
+  dirty: boolean;
+  error?: string;
+}
+
+ipcMain.handle('cli-host-status', async (_event: IpcMainInvokeEvent, hostId: string): Promise<CliHostStatus> => {
+  const base: CliHostStatus = { hostId, kind: 'unknown', local: '', remote: '', behind: 0, dirty: false };
+  const result = await ghOn(hostId, CLI_STATUS_SCRIPT);
+  const out = `${result.stdout}\n`;
+  const field = (k: string) => out.match(new RegExp(`^${k}=(.*)$`, 'm'))?.[1]?.trim() || '';
+  if (!field('KIND')) return { ...base, error: (result.stderr || '').split('\n')[0] || t('sys.update.hostUnreachable') };
+  if (field('KIND') === 'package') return { ...base, kind: 'package' };
+  if (field('FETCH') === 'failed') return { ...base, kind: 'git', local: field('LOCAL'), error: t('sys.update.fetchFailed') };
+  return { ...base, kind: 'git', local: field('LOCAL'), remote: field('REMOTE'),
+    behind: Number(field('BEHIND')) || 0, dirty: field('DIRTY') === '1' };
+});
+
+// `zeltro update` without --full: the pull only. --full re-runs the platform
+// installer and re-pulls images, which stops projects — never done unasked.
+ipcMain.handle('cli-host-update', async (_event: IpcMainInvokeEvent, hostId: string) => {
+  const result = await executorFor(hostId).exec(['update', '--no-colors']);
+  return { ok: result.code === 0, output: `${result.stdout}\n${result.stderr}`.trim().split('\n').slice(-3).join('\n') };
 });
 
 ipcMain.handle('check-updates', async (event: IpcMainInvokeEvent): Promise<RepoStatus[]> => {
@@ -3593,6 +3780,84 @@ ipcMain.handle('get-projects-dir-on', async (
   return result.code === 0 ? result.stdout.trim() : '';
 });
 
+// --- A project's original idea ----------------------------------------------
+//
+// Create with AI hands the idea to an agent, and until now nothing else kept
+// it: when that session died, the idea survived only in the agent's own
+// transcript, if it keeps one. It lives in the project's x-metadata, written
+// and read by the CLI (zeltro-cli #98), so it works the same on every host.
+// The text goes on stdin (`--idea -`): Linux caps one argument at 128 KB.
+
+const IDEA_MAX_BYTES = 204800;
+const ideaSupport = new Map<string, boolean>();
+
+function projectNameOk(project: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(project) && !project.includes('..');
+}
+
+// An older CLI rejects --idea, and has no get-metadata at all; ask once per host.
+async function hostSavesIdeas(hostId: string): Promise<boolean> {
+  if (!ideaSupport.has(hostId)) {
+    const help = await executorFor(hostId).exec(['set-metadata', '--help']);
+    ideaSupport.set(hostId, /--idea\b/.test(`${help.stdout}\n${help.stderr}`));
+  }
+  return ideaSupport.get(hostId)!;
+}
+
+function zeltroWithInput(hostId: string, args: string[], input: string): Promise<CommandResult> {
+  if (hostId !== 'local') {
+    const exec = executorFor(hostId) as any;
+    if (typeof exec.execRawWithInput !== 'function') {
+      return Promise.resolve({ code: 1, stdout: '', stderr: `${hostId}: cannot send input` });
+    }
+    // The same binary the executor's own commands use.
+    const bin = exec.profile?.zeltroPath || exec.host?.zeltroPath || REMOTE_ZELTRO_CANDIDATES[0];
+    return exec.execRawWithInput(`${REMOTE_PATH_PREFIX} NO_COLOR=1 ${bin} ${args.map(shq).join(' ')}`, input);
+  }
+  return new Promise((resolve) => {
+    const zeltro = resolveZeltro();
+    const child = spawn(zeltro.command, [...zeltro.prefix, ...args], {
+      cwd: os.homedir(), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, NO_COLOR: '1' }
+    });
+    let stdout = ''; let stderr = '';
+    child.stdout?.on('data', (d: Buffer) => { stdout += d.toString(); });
+    child.stderr?.on('data', (d: Buffer) => { stderr += d.toString(); });
+    child.on('close', (code: number | null) => resolve({ code: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() }));
+    child.on('error', (e: Error) => resolve({ code: 1, stdout: '', stderr: e.message }));
+    child.stdin?.end(input);
+  });
+}
+
+ipcMain.handle('project-idea-save', async (
+  _event: IpcMainInvokeEvent,
+  hostId: string,
+  project: string,
+  idea: string
+): Promise<{ success: boolean; error?: string }> => {
+  if (!projectNameOk(project) || typeof idea !== 'string' || !idea.trim()) {
+    return { success: false, error: 'invalid' };
+  }
+  if (!(await hostSavesIdeas(hostId))) return { success: false, error: 'unsupported' };
+  let text = idea;
+  while (Buffer.byteLength(text, 'utf8') > IDEA_MAX_BYTES) text = text.slice(0, Math.floor(text.length * 0.9));
+  const result = await zeltroWithInput(hostId, ['set-metadata', project, '--idea', '-', '--json-output'], text);
+  return result.code === 0 ? { success: true } : { success: false, error: result.stderr || result.stdout || `exit ${result.code}` };
+});
+
+ipcMain.handle('project-idea-get', async (
+  _event: IpcMainInvokeEvent,
+  hostId: string,
+  project: string
+): Promise<string> => {
+  if (!projectNameOk(project)) return '';
+  const result = await executorFor(hostId).exec(['get-metadata', project, '--json-output']);
+  if (result.code !== 0) return '';
+  try {
+    const idea = JSON.parse(result.stdout)?.metadata?.idea;
+    return typeof idea === 'string' ? idea : '';
+  } catch { return ''; }
+});
+
 function getProjectsDir(): string {
   return readEnvValue('PROJECTS_DIR') ?? path.join(os.homedir(), 'podium-projects');
 }
@@ -4075,7 +4340,7 @@ function disposeExecutors(): void {
 // Terms, license key, usage counts and error reports
 //
 // Zeltro GUI is closed source (Shawn, 2026-09-28): free for personal use, and a
-// lifetime commercial license (US$99.99, per business) for commercial use. The
+// lifetime commercial license (per business; the price is on zeltro.build) for commercial use. The
 // terms are accepted on first run and include sending anonymous usage counts
 // and scrubbed error reports — required, not a setting. Declining quits.
 // Nothing is sent before they are accepted.
@@ -4087,7 +4352,7 @@ const TERMS_URL = 'https://zeltro.build/terms';
 const PRIVACY_URL = 'https://zeltro.build/privacy';
 
 function services(): Services {
-  return loadServices(app.getPath('userData'));
+  return loadServices(app.getPath('userData'), process.env, app.isPackaged);
 }
 
 // A random id for this install, made once. It ties usage counts and error
