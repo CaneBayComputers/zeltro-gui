@@ -71,7 +71,7 @@
                     <p data-i18n="license.panel.text">Free for personal use. Using Zeltro for work? A lifetime commercial license covers your whole business.</p>
                     <div class="license-panel-actions">
                         <button class="btn btn-primary btn-small" data-testid="license-buy"
-                                onclick="openUrl('https://zeltro.ai/commercial')" data-i18n="license.panel.buy">Buy a license</button>
+                                onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
                         <button class="btn btn-secondary btn-small" data-testid="license-enter"
                                 onclick="showSettings('license')" data-i18n="license.panel.enterKey">Enter key</button>
                     </div>
@@ -648,7 +648,7 @@
                         <button class="btn btn-danger btn-small" id="license-remove" data-testid="license-remove" style="display: none;"
                                 onclick="removeLicense()" data-i18n="license.settings.remove">Remove key</button>
                         <button class="btn btn-secondary btn-small" data-testid="license-buy-settings"
-                                onclick="openUrl('https://zeltro.ai/commercial')" data-i18n="license.panel.buy">Buy a license</button>
+                                onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
                     </div>
                     <div class="license-meta">
                         <span data-i18n="license.settings.installId">Install ID</span>
@@ -887,7 +887,7 @@
                         <div class="license-nag" data-license-nag style="display: none;">
                             <strong data-i18n="license.nag.title">Building this for work?</strong>
                             <span data-i18n="license.nag.text">Zeltro is free for personal use. For a business, or paid work, get a lifetime commercial license: paid once, for your whole business.</span>
-                            <button class="btn btn-primary btn-small" onclick="openUrl('https://zeltro.ai/commercial')" data-i18n="license.panel.buy">Buy a license</button>
+                            <button class="btn btn-primary btn-small" onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
                         </div>
                         <pre id="create-output" class="install-output" data-testid="create-output"></pre>
                     </div>
@@ -1019,7 +1019,35 @@
                     <button class="btn btn-secondary" data-testid="license-nag-key"
                             onclick="closeLicenseNag(); showSettings('license')" data-i18n="license.panel.enterKey">Enter key</button>
                     <button class="btn btn-primary" data-testid="license-nag-buy"
-                            onclick="openUrl('https://zeltro.ai/commercial')" data-i18n="license.panel.buy">Buy a license</button>
+                            onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Buying a license happens here, not on the website (Shawn, 2026-09-29).
+             The steps, then zeltro.ai/buy, which forwards to the payment page:
+             the stable address, so the processor's link can change on the site
+             without a release. The price is shown on the payment page, not here. -->
+        <div id="buy-license-modal" class="modal" data-testid="buy-license-modal">
+            <div class="modal-content" style="max-width: 560px;">
+                <div class="modal-header">
+                    <h3 data-i18n="license.buy.title">🔑 Buy a commercial license</h3>
+                    <button class="modal-close" onclick="closeModal()">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <ol class="buy-steps">
+                        <li data-i18n="license.buy.pay">Pay by card through Cane Bay Computers' payment processor. No account is needed, and the price is shown there.</li>
+                        <li data-i18n-html="license.buy.note_html">Put your <strong>business name and email address</strong> in the payment note.</li>
+                        <li data-i18n="license.buy.key">Your key, starting with zeltro-gui-key-, arrives by email once the payment goes through. Paste it into Settings → License.</li>
+                        <li data-i18n="license.buy.invoice">Need an invoice? Email canebaycomputers@gmail.com.</li>
+                    </ol>
+                    <a href="#" class="buy-whatis" data-testid="buy-license-whatis"
+                       onclick="event.preventDefault(); openUrl('https://zeltro.ai/commercial')" data-i18n="license.buy.whatIs">What's a commercial license?</a>
+                </div>
+                <div class="form-actions">
+                    <button class="btn btn-secondary" onclick="closeModal()" data-i18n="common.cancel">Cancel</button>
+                    <button class="btn btn-primary" data-testid="buy-license-continue"
+                            onclick="continueToPayment()" data-i18n="license.buy.continue">Continue to payment</button>
                 </div>
             </div>
         </div>
@@ -1085,7 +1113,7 @@
                         <div class="license-nag" data-license-nag style="display: none;">
                             <strong data-i18n="license.nag.title">Building this for work?</strong>
                             <span data-i18n="license.nag.text">Zeltro is free for personal use. For a business, or paid work, get a lifetime commercial license: paid once, for your whole business.</span>
-                            <button class="btn btn-primary btn-small" onclick="openUrl('https://zeltro.ai/commercial')" data-i18n="license.panel.buy">Buy a license</button>
+                            <button class="btn btn-primary btn-small" onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
                         </div>
                         <p id="install-progress-title">Installing…</p>
                         <pre id="install-output" class="install-output" data-testid="install-output"></pre>
@@ -1152,7 +1180,7 @@
                 <div class="license-nag" data-license-nag style="display: none;">
                     <strong data-i18n="license.nag.title">Building this for work?</strong>
                     <span data-i18n="license.nag.text">Zeltro is free for personal use. For a business, or paid work, get a lifetime commercial license: paid once, for your whole business.</span>
-                    <button class="btn btn-primary btn-small" onclick="openUrl('https://zeltro.ai/commercial')" data-i18n="license.panel.buy">Buy a license</button>
+                    <button class="btn btn-primary btn-small" onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
                 </div>
                 <!-- Live CLI output for long operations. Hidden unless the
                      caller streams something, so short actions stay clean. -->

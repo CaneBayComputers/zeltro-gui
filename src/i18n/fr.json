@@ -897,5 +897,12 @@
   "sys.update.hostUnreachable": "Impossible de joindre cet hôte.",
   "sys.update.fetchFailed": "Impossible de vérifier les mises à jour (git fetch a échoué).",
   "panel.workspace.idea": "Idée d’origine",
-  "page.settings.general.dictationTitle": "🎤 Dictée"
+  "page.settings.general.dictationTitle": "🎤 Dictée",
+  "license.buy.title": "🔑 Acheter une licence commerciale",
+  "license.buy.pay": "Payez par carte via le prestataire de paiement de Cane Bay Computers. Aucun compte n’est nécessaire, et le prix y est indiqué.",
+  "license.buy.note_html": "Indiquez le <strong>nom de votre entreprise et votre adresse e-mail</strong> dans la note du paiement.",
+  "license.buy.key": "Votre clé, qui commence par zeltro-gui-key-, arrive par e-mail une fois le paiement validé. Collez-la dans Paramètres → Licence.",
+  "license.buy.invoice": "Besoin d’une facture ? Écrivez à canebaycomputers@gmail.com.",
+  "license.buy.whatIs": "Qu’est-ce qu’une licence commerciale ?",
+  "license.buy.continue": "Continuer vers le paiement"
 }

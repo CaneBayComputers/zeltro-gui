@@ -619,7 +619,7 @@ function buildAppMenu(): void {
       submenu: [
         { label: L('about'), click: () => { mainWindow?.webContents.executeJavaScript('openAboutModal()'); } },
         { type: 'separator' },
-        { label: L('buyLicense'), click: () => { shell.openExternal(COMMERCIAL_URL); } },
+        { label: L('buyLicense'), click: () => { mainWindow?.webContents.executeJavaScript('showBuyLicense()'); } },
         { label: L('enterKey'), click: () => { mainWindow?.webContents.executeJavaScript("showSettings('license')"); } },
         { type: 'separator' },
         { label: L('terms'), click: () => { shell.openExternal(TERMS_URL); } },

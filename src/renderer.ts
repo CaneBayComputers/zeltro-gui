@@ -2036,6 +2036,21 @@ function openUrl(url: string): void {
     shell.openExternal(url);
 }
 
+// Buying a license starts here: the steps, then the payment page. zeltro.ai/buy
+// forwards to the payment processor, so its link can change without a release.
+const BUY_URL = 'https://zeltro.ai/buy';
+
+function showBuyLicense(): void {
+    closeAllModals();
+    showModal('buy-license-modal');
+}
+
+function continueToPayment(): void {
+    track('license_buy_started');
+    openUrl(BUY_URL);
+    closeModal();
+}
+
 async function showCreateProject(): Promise<void> {
     showModal('new-project-modal');
     refreshMicButtons();
