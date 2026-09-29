@@ -904,8 +904,7 @@ async function run() {
 
     // --- Branding -----------------------------------------------------------
     //
-    // The rename from Podium to Zeltro touched a thousand strings. These are the
-    // ones where being wrong is silent rather than obvious.
+    // The places where a wrong product name is silent rather than obvious.
     const brandFs = require('fs'), brandPath = require('path');
     const ROOT_B = require('./helpers').ROOT;
     const readSrc = (f) => brandFs.readFileSync(brandPath.join(ROOT_B, f), 'utf8');
@@ -914,48 +913,22 @@ async function run() {
     const binName = (branding.match(/CLI_BIN = '([^']+)'/) || [])[1];
     check('the branding module names the CLI binary', Boolean(binName), String(binName));
 
-    // renderer and installer cannot import branding.ts — they are script-tag
-    // loaded and share one global scope — so they keep a literal. Nothing at
-    // compile time keeps the three in step, which is exactly why this exists.
-    // Only the OLD name matters here. These files also invoke git, sudo and
-    // echo, which are not the CLI and never were — an earlier version of this
-    // check flagged those and was measuring the wrong thing.
-    for (const f of ['src/renderer.ts', 'src/installer.ts']) {
-      const stale = [...readSrc(f).matchAll(/invoke\('execute-command(?:-stream)?', '(podium)'/g)];
-      check(`${f} does not invoke the CLI by its old name`,
-        stale.length === 0, `${stale.length} call(s) still spawn podium`);
-    }
-
-    // The old name must not survive anywhere except the places it deliberately
-    // does: the projects directory Shawn kept, and URLs to repos and a domain
-    // that have not been renamed. Anything else is a miss.
-    const strays = [];
-    for (const f of ['src/main.ts', 'src/renderer.ts', 'src/installer.ts', 'src/index.html']) {
-      for (const line of readSrc(f).split('\n')) {
-        if (!/podium/i.test(line)) continue;
-        if (/podium-projects|CaneBayComputers\/podium-|podiumcli\.com/.test(line)) continue;
-        // The transitional fallbacks name the old paths deliberately: a machine
-        // mid-rename has the old binary, config dir or install dir, and a GUI
-        // that only knows the new names calls a working install absent. Each is
-        // marked LEGACY_ or _CANDIDATES, or is a comment explaining one.
-        if (/LEGACY_|_CANDIDATES|_PREFIXES|^\s*\/\/|^\s*'\/(usr|opt|etc)\//.test(line.trim())) continue;
-        // Service hostnames match both prefixes on purpose: an upgraded machine
-        // keeps podium-* containers so its projects are not orphaned.
-        if (/\^\(zeltro\|podium\)-/.test(line)) continue;
-        // The remote probe checks both config directories for the same reason.
-        if (/grep -qs "\^PROJECTS_DIR="/.test(line)) continue;
-        if (/replace\(\/\^zeltro\/, 'podium'\)/.test(line)) continue;
-        strays.push(`${f}: ${line.trim().slice(0, 70)}`);
+    // One name only: no file the repo tracks mentions any other product name
+    // for Zeltro, in code, comments, docs or tests. Built from parts so this
+    // file does not trip its own check.
+    {
+      const retired = new RegExp(['po', 'dium'].join(''), 'i');
+      const tracked = require('child_process').execFileSync('git', ['ls-files'], { cwd: ROOT_B })
+        .toString().split('\n').filter((f) => f && !/\.(png|jpe?g|ico|icns|gif|woff2?|ttf|zst|gz)$/i.test(f));
+      const strays = [];
+      for (const f of tracked) {
+        if (retired.test(f)) { strays.push(f); continue; }
+        let text = '';
+        try { text = readSrc(f); } catch { continue; }
+        text.split('\n').forEach((line, n) => { if (retired.test(line)) strays.push(`${f}:${n + 1}`); });
       }
+      check('Zeltro has one name: no tracked file mentions another', strays.length === 0, strays.slice(0, 6).join(' | '));
     }
-    check('no stray references to the old product name', strays.length === 0,
-      strays.slice(0, 4).join(' | '));
-
-    // Renaming the storage keys outright would have reset every existing user's
-    // theme, layout, filters and microphone choice, with nothing explaining why.
-    check('settings stored under the old name are carried forward',
-      /function storedSetting/.test(readSrc('src/renderer.ts'))
-      && !/localStorage\.getItem\((LAYOUT|FILTER|THEME)_STORAGE_KEY\)/.test(readSrc('src/renderer.ts')));
 
     // --- Model listing ----------------------------------------------------
     //
@@ -1355,11 +1328,10 @@ async function run() {
       for (const proj of fsD.readdirSync(projectsDir)) {
         try {
           const env = fsD.readFileSync(pathD.join(projectsDir, proj, '.env'), 'utf8');
-          // Both prefixes: an upgraded machine keeps podium-* container names
-          // so its projects are not orphaned, and every project .env here still
-          // says podium-mariadb. Looking only for the new name made this report
-          // "nothing to find" — the vacuous state this check exists to refuse.
-          if (/^DB_HOST=(zeltro|podium)-mariadb/m.test(env)) dbUsersOnDisk++;
+          // Any prefix: the shared containers are named by the machine's
+          // SERVICE_PREFIX. Looking for one fixed name could report "nothing
+          // to find", the vacuous state this check exists to refuse.
+          if (/^DB_HOST=[a-z0-9]+-mariadb/m.test(env)) dbUsersOnDisk++;
         } catch { /* no .env */ }
       }
     }
@@ -3967,7 +3939,7 @@ async function run() {
           && LIC.licenseState(VALID_KEY, JSON.parse(payload), Date.now()).kind === 'licensed'
           && LIC.licenseState('', null, Date.now()).kind === 'none');
       }
-      const dirty = 'ENOENT: open /home/shawn/podium-projects/acme-corp/.env for shawn@build-server.lan at 192.168.1.40 '
+      const dirty = 'ENOENT: open /home/shawn/zeltro-projects/acme-corp/.env for shawn@build-server.lan at 192.168.1.40 '
         + `key ${VALID_KEY} token ghp_${'a'.repeat(36)} mail jane@acme.com C:\\Users\\Jane\\x getaddrinfo ENOTFOUND build-server.lan`;
       const clean = TEL.scrub(dirty, { home: '/home/shawn', user: 'shawn' });
       check('error text is scrubbed of paths, users, hosts, IPs, emails and keys',
@@ -3993,7 +3965,7 @@ async function run() {
       const start = received.usage.find((u) => u.body?.payload?.name === 'app_start');
       check('launch is counted once the terms are accepted, to the configured site',
         !!start && start.body.payload.website === 'suite-site' && /ZeltroGUI\//.test(start.ua || ''), JSON.stringify(received.usage[0] || {}));
-      check('a usage event holds no project, host or path', !received.usage.some((u) => /shawn|podium-projects|\/home\//.test(JSON.stringify(u.body))));
+      check('a usage event holds no project, host or path', !received.usage.some((u) => /shawn|zeltro-projects|\/home\//.test(JSON.stringify(u.body))));
 
       await win.evaluate(() => refreshLicense());
       check('the license panel shows above the projects while unlicensed', await win.isVisible(t('license-panel')));
@@ -4037,7 +4009,7 @@ async function run() {
       await win.evaluate(() => { window.confirm = window.__realConfirm; window.closeAllModals(); });
 
       // An error in the page is reported, scrubbed.
-      await win.evaluate(() => setTimeout(() => { throw new Error('boom reading /home/shawn/podium-projects/acme-corp/app.js'); }, 0));
+      await win.evaluate(() => setTimeout(() => { throw new Error('boom reading /home/shawn/zeltro-projects/acme-corp/app.js'); }, 0));
       await win.waitForTimeout(2000);
       const report = received.errors.find((e) => e.body.includes('boom reading'));
       check('an uncaught error in the page is reported to the error tracker',

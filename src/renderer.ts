@@ -739,23 +739,6 @@ function parseProjectStatus(statusOutput: string): void {
 // localStorage next to the filters.
 // ---------------------------------------------------------------------------
 
-// Stored settings survive the rename.
-//
-// Every key was `podium-*` before, and renaming them straight to `zeltro-*`
-// would have silently reset each existing user's theme, filters, dictation
-// model and microphone choice — with nothing on screen explaining why. The old
-// key is read once when the new one is absent, then written forward, so the
-// migration happens on first launch and needs no thought later.
-function storedSetting(key: string): string | null {
-    const current = localStorage.getItem(key);
-    if (current !== null) return current;
-
-    const legacy = localStorage.getItem(key.replace(/^zeltro/, 'podium'));
-    if (legacy === null) return null;
-
-    localStorage.setItem(key, legacy);
-    return legacy;
-}
 
 // Interface size — everything, terminals included.
 //
@@ -1028,7 +1011,7 @@ let hostFilter = '';
 
 function loadFilterState(): void {
     try {
-        const raw = storedSetting(FILTER_STORAGE_KEY);
+        const raw = localStorage.getItem(FILTER_STORAGE_KEY);
         if (!raw) return;
         const v = JSON.parse(raw);
         if (['all', 'running', 'stopped', 'disabled'].includes(v.runFilter)) runFilter = v.runFilter;
@@ -1583,8 +1566,14 @@ async function showServiceManager(): Promise<void> {
     showServicesTab('optional');
 }
 
+// A shared-service container name without its machine's prefix
+// (zeltro-mariadb → mariadb). The prefix is the CLI's SERVICE_PREFIX.
+function stripServicePrefix(name: string): string {
+    return name.replace(/^[a-z0-9]+-/i, '');
+}
+
 // A service address with its host swapped for the service's IP. The CLI
-// listing names hosts by container (podium-phpmyadmin:8080), which resolves
+// listing names hosts by container (zeltro-phpmyadmin:8080), which resolves
 // only inside Docker; from this machine the IP is what works.
 function addressByIp(address: string, ip?: string): string {
     const cleanIp = (ip || '').replace(/"/g, '');
@@ -1598,7 +1587,7 @@ function addressByIp(address: string, ip?: string): string {
 // prefix, and calls MariaDB what the listing calls mysql.
 function serviceStatusFor(slug: string): SharedService | undefined {
     const container = slug === 'mysql' ? 'mariadb' : slug;
-    const key = Object.keys(sharedServices).find((k) => k.replace(/^(zeltro|podium)-/, '') === container);
+    const key = Object.keys(sharedServices).find((k) => stripServicePrefix(k) === container);
     return key ? sharedServices[key] : undefined;
 }
 
@@ -1756,7 +1745,7 @@ function renderServices(): void {
     // and a red "Stopped" card reads as a broken service rather than an unused
     // feature. Anything enabled via `zeltro enable-service` shows normally.
     const visibleServices = Object.entries(sharedServices).filter(([serviceName]) => {
-        const key = serviceName.replace(/^(zeltro|podium)-/, '').toLowerCase();
+        const key = stripServicePrefix(serviceName).toLowerCase();
         return !optionalServiceNames().includes(key) || enabledOptionalServices.includes(key);
     });
 
@@ -1780,14 +1769,14 @@ function renderServices(): void {
         // Either prefix — see the note on the visibility filter above. Stripping
         // only one left every slug wrong, so no card matched redis/memcached and
         // none offered its Manage button.
-        const slug = serviceName.replace(/^(zeltro|podium)-/, '').toLowerCase();
+        const slug = stripServicePrefix(serviceName).toLowerCase();
         // The listing calls MariaDB "mysql"; status calls the container mariadb.
         const listed = optionalServices.find(
             svc => svc.slug === slug || (svc.slug === 'mysql' && slug === 'mariadb'));
 
         // The web UI by its IP. status reports it as http_url for the services
         // it probes; otherwise the CLI listing's address, whose host is the
-        // container name (podium-phpmyadmin), which only resolves inside
+        // container name (zeltro-phpmyadmin), which only resolves inside
         // Docker, so the service's own IP goes in its place.
         const webUi = service.http_url
             || (listed && listed.group === 'admin-ui' && listed.address
@@ -3332,7 +3321,7 @@ function applyTheme(name: ThemeName, persist = true): void {
 
 function loadTheme(): void {
     let saved: string | null = null;
-    try { saved = storedSetting(THEME_STORAGE_KEY); } catch { /* ignore */ }
+    try { saved = localStorage.getItem(THEME_STORAGE_KEY); } catch { /* ignore */ }
     applyTheme(isThemeName(saved) ? saved : 'retro', false);
 }
 
@@ -5480,14 +5469,14 @@ const DICTATION_MODELS: Record<string, { base: string; mb: number }> = {
 };
 
 function dictationQuality(): 'good' | 'best' {
-    return storedSetting('zeltro-dictation-quality') === 'best' ? 'best' : 'good';
+    return localStorage.getItem('zeltro-dictation-quality') === 'best' ? 'best' : 'good';
 }
 
 // English or multilingual, because that is the only choice there is: Whisper
 // ships an English-only variant and one covering 99 languages, not a model per
 // language. The multilingual one detects the language itself.
 function dictationMultilingual(): boolean {
-    return storedSetting('zeltro-dictation-multilingual') === 'on';
+    return localStorage.getItem('zeltro-dictation-multilingual') === 'on';
 }
 
 // The .en model is the same download as the multilingual one and more accurate
@@ -5529,7 +5518,7 @@ async function setDictationQuality(quality: string): Promise<void> {
 // A feature that quietly downloads that on first click is a feature that
 // surprises people on a metered connection.
 function dictationEnabled(): boolean {
-    return storedSetting('zeltro-dictation') === 'on';
+    return localStorage.getItem('zeltro-dictation') === 'on';
 }
 
 async function setDictationEnabled(on: boolean): Promise<void> {
@@ -5621,8 +5610,8 @@ async function restoreDictation(): Promise<void> {
 
 // --- Microphone selection and level ----------------------------------------
 
-function dictationDeviceId(): string { return storedSetting('zeltro-mic-device') || ''; }
-function dictationGain(): number { return parseFloat(storedSetting('zeltro-mic-gain') || '1') || 1; }
+function dictationDeviceId(): string { return localStorage.getItem('zeltro-mic-device') || ''; }
+function dictationGain(): number { return parseFloat(localStorage.getItem('zeltro-mic-gain') || '1') || 1; }
 
 function setDictationDevice(id: string): void {
     localStorage.setItem('zeltro-mic-device', id);
@@ -7862,7 +7851,7 @@ let updateStatus: any[] = [];
 // Checked at startup by default. Off is a deliberate choice someone makes, so
 // the absence of the setting means on rather than off.
 function autoUpdateCheckEnabled(): boolean {
-    return storedSetting('zeltro-auto-update-check') !== 'off';
+    return localStorage.getItem('zeltro-auto-update-check') !== 'off';
 }
 
 function setAutoUpdateCheck(on: boolean): void {
@@ -7877,7 +7866,7 @@ function setAutoUpdateCheck(on: boolean): void {
 // Shawn described — a remote that is usually powered down, where the warning is
 // noise about a state you already know.
 function warnUnreachableHosts(): boolean {
-    return storedSetting('zeltro-warn-unreachable') !== 'off';
+    return localStorage.getItem('zeltro-warn-unreachable') !== 'off';
 }
 
 function setWarnUnreachableHosts(on: boolean): void {

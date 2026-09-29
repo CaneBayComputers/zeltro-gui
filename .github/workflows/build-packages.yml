@@ -208,8 +208,7 @@ jobs:
             artifacts/**/latest.yml
             artifacts/SHA256SUMS.txt
 
-# The package repositories, packages.zeltro.build (2026-09-29). This replaced
-# packages.podiumcli.com, retired in the Zeltro rebrand.
+# The package repositories, packages.zeltro.build (2026-09-29).
 
   repos:
     # The apt, dnf and pacman repositories at packages.zeltro.build (S3), so

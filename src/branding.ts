@@ -1,9 +1,8 @@
 // Product naming, in one place.
 //
-// Renamed from Podium to Zeltro. Before this, the binary name appeared as a
-// bare 'podium' literal in main, renderer and installer — twenty-odd sites, any
-// one of which could be missed in a rename and would then fail at runtime on
-// someone else's machine rather than at build time here.
+// The binary name used to be a bare literal in main, renderer and installer:
+// twenty-odd sites, any one of which could be missed in a change and would then
+// fail at runtime on someone else's machine rather than at build time here.
 //
 // main imports this. renderer and installer CANNOT: they are loaded by <script>
 // tag and are not modules, so every non-module .ts file shares one global scope

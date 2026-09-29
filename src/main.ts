@@ -192,28 +192,17 @@ type ZeltroStatus = 'configured' | 'not-configured' | 'not-installed';
 
 // Zeltro's machine-wide config. Written by `zeltro configure`; the CLI reads it
 // from this fixed path, so there is nothing to search for.
-// Same transition as the binary name: the CLI moves its config directory
-// separately, so a machine can be mid-rename with the old one still in place.
-// Whichever exists is the real one; a GUI that only looks at the new path
-// reports "not configured" on a configured install.
-const ZELTRO_ENV_CANDIDATES = ['/etc/zeltro-cli/.env', '/etc/podium-cli/.env'];
-
+// The CLI's configuration, written by `zeltro configure`.
 function zeltroEnvPath(): string {
-  return ZELTRO_ENV_CANDIDATES.find((p) => fs.existsSync(p)) || ZELTRO_ENV_CANDIDATES[0]!;
+  return '/etc/zeltro-cli/.env';
 }
 
 // Installed location of the CLI itself. Only used as a fallback when `zeltro`
-// is not on PATH.
-// Same transition as the binary and the config dir. Observed mid-rename on this
-// machine: the CLI's entry script had already become src/zeltro while the
-// install directory was still podium-cli and /usr/local/bin/podium had become a
-// DANGLING symlink — so neither name resolved and a working install looked
-// absent. Whichever directory exists is the real one.
+// is not on PATH (a .desktop launch, say). Whichever directory exists is the
+// real one.
 const ZELTRO_CLI_DIR_CANDIDATES = [
   '/usr/local/share/zeltro-cli',
-  '/usr/local/share/podium-cli',
-  '/opt/zeltro-cli',
-  '/opt/podium-cli'
+  '/opt/zeltro-cli'
 ];
 
 function zeltroCliDir(): string {
@@ -261,17 +250,8 @@ function resolveBinary(name: string): string | null {
   return null;
 }
 
-// The CLI was renamed from podium to zeltro, and the two do not update in
-// lockstep — a GUI update can land before the CLI one, or the other way round.
-// A machine mid-upgrade has the old binary and nothing else, and a GUI that
-// only knows the new name reports "not installed" on a working install.
-//
-// Transitional on purpose: remove the fallback once the rename has been out
-// long enough that nobody is running the old CLI.
-const LEGACY_CLI_BIN = 'podium';
-
 function resolveZeltro(): { command: string; prefix: string[] } {
-  const found = resolveBinary(CLI_BIN) || resolveBinary(LEGACY_CLI_BIN);
+  const found = resolveBinary(CLI_BIN);
   if (found) return { command: found, prefix: [] };
 
   // Last resort: the CLI's own entry script, run through bash so it does not
@@ -280,11 +260,9 @@ function resolveZeltro(): { command: string; prefix: string[] } {
   // install can flip while the app is running, which is precisely what happened
   // here.
   for (const dir of ZELTRO_CLI_DIR_CANDIDATES) {
-    for (const name of [CLI_BIN, LEGACY_CLI_BIN]) {
-      const shipped = path.join(dir, 'src', name);
-      if (fs.existsSync(shipped)) {
-        return { command: 'bash', prefix: [shipped] };
-      }
+    const shipped = path.join(dir, 'src', CLI_BIN);
+    if (fs.existsSync(shipped)) {
+      return { command: 'bash', prefix: [shipped] };
     }
   }
 
@@ -1168,7 +1146,7 @@ ipcMain.handle('test-ssh-profile', async (
       // `zeltro configure` writes PROJECTS_DIR into that file, and every project
       // command depends on it — same file path on macOS as on Linux.
       const probe = REMOTE_ZELTRO_CANDIDATES.map((c) => `test -x ${c} && echo BIN=${c}`).join('; ')
-        + '; { grep -qs "^PROJECTS_DIR=" /etc/zeltro-cli/.env || grep -qs "^PROJECTS_DIR=" /etc/podium-cli/.env; }'
+        + '; grep -qs "^PROJECTS_DIR=" /etc/zeltro-cli/.env'
         + ' && echo CONFIGURED';
 
       conn.exec(probe, (probeErr: any, probeStream: any) => {
@@ -2596,31 +2574,23 @@ function mentionedOutsideAComment(body: string, host: string): boolean {
 // The service hostnames a project's compose file would name if it used them.
 // Shared by the local scan and the remote grep so the two cannot disagree about
 // what "in use" means.
-// Both prefixes, deliberately.
-//
-// The rename moved these to zeltro-*, and that silently broke the guard: the
-// containers on an upgraded machine are still podium-* (the CLI pins
-// COMPOSE_PROJECT_NAME so the shared network keeps its name and existing
-// projects are not orphaned), and every project .env still says
-// DB_HOST=podium-mariadb. Twelve projects here reference the old hostname, so
-// the guard matched none of them and would have let someone disable a database
-// all twelve depend on — which is exactly the bug this guard exists to prevent,
-// reintroduced by a find-and-replace.
-const SERVICE_HOSTNAME_PREFIXES = ['zeltro', 'podium'];
-
+// The container prefix is the CLI's SERVICE_PREFIX, not assumed: a machine's
+// shared containers are named by it, and every project's .env names them the
+// same way (DB_HOST=<prefix>-mariadb). A guard that looked for the wrong prefix
+// would match no project and let someone disable a database they all depend on.
 function serviceHostnames(service: string): string[] {
-  const suffix = SERVICE_HOSTNAMES[service];
-  if (!suffix) return [];
-  const bare = suffix.replace(/^(zeltro|podium)-/, '');
-  return SERVICE_HOSTNAME_PREFIXES.map((prefix) => `${prefix}-${bare}`);
+  const bare = SERVICE_HOSTNAMES[service];
+  if (!bare) return [];
+  const prefixes = new Set(['zeltro', (readEnvValue('SERVICE_PREFIX') || 'zeltro').trim()]);
+  return [...prefixes].map((prefix) => `${prefix}-${bare}`);
 }
 
 const SERVICE_HOSTNAMES: Record<string, string> = {
-  mysql: 'zeltro-mariadb',
-  postgres: 'zeltro-postgres',
-  mongo: 'zeltro-mongo',
-  minio: 'zeltro-minio',
-  meilisearch: 'zeltro-meilisearch'
+  mysql: 'mariadb',
+  postgres: 'postgres',
+  mongo: 'mongo',
+  minio: 'minio',
+  meilisearch: 'meilisearch'
 };
 
 // Same question as the local scan, asked over SSH. One grep per service across
