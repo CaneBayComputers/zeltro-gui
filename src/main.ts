@@ -14,7 +14,7 @@ import {
 } from './wsl';
 import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage } from 'electron';
 import * as path from 'path';
-import { spawn, ChildProcess, execSync } from 'child_process';
+import { spawn, spawnSync, ChildProcess, execSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as crypto from 'crypto';
@@ -1360,8 +1360,7 @@ interface RepoStatus {
 // installer's latest.yml there describes. Download on request, install on
 // restart — never silently mid-session, since restarting ends every terminal.
 //
-// Windows only for now: that is where the installer is. The .deb/.rpm are
-// updated by the system's package manager.
+// Windows here; Linux and macOS have their own paths below.
 
 let appUpdater: any = null;
 let appUpdate: { state: 'none' | 'available' | 'downloading' | 'ready'; version: string; percent: number; error: string } =
@@ -1388,7 +1387,7 @@ function updaterFor(sender?: Electron.WebContents): any {
 }
 
 function updatesFromReleases(): boolean {
-  return app.isPackaged && (process.platform === 'win32' || process.platform === 'linux');
+  return app.isPackaged && ['win32', 'linux', 'darwin'].includes(process.platform);
 }
 
 // --- Linux packages ----------------------------------------------------------------
@@ -1513,6 +1512,87 @@ async function installLinuxUpdate(): Promise<{ ok: boolean; error?: string }> {
   return { ok: true };
 }
 
+// --- macOS ---------------------------------------------------------------------------
+//
+// The Mac app is not signed, and electron-updater's Mac updater (Squirrel)
+// refuses an unsigned app. It is installed from our Homebrew tap, so it updates
+// the same way: `brew upgrade` replaces the app bundle, and a restart runs the
+// new one. A copy not installed through brew (a zip unpacked by hand) is
+// replaced directly: the release's zip for this Mac's architecture is
+// downloaded, checked against SHA256SUMS.txt, unpacked, and swapped in for the
+// running bundle once Zeltro has quit. Downloaded here with Node, so it carries
+// no quarantine flag and opens without Gatekeeper's unsigned-app block.
+
+const MAC_CASK = 'canebaycomputers/zeltro/zeltro';
+let macUpdateBundle = '';
+
+function macBrew(): string | null {
+  for (const p of ['/opt/homebrew/bin/brew', '/usr/local/bin/brew']) {
+    try { fs.accessSync(p, fs.constants.X_OK); return p; } catch { /* next */ }
+  }
+  return null;
+}
+
+/** The running app's bundle, e.g. /Applications/Zeltro.app. */
+function macAppBundle(): string {
+  return path.resolve(process.execPath, '..', '..', '..');
+}
+
+function macZipName(): string {
+  return `Zeltro-mac-${process.arch === 'arm64' ? 'arm64' : 'x64'}.zip`;
+}
+
+async function downloadMacUpdate(sender: Electron.WebContents): Promise<void> {
+  const send = () => { if (!sender.isDestroyed()) sender.send('app-update-progress', appUpdate); };
+  const brew = macBrew();
+  if (brew && spawnSync(brew, ['list', '--cask', 'zeltro'], { stdio: 'ignore' }).status === 0) {
+    const child = spawn(brew, ['upgrade', '--cask', MAC_CASK], {
+      stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, HOMEBREW_NO_ENV_HINTS: '1' }
+    });
+    const result = await collect(child);
+    if (result.code !== 0) throw new Error(result.stderr.trim().split('\n').pop() || `brew exited ${result.code}`);
+    macUpdateBundle = '';
+    appUpdate = { ...appUpdate, state: 'ready', percent: 100 };
+    send();
+    return;
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zeltro-update-'));
+  const file = path.join(dir, macZipName());
+  await fetchUrl(`${RELEASES_LATEST}/${macZipName()}`, { toFile: file, onProgress: (pct) => {
+    if (pct !== appUpdate.percent) { appUpdate = { ...appUpdate, state: 'downloading', percent: pct }; send(); }
+  } });
+  const sums = await fetchUrl(`${RELEASES_LATEST}/SHA256SUMS.txt`);
+  const want = sums.body.split('\n').map((l) => l.trim().split(/\s+/)).find((p) => p[1] === macZipName())?.[0];
+  const have = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  if (!want || want !== have) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    throw new Error(t('sys.update.checksum'));
+  }
+  const unpacked = path.join(dir, 'app');
+  const unzip = await collect(spawn('/usr/bin/ditto', ['-x', '-k', file, unpacked], { stdio: ['ignore', 'pipe', 'pipe'] }));
+  if (unzip.code !== 0 || !fs.existsSync(path.join(unpacked, 'Zeltro.app'))) throw new Error(unzip.stderr || 'unzip failed');
+  macUpdateBundle = path.join(unpacked, 'Zeltro.app');
+  appUpdate = { ...appUpdate, state: 'ready', percent: 100 };
+  send();
+}
+
+function installMacUpdate(): { ok: boolean; error?: string } {
+  if (macUpdateBundle) {
+    // Swapped in once this process has gone, then opened: a running bundle is
+    // not replaced from inside itself.
+    const target = macAppBundle();
+    const script = `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.2; done; `
+      + `rm -rf ${JSON.stringify(target)} && mv ${JSON.stringify(macUpdateBundle)} ${JSON.stringify(target)} && open ${JSON.stringify(target)}`;
+    spawn('/bin/sh', ['-c', script], { detached: true, stdio: 'ignore' }).unref();
+    app.exit(0);
+    return { ok: true };
+  }
+  // brew has already put the new version in place.
+  app.relaunch();
+  app.exit(0);
+  return { ok: true };
+}
+
 async function appUpdateStatus(sender: Electron.WebContents): Promise<RepoStatus> {
   const version = appVersion();
   const base: RepoStatus = {
@@ -1524,7 +1604,7 @@ async function appUpdateStatus(sender: Electron.WebContents): Promise<RepoStatus
   if (appUpdate.state === 'downloading' || appUpdate.state === 'ready') {
     return { ...base, remote: appUpdate.version, behind: 1, appState: appUpdate.state, percent: appUpdate.percent };
   }
-  if (process.platform === 'linux') {
+  if (process.platform === 'linux' || process.platform === 'darwin') {
     try {
       const latest = await latestReleasedVersion();
       const newer = compareVersions(latest, version) > 0;
@@ -1557,6 +1637,10 @@ ipcMain.handle('download-app-update', async (event: IpcMainInvokeEvent) => {
       await downloadLinuxUpdate(event.sender);
       return { ok: true };
     }
+    if (process.platform === 'darwin') {
+      await downloadMacUpdate(event.sender);
+      return { ok: true };
+    }
     await updaterFor(event.sender).downloadUpdate();
     return { ok: true };
   } catch (error) {
@@ -1568,6 +1652,7 @@ ipcMain.handle('download-app-update', async (event: IpcMainInvokeEvent) => {
 ipcMain.handle('install-app-update', async () => {
   if (!updatesFromReleases() || appUpdate.state !== 'ready') return { ok: false };
   if (process.platform === 'linux') return installLinuxUpdate();
+  if (process.platform === 'darwin') return installMacUpdate();
   // isSilent: the installer runs without its pages; forceRunAfter: Zeltro comes
   // back up when it is done.
   setImmediate(() => updaterFor().quitAndInstall(true, true));

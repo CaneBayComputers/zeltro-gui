@@ -80,7 +80,7 @@
     "mac": {
       "category": "public.app-category.developer-tools",
       "target": [
-        "dmg"
+        "zip"
       ],
       "icon": "assets/icon.png",
       "files": [
@@ -101,7 +101,10 @@
         "!*.md",
         "!install-*.sh",
         "!release/**"
-      ]
+      ],
+      "identity": null,
+      "hardenedRuntime": false,
+      "artifactName": "Zeltro-${version}-mac-${arch}.${ext}"
     },
     "linux": {
       "target": [
@@ -241,7 +244,8 @@
       "node_modules/sharp/**",
       "node_modules/@img/**",
       "node_modules/onnxruntime-node/**"
-    ]
+    ],
+    "afterPack": "scripts/after-pack.js"
   },
   "private": true
 }

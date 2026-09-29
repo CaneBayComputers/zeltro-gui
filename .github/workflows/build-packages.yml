@@ -90,6 +90,61 @@ jobs:
             release/*.rpm
             release/*.pkg.tar.zst
 
+  macos:
+    # One zip per architecture, each built on its own kind of Mac: the main
+    # process ships as V8 bytecode (npm run protect), which only loads on the
+    # architecture that compiled it, and node-pty is a native module.
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-latest
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - run: npm ci
+      - name: Version from the release tag
+        if: github.event_name == 'release' || inputs.attach_to_tag != ''
+        shell: bash
+        run: |
+          tag="${{ github.event_name == 'release' && github.event.release.tag_name || inputs.attach_to_tag }}"
+          npm version --no-git-tag-version --allow-same-version "${tag#v}"
+
+      - run: npm run build-ts
+      - run: npm run protect
+
+      # Unsigned for Apple (mac.identity: null); scripts/after-pack.js signs it
+      # ad hoc, which Apple Silicon needs to run it at all.
+      - name: Build the app (${{ matrix.arch }})
+        run: npx electron-builder --mac zip --${{ matrix.arch }} --publish never
+
+      - name: Check the bundle
+        run: |
+          set -euo pipefail
+          app=$(ls -d release/mac*/Zeltro.app)
+          codesign --verify --deep --strict "$app"
+          lipo -archs "$app/Contents/MacOS/Zeltro"
+          # The source must not ship: only obfuscated JS and bytecode.
+          npx --yes @electron/asar list "$app/Contents/Resources/app.asar" > asar.txt
+          if grep -E '\.ts$' asar.txt | grep -v '\.d\.ts$'; then echo "TypeScript source shipped"; exit 1; fi
+          grep -q 'dist/main.jsc' asar.txt
+
+      - name: Fixed-name copy
+        run: cp release/Zeltro-*-mac-${{ matrix.arch }}.zip release/Zeltro-mac-${{ matrix.arch }}.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: release/*.zip
+
   windows:
     runs-on: windows-latest
     steps:
@@ -161,7 +216,7 @@ jobs:
   attach:
     # Publishing the artifacts onto a release is a separate job so a failed
     # build never half-populates a release's download list.
-    needs: [linux, windows]
+    needs: [linux, windows, macos]
     runs-on: ubuntu-latest
     if: github.event_name == 'release' || inputs.attach_to_tag != ''
     steps:
@@ -183,7 +238,7 @@ jobs:
       - name: Checksums
         run: |
           cd artifacts
-          find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.exe' \) \
+          find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.exe' -o -name '*.zip' \) \
             -exec sha256sum {} + | sed 's|\./[a-z-]*/||' > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -205,6 +260,7 @@ jobs:
             artifacts/**/*.pkg.tar.zst
             artifacts/**/*.exe
             artifacts/**/*.exe.blockmap
+            artifacts/**/*.zip
             artifacts/**/latest.yml
             artifacts/SHA256SUMS.txt
 
@@ -245,3 +301,32 @@ jobs:
           curl -fsSL https://packages.zeltro.build/apt/dists/stable/main/binary-amd64/Packages | grep -qx "Version: ${v//-/\~}" \
             || { echo "apt index does not list $v"; exit 1; }
           echo "apt serves $v"
+
+  homebrew:
+    # The Mac app installs and updates through our Homebrew tap,
+    # CaneBayComputers/homebrew-zeltro. After `attach`, so the cask never names
+    # a zip that is not downloadable yet.
+    needs: [attach]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'release' || inputs.attach_to_tag != ''
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: macos-*
+          path: mac
+          merge-multiple: true
+      - name: Update the cask
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${{ github.event_name == 'release' && github.event.release.tag_name || inputs.attach_to_tag }}"
+          version="${tag#v}"
+          arm=$(sha256sum mac/Zeltro-${version}-mac-arm64.zip | cut -d' ' -f1)
+          intel=$(sha256sum mac/Zeltro-${version}-mac-x64.zip | cut -d' ' -f1)
+          git clone -q "https://x-access-token:${GH_TOKEN}@github.com/CaneBayComputers/homebrew-zeltro.git" tap
+          cd tap
+          sed -i -E "s/^  version \".*\"/  version \"${version}\"/; s/(arm:   \")[0-9a-f]{64}/\1${arm}/; s/(intel: \")[0-9a-f]{64}/\1${intel}/" Casks/zeltro.rb
+          grep -E 'version|arm:|intel:' Casks/zeltro.rb
+          git -c user.name='Zeltro release' -c user.email='canebaycomputers@gmail.com' commit -qam "zeltro ${version}"
+          git push -q
