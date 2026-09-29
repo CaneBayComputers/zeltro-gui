@@ -3416,7 +3416,7 @@ body { overflow: hidden; }
 }
 .settings-section h4 { margin: 0 0 0.9rem; color: var(--text-primary); font-size: 1rem; }
 
-/* Buy a license: the steps before the payment page. */
-.buy-steps { margin: 0 0 1rem 1.2rem; padding: 0; color: var(--text-primary); line-height: 1.55; }
-.buy-steps li { margin-bottom: 0.55rem; }
+/* Buy a license: the buyer's details, then the payment page. */
+.buy-message { color: var(--text-primary); line-height: 1.55; margin: 0 0 0.9rem; }
+#buy-license-modal .buy-whatis { display: inline-block; margin-top: 0.6rem; }
 .buy-whatis { font-size: 0.9rem; color: var(--neon-cyan); text-decoration: underline; }

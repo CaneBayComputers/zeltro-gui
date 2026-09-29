@@ -2036,19 +2036,65 @@ function openUrl(url: string): void {
     shell.openExternal(url);
 }
 
-// Buying a license starts here: the steps, then the payment page. zeltro.ai/buy
-// forwards to the payment processor, so its link can change without a release.
+// Buying a license starts here. The license server records the order and
+// returns a ValorPay payment page, which opens in the browser; the key is
+// emailed once the payment is confirmed. zeltro.ai/buy is the manual path
+// when the server can't start one.
 const BUY_URL = 'https://zeltro.ai/buy';
+let buyPaymentUrl = '';
+
+function setBuyView(view: 'form' | 'opened' | 'fallback'): void {
+    const show = (id: string, on: boolean) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+    show('buy-form', view === 'form');
+    show('buy-opened', view === 'opened');
+    show('buy-fallback', view === 'fallback');
+    show('buy-continue', view === 'form');
+    show('buy-enter-key', view === 'opened');
+    const cancel = document.getElementById('buy-cancel');
+    if (cancel) cancel.textContent = view === 'form' ? tr('common.cancel') : tr('common.close');
+}
 
 function showBuyLicense(): void {
     closeAllModals();
+    clearFieldErrors();
+    buyPaymentUrl = '';
+    setBuyView('form');
     showModal('buy-license-modal');
+    setTimeout(() => (document.getElementById('buy-business') as HTMLInputElement | null)?.focus(), 50);
 }
 
-function continueToPayment(): void {
-    track('license_buy_started');
-    openUrl(BUY_URL);
-    closeModal();
+async function continueToPayment(): Promise<void> {
+    clearFieldErrors();
+    const value = (id: string) => ((document.getElementById(id) as HTMLInputElement | null)?.value || '').trim();
+    const business = value('buy-business');
+    const email = value('buy-email');
+    const contact = value('buy-contact');
+    let bad = false;
+    if (!business) { showFieldError('buy-business', tr('license.buy.businessRequired')); bad = true; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showFieldError('buy-email', tr('license.buy.emailInvalid')); bad = true; }
+    if (bad) return;
+
+    const button = document.getElementById('buy-continue') as HTMLButtonElement | null;
+    if (button) { button.disabled = true; button.textContent = tr('license.buy.starting'); }
+    let result: any = null;
+    try { result = await ipcRenderer.invoke('license-checkout', { business, email, contact }); } catch { result = null; }
+    if (button) { button.disabled = false; button.textContent = tr('license.buy.continue'); }
+
+    if (result?.ok && result.url) {
+        buyPaymentUrl = result.url;
+        const text = document.getElementById('buy-opened-text');
+        if (text) text.textContent = tr('license.buy.opened', { email });
+        setBuyView('opened');
+        openUrl(result.url);
+        return;
+    }
+    if (result?.reason === 'invalid' && Array.isArray(result.fields) && result.fields.length) {
+        if (result.fields.includes('business')) showFieldError('buy-business', tr('license.buy.businessRequired'));
+        if (result.fields.includes('email')) showFieldError('buy-email', tr('license.buy.emailInvalid'));
+        if (!result.fields.some((f: string) => f === 'business' || f === 'email')) setBuyView('fallback');
+        return;
+    }
+    setBuyView('fallback');
 }
 
 async function showCreateProject(): Promise<void> {

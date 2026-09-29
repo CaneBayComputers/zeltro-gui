@@ -93,7 +93,7 @@ async function run() {
   const LICENSE_PUB = Buffer.from(licenseKeys.publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64');
   const VALID_KEY = `zeltro-gui-key-${'A'.repeat(28)}Te5t`;
   const DISABLED_KEY = `zeltro-gui-key-${'D'.repeat(32)}`;
-  const received = { usage: [], errors: [], license: [] };
+  const received = { usage: [], errors: [], license: [], checkout: [] };
   const fakeServer = require('http').createServer((req, res) => {
     let body = '';
     req.on('data', (d) => { body += d; });
@@ -107,6 +107,16 @@ async function run() {
           license_type: 'commercial-lifetime', install_id: j.install_id, key_last4: String(j.key).slice(-4),
           issued_at: now.toISOString(), expires_at: new Date(now.getTime() + 30 * 864e5).toISOString() });
         res.end(JSON.stringify({ payload, signature: cryptoT.sign(null, Buffer.from(payload), licenseKeys.privateKey).toString('base64') }));
+      } else if (req.url === '/api/v1/checkout') {
+        // The license server's checkout: records an order, answers with the
+        // ValorPay page. "Down Co" fails like an outage; "Evil Co" answers with
+        // a page that is not ValorPay's, which the app must refuse to open.
+        const j = JSON.parse(body || '{}');
+        received.checkout.push(j);
+        res.setHeader('Content-Type', 'application/json');
+        if (j.business === 'Down Co') { res.statusCode = 503; res.end('{"error":"payments unavailable"}'); }
+        else if (j.business === 'Evil Co') res.end(JSON.stringify({ order: 'ZL-EVIL', url: 'https://evil.example/pay' }));
+        else res.end(JSON.stringify({ order: 'ZL-TEST-1', url: 'https://securelink-staging.valorpaytech.com/?hostedpage=abc' }));
       } else if (req.url === '/api/send') {
         received.usage.push({ ua: req.headers['user-agent'], body: JSON.parse(body || '{}') });
         res.end('{}');
@@ -198,9 +208,9 @@ async function run() {
       const shipped = loadServices(empty, {}, true);
       check('a development run reports nowhere unless told to',
         !dev.usageUrl && !dev.errorsDsn && !dev.licenseUrl, JSON.stringify(dev));
-      check('…while a packaged build reports to stats.zeltro.build and errors.zeltro.build, and checks keys at license.zeltro.build',
-        /^https:\/\/stats\.zeltro\.build/.test(shipped.usageUrl) && /@errors\.zeltro\.build\//.test(shipped.errorsDsn)
-          && Boolean(shipped.usageSite) && shipped.licenseUrl === 'https://license.zeltro.build/api/v1/licenses/verify',
+      check('…while a packaged build reports to stats.zeltro.ai and errors.zeltro.ai, and checks keys at license.zeltro.ai',
+        /^https:\/\/stats\.zeltro\.ai/.test(shipped.usageUrl) && /@errors\.zeltro\.ai\//.test(shipped.errorsDsn)
+          && Boolean(shipped.usageSite) && shipped.licenseUrl === 'https://license.zeltro.ai/api/v1/licenses/verify',
         JSON.stringify(shipped));
       require('fs').rmSync(empty, { recursive: true, force: true });
     }
@@ -1855,36 +1865,53 @@ async function run() {
     await win.click('#create-ai-modal .modal-close');
     await win.waitForTimeout(200);
 
-    // Buying starts in the app (Shawn, 2026-09-29): every Buy button opens the
-    // steps, and Continue opens zeltro.ai/buy, which forwards to the payment
-    // page. The price is never shown in the app; it's on the payment page.
+    // Buying starts in the app (Shawn, 2026-09-29). The buyer gives a business
+    // name and email; the license server records the order and answers with a
+    // ValorPay payment page, which the app opens. The key is emailed after the
+    // payment, never issued here. No price in the app.
     {
-      const buy = await win.evaluate(async () => {
+      const run = (fill) => win.evaluate(async (f) => {
         const opened = [];
         const real = window.openUrl;
         window.openUrl = (u) => opened.push(u);
         try {
           showBuyLicense();
-          await new Promise((r) => setTimeout(r, 300));
+          await new Promise((r) => setTimeout(r, 200));
+          for (const [id, v] of Object.entries(f)) document.getElementById(id).value = v;
+          await continueToPayment();
+          await new Promise((r) => setTimeout(r, 200));
           const modal = document.getElementById('buy-license-modal');
-          const shown = modal.classList.contains('show');
-          const text = modal.innerText;
-          document.querySelector('[data-testid="buy-license-whatis"]').click();
-          document.querySelector('[data-testid="buy-license-continue"]').click();
-          const buttons = [...document.querySelectorAll('button[data-i18n="license.panel.buy"]')].map((b) => b.getAttribute('onclick'));
-          return { shown, steps: modal.querySelectorAll('.buy-steps li').length, text, opened, buttons,
-            closedAfter: !modal.classList.contains('show') };
-        } finally { window.openUrl = real; }
-      });
-      check('Buy a license opens the in-app steps first', buy.shown && buy.steps === 5, JSON.stringify(buy).slice(0, 200));
-      check('…every Buy button goes through them', buy.buttons.length >= 6 && buy.buttons.every((o) => o === 'showBuyLicense()'), buy.buttons.join(' | '));
-      check('…Continue opens zeltro.ai/buy and closes the window; the explainer link opens /commercial',
-        buy.opened.includes('https://zeltro.ai/buy') && buy.opened.includes('https://zeltro.ai/commercial') && buy.closedAfter,
-        JSON.stringify(buy.opened));
-      check('…and no price is shown', !/\$\s?\d|US\$|99[.,]99/.test(buy.text), buy.text.slice(0, 120));
-      // The payment page has no note field (name, email, phone only), so no
-      // step may ask for one.
-      check('…and never asks for a payment note, which the payment page does not have', !/payment note/i.test(buy.text));
+          const vis = (id) => getComputedStyle(document.getElementById(id)).display !== 'none';
+          return { opened, form: vis('buy-form'), done: vis('buy-opened'), fallback: vis('buy-fallback'),
+            doneText: document.getElementById('buy-opened-text').textContent, text: modal.innerText,
+            businessError: document.getElementById('buy-business-error').textContent,
+            emailError: document.getElementById('buy-email-error').textContent,
+            buttons: [...document.querySelectorAll('button[data-i18n="license.panel.buy"]')].map((b) => b.getAttribute('onclick')) };
+        } finally { window.openUrl = real; closeAllModals(); }
+      }, fill);
+
+      const before = received.checkout.length;
+      const empty = await run({ 'buy-business': '', 'buy-email': 'not-an-email' });
+      check('Buy a license asks for a business name and a valid email before anything is sent',
+        empty.form && empty.businessError && empty.emailError && received.checkout.length === before, JSON.stringify(empty).slice(0, 200));
+      check('…every Buy button opens it', empty.buttons.length >= 6 && empty.buttons.every((o) => o === 'showBuyLicense()'), empty.buttons.join(' | '));
+
+      const good = await run({ 'buy-business': 'Acme Test Co', 'buy-email': 'buyer@acme.test', 'buy-contact': 'Pat' });
+      const sent = received.checkout[received.checkout.length - 1] || {};
+      check('…sends the buyer\'s details, with this install, to the license server\'s checkout',
+        sent.business === 'Acme Test Co' && sent.email === 'buyer@acme.test' && sent.contact === 'Pat'
+          && /^[0-9a-f-]{36}$/.test(sent.install_id || '') && Boolean(sent.app_version), JSON.stringify(sent));
+      check('…and opens the payment page it answers with, saying where the key will go',
+        good.opened.length === 1 && /valorpaytech\.com/.test(good.opened[0]) && good.done && good.doneText.includes('buyer@acme.test'),
+        JSON.stringify({ opened: good.opened, done: good.done }));
+
+      const down = await run({ 'buy-business': 'Down Co', 'buy-email': 'x@down.test' });
+      check('…falls back to the manual payment page when the server can\'t start one', down.fallback && down.opened.length === 0, JSON.stringify(down).slice(0, 160));
+
+      const evil = await run({ 'buy-business': 'Evil Co', 'buy-email': 'x@evil.test' });
+      check('…and never opens a payment page that is not ValorPay\'s', evil.opened.length === 0 && evil.fallback, JSON.stringify(evil.opened));
+
+      check('…with no price shown anywhere in it', ![empty, good, down].some((r) => /\$\s?\d|US\$|99[.,]99/.test(r.text)));
     }
 
     // --- Clone modal (mode selector added during the CLI re-sync) -------
@@ -4329,7 +4356,7 @@ async function run() {
       check('…makes chrome-sandbox setuid and links the command, as electron-builder\'s own did',
         /chmod 4755 '\/opt\/\$\{sanitizedProductName\}\/chrome-sandbox'/.test(post) && /\/usr\/bin\/\$\{executable\}/.test(post));
       check('…and adds the signed Zeltro repo for apt and dnf, so system updates update it',
-        /packages\.zeltro\.build\/apt stable main/.test(post) && /baseurl=https:\/\/packages\.zeltro\.build\/rpm/.test(post)
+        /packages\.zeltro\.ai\/apt stable main/.test(post) && /baseurl=https:\/\/packages\.zeltro\.ai\/rpm/.test(post)
           && /gpgcheck=1/.test(post) && /BEGIN PGP PUBLIC KEY BLOCK/.test(post));
     }
 

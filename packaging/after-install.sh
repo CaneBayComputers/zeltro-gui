@@ -36,6 +36,11 @@ if hash update-desktop-database 2>/dev/null; then update-desktop-database /usr/s
 # postinst gets "configure", an rpm's %post gets 1 (install) or 2 (upgrade).
 # pacman's is left alone: editing pacman.conf from a package is not done; the
 # installer at zeltro.ai sets the Arch repo up instead.
+# The repositories moved from packages.zeltro.build to packages.zeltro.ai. The
+# old name still works, but existing repo lines are moved to the new one.
+for f in /etc/apt/sources.list.d/zeltro.list /etc/yum.repos.d/zeltro.repo; do
+    [ -f "$f" ] && sed -i 's|packages\.zeltro\.build|packages.zeltro.ai|g' "$f"
+done
 ZELTRO_KEY='-----BEGIN PGP PUBLIC KEY BLOCK-----
 
 mQINBGq7MdkBEADCzWp3nxiq1isFntODLbmAfW05mpILlqYw5awZ/lt2seRl2PIY
@@ -69,7 +74,7 @@ if [ "$1" = "configure" ] && [ -d /etc/apt/sources.list.d ]; then
     if [ ! -e /etc/apt/sources.list.d/zeltro.list ]; then
         mkdir -p /etc/apt/keyrings
         printf '%s\n' "$ZELTRO_KEY" > /etc/apt/keyrings/zeltro.asc
-        echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/zeltro.asc] https://packages.zeltro.build/apt stable main" \
+        echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/zeltro.asc] https://packages.zeltro.ai/apt stable main" \
             > /etc/apt/sources.list.d/zeltro.list
     fi
 elif { [ "$1" = "1" ] || [ "$1" = "2" ]; } && [ -d /etc/yum.repos.d ]; then
@@ -79,7 +84,7 @@ elif { [ "$1" = "1" ] || [ "$1" = "2" ]; } && [ -d /etc/yum.repos.d ]; then
         cat > /etc/yum.repos.d/zeltro.repo <<'REPO'
 [zeltro]
 name=Zeltro
-baseurl=https://packages.zeltro.build/rpm
+baseurl=https://packages.zeltro.ai/rpm
 enabled=1
 gpgcheck=1
 repo_gpgcheck=1

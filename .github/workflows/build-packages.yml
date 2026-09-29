@@ -275,10 +275,10 @@ jobs:
                 gh release delete "$old" -R CaneBayComputers/zeltro-releases --cleanup-tag --yes
               done
 
-# The package repositories, packages.zeltro.build (2026-09-29).
+# The package repositories, packages.zeltro.ai (2026-09-29).
 
   repos:
-    # The apt, dnf and pacman repositories at packages.zeltro.build (S3), so
+    # The apt, dnf and pacman repositories at packages.zeltro.ai (S3), so
     # installed Linux copies update with the system's own updates. After
     # `attach`, so a release that failed to publish never reaches them.
     # packaging/repo/publish.sh does the work and runs the same way locally.
@@ -309,7 +309,7 @@ jobs:
         run: |
           set -euo pipefail
           v=$(ls linux-packages/zeltro-gui_[0-9]*_amd64.deb | sed -E 's/.*zeltro-gui_(.*)_amd64\.deb/\1/')
-          curl -fsSL https://packages.zeltro.build/apt/dists/stable/main/binary-amd64/Packages | grep -qx "Version: ${v//-/\~}" \
+          curl -fsSL https://packages.zeltro.ai/apt/dists/stable/main/binary-amd64/Packages | grep -qx "Version: ${v//-/\~}" \
             || { echo "apt index does not list $v"; exit 1; }
           echo "apt serves $v"
 

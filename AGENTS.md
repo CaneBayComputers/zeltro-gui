@@ -424,7 +424,7 @@ changed and why it is safe — the commit list is already on the PR page.
   - **Public downloads** live in `CaneBayComputers/zeltro-releases` (binaries,
     release notes and user installers only). CI publishes there, and
     electron-updater reads from there.
-  - **Linux package repositories** at `packages.zeltro.build` (apt, dnf,
+  - **Linux package repositories** at `packages.zeltro.ai` (apt, dnf,
     pacman; S3 bucket `zeltro-packages` behind an EC2 nginx 302), signed with
     the Zeltro Packages key (`packaging/repo/zeltro.asc`). CI's `repos` job
     runs `packaging/repo/publish.sh` after each release. The deb and rpm add
@@ -449,12 +449,12 @@ changed and why it is safe — the commit list is already on the PR page.
     `src/services.ts` (empty until production, overridable by env or
     `services.json` in the settings folder).
   - **Production services** (EC2, `/opt/zeltro-telemetry`, Docker compose):
-    Umami at `stats.zeltro.build`, Bugsink at `errors.zeltro.build`. nginx
+    Umami at `stats.zeltro.ai`, Bugsink at `errors.zeltro.ai`. nginx
     in front logs client IPs, kept 14 days by logrotate, and passes the real
     IP to Umami for location. Umami and Bugsink store no IP themselves. That
     is what /privacy says (Shawn, 2026-09-29): change the policy with the
     servers, never one without the other. The license server is at
-    `license.zeltro.build` (Laravel in `/var/www/zeltro-license`, from the
+    `license.zeltro.ai` (Laravel in `/var/www/zeltro-license`, from the
     zeltro-license repo); its nginx logs IPs the same way.
   - `private: true` stays in package.json. It blocks an accidental
     `npm publish` and has nothing to do with the licence.
