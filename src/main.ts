@@ -4274,7 +4274,7 @@ const TERMS_URL = 'https://zeltro.build/terms';
 const PRIVACY_URL = 'https://zeltro.build/privacy';
 
 function services(): Services {
-  return loadServices(app.getPath('userData'));
+  return loadServices(app.getPath('userData'), process.env, app.isPackaged);
 }
 
 // A random id for this install, made once. It ties usage counts and error

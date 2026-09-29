@@ -3825,6 +3825,19 @@ async function run() {
       const clean = TEL.scrub(dirty, { home: '/home/shawn', user: 'shawn' });
       check('error text is scrubbed of paths, users, hosts, IPs, emails and keys',
         !/shawn|acme-corp|build-server|192\.168|jane@|Jane|ghp_a|AAAA/.test(clean), clean);
+      {
+        const SVC = require(pathT.join(require('./helpers').ROOT, 'dist/services.js'));
+        const tmp = require('fs').mkdtempSync(pathT.join(require('os').tmpdir(), 'zeltro-svc-'));
+        require('fs').writeFileSync(pathT.join(tmp, 'services.json'),
+          JSON.stringify({ licenseUrl: 'http://fake/verify', licensePublicKey: 'ZmFrZWtleWZha2VrZXlmYWtla2V5ZmFrZWtleWZha2U=' }));
+        const packaged = SVC.loadServices(tmp, {}, true);
+        const dev = SVC.loadServices(tmp, {}, false);
+        check('a packaged build ignores any override of the license key, so nobody can license themselves',
+          packaged.licensePublicKey === 'ygP7E6vb5aekoHiI3nOvLqJF8EzTwc2DbCW1JvofvLk=' && packaged.licenseUrl === 'http://fake/verify'
+          && SVC.loadServices(tmp, { ZELTRO_LICENSE_PUBLIC_KEY: 'x' }, true).licensePublicKey === packaged.licensePublicKey);
+        check('…while a development run may still point at a test key', dev.licensePublicKey.startsWith('ZmFrZ'));
+        require('fs').rmSync(tmp, { recursive: true, force: true });
+      }
       check('usage events carry only listed, plain fields',
         JSON.stringify(TEL.usageData({ framework: 'laravel', project: 'acme-corp', app: 'has space', count: 3 })) === '{"framework":"laravel","count":3}');
 
