@@ -208,10 +208,41 @@ jobs:
             artifacts/**/latest.yml
             artifacts/SHA256SUMS.txt
 
-# There is no package repository to publish into. packages.podiumcli.com was
-# retired in the Zeltro rebrand — vhost, content, certificate and DNS all
-# removed — and no apt or Homebrew distribution is planned under either name.
-#
-# This workflow still builds installable artifacts and attaches them to a GitHub
-# release, which is a different thing from running a repository: a release asset
-# is downloaded once by a person, not polled by a package manager.
+# The package repositories, packages.zeltro.build (2026-09-29). This replaced
+# packages.podiumcli.com, retired in the Zeltro rebrand.
+
+  repos:
+    # The apt, dnf and pacman repositories at packages.zeltro.build (S3), so
+    # installed Linux copies update with the system's own updates. After
+    # `attach`, so a release that failed to publish never reaches them.
+    # packaging/repo/publish.sh does the work and runs the same way locally.
+    needs: [attach]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'release' || inputs.attach_to_tag != ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: linux-packages
+      - name: Tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils gnupg
+      - name: Build, sign and upload the repositories
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.PACKAGES_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.PACKAGES_AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: us-east-1
+          PACKAGES_GPG_KEY: ${{ secrets.PACKAGES_GPG_KEY }}
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/packages-key.asc"
+          printf '%s\n' "$PACKAGES_GPG_KEY" > "$key"
+          PACKAGES_GPG_KEY_FILE="$key" packaging/repo/publish.sh linux-packages
+          rm -f "$key"
+      - name: Check what clients will see
+        run: |
+          set -euo pipefail
+          v=$(ls linux-packages/zeltro-gui_[0-9]*_amd64.deb | sed -E 's/.*zeltro-gui_(.*)_amd64\.deb/\1/')
+          curl -fsSL https://packages.zeltro.build/apt/dists/stable/main/binary-amd64/Packages | grep -qx "Version: ${v//-/\~}" \
+            || { echo "apt index does not list $v"; exit 1; }
+          echo "apt serves $v"

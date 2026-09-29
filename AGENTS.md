@@ -424,6 +424,14 @@ changed and why it is safe — the commit list is already on the PR page.
   - **Public downloads** live in `CaneBayComputers/zeltro-releases` (binaries,
     release notes and user installers only). CI publishes there, and
     electron-updater reads from there.
+  - **Linux package repositories** at `packages.zeltro.build` (apt, dnf,
+    pacman; S3 bucket `zeltro-packages` behind an EC2 nginx 302), signed with
+    the Zeltro Packages key (`packaging/repo/zeltro.asc`). CI's `repos` job
+    runs `packaging/repo/publish.sh` after each release. The deb and rpm add
+    the repo themselves in `packaging/after-install.sh`; the installer in
+    zeltro-releases adds it on Arch too. That script REPLACES
+    electron-builder's own, so it must keep the chrome-sandbox setuid and the
+    /usr/bin link, and use no `${word}` other than electron-builder's macros.
   - **Never ship source.** `npm run protect` runs in every packaging script:
     obfuscation for all code, plus V8 bytecode (bytenode) for the main process.
     Each platform's `files` list repeats the source exclusions, because a

@@ -4297,6 +4297,22 @@ async function run() {
         found.length === 0, found.join('; '));
     }
 
+    // The Linux packages' post-install. electron-builder replaces its own with
+    // this file and expands every ${word} as a macro, failing the build on one
+    // it does not know. Up to beta.5 it also dropped electron-builder's own
+    // steps, so chrome-sandbox was never setuid and Electron would not start.
+    {
+      const post = fsMod.readFileSync(pathMod.join(ROOT, 'packaging/after-install.sh'), 'utf8');
+      const macros = [...new Set((post.match(/\$\{([a-zA-Z]+)\}/g) || []))];
+      check('the Linux post-install uses only macros electron-builder defines',
+        macros.every((m) => ['${executable}', '${sanitizedProductName}'].includes(m)), macros.join(' '));
+      check('…makes chrome-sandbox setuid and links the command, as electron-builder\'s own did',
+        /chmod 4755 '\/opt\/\$\{sanitizedProductName\}\/chrome-sandbox'/.test(post) && /\/usr\/bin\/\$\{executable\}/.test(post));
+      check('…and adds the signed Zeltro repo for apt and dnf, so system updates update it',
+        /packages\.zeltro\.build\/apt stable main/.test(post) && /baseurl=https:\/\/packages\.zeltro\.build\/rpm/.test(post)
+          && /gpgcheck=1/.test(post) && /BEGIN PGP PUBLIC KEY BLOCK/.test(post));
+    }
+
     // --- The Windows installer ------------------------------------------
     //
     // A real NSIS .exe built on GitHub's Windows runner, replacing the
