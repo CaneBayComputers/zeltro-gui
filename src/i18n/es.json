@@ -507,7 +507,7 @@
   "page.settings.tabs.appearance": "🎨 Apariencia",
   "page.settings.tabs.general": "⚙️ General",
   "page.settings.tabs.hosts": "🖧 Remotos",
-  "page.settings.tabs.services": "🗄️ Servicios compartidos",
+  "page.settings.tabs.services": "🗄️ Servicios",
   "page.settings.title": "⚙️ Configuración",
   "page.splash.subtitle": "Inicializando tu entorno de desarrollo...",
   "page.splash.title": "Cargando Zeltro",
@@ -896,5 +896,6 @@
   "sys.update.installFailed": "El gestor de paquetes terminó con el código {code}.",
   "sys.update.hostUnreachable": "No se pudo contactar con este host.",
   "sys.update.fetchFailed": "No se pudo comprobar si hay actualizaciones (falló git fetch).",
-  "panel.workspace.idea": "Idea original"
+  "panel.workspace.idea": "Idea original",
+  "page.settings.general.dictationTitle": "🎤 Dictado"
 }

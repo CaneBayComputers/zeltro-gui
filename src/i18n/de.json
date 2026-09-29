@@ -494,7 +494,7 @@
   "page.settings.tabs.appearance": "🎨 Darstellung",
   "page.settings.tabs.general": "⚙️ Allgemein",
   "page.settings.tabs.hosts": "🖧 Remotes",
-  "page.settings.tabs.services": "🗄️ Gemeinsame Dienste",
+  "page.settings.tabs.services": "🗄️ Dienste",
   "page.settings.title": "⚙️ Einstellungen",
   "page.splash.subtitle": "Deine Entwicklungsumgebung wird initialisiert...",
   "page.splash.title": "Zeltro wird geladen",
@@ -880,5 +880,6 @@
   "sys.update.installFailed": "Der Paketmanager wurde mit Code {code} beendet.",
   "sys.update.hostUnreachable": "Dieser Host ist nicht erreichbar.",
   "sys.update.fetchFailed": "Updates konnten nicht geprüft werden (git fetch fehlgeschlagen).",
-  "panel.workspace.idea": "Ursprüngliche Idee"
+  "panel.workspace.idea": "Ursprüngliche Idee",
+  "page.settings.general.dictationTitle": "🎤 Diktat"
 }

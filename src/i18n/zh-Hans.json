@@ -481,7 +481,7 @@
   "page.settings.tabs.appearance": "🎨 外观",
   "page.settings.tabs.general": "⚙️ 通用",
   "page.settings.tabs.hosts": "🖧 远程",
-  "page.settings.tabs.services": "🗄️ 共享服务",
+  "page.settings.tabs.services": "🗄️ 服务",
   "page.settings.title": "⚙️ 设置",
   "page.splash.subtitle": "正在初始化你的开发环境……",
   "page.splash.title": "正在加载 Zeltro",
@@ -864,5 +864,6 @@
   "sys.update.installFailed": "软件包管理器以代码 {code} 退出。",
   "sys.update.hostUnreachable": "无法连接此主机。",
   "sys.update.fetchFailed": "无法检查更新（git fetch 失败）。",
-  "panel.workspace.idea": "最初的想法"
+  "panel.workspace.idea": "最初的想法",
+  "page.settings.general.dictationTitle": "🎤 语音输入"
 }

@@ -507,7 +507,7 @@
   "page.settings.tabs.appearance": "🎨 Apparence",
   "page.settings.tabs.general": "⚙️ Général",
   "page.settings.tabs.hosts": "🖧 Hôtes distants",
-  "page.settings.tabs.services": "🗄️ Services partagés",
+  "page.settings.tabs.services": "🗄️ Services",
   "page.settings.title": "⚙️ Paramètres",
   "page.splash.subtitle": "Initialisation de votre environnement de développement...",
   "page.splash.title": "Chargement de Zeltro",
@@ -896,5 +896,6 @@
   "sys.update.installFailed": "Le gestionnaire de paquets s'est arrêté avec le code {code}.",
   "sys.update.hostUnreachable": "Impossible de joindre cet hôte.",
   "sys.update.fetchFailed": "Impossible de vérifier les mises à jour (git fetch a échoué).",
-  "panel.workspace.idea": "Idée d’origine"
+  "panel.workspace.idea": "Idée d’origine",
+  "page.settings.general.dictationTitle": "🎤 Dictée"
 }

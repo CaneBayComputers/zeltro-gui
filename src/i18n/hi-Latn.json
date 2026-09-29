@@ -494,7 +494,7 @@
   "page.settings.tabs.appearance": "🎨 Appearance",
   "page.settings.tabs.general": "⚙️ Aam",
   "page.settings.tabs.hosts": "🖧 Remotes",
-  "page.settings.tabs.services": "🗄️ Shared services",
+  "page.settings.tabs.services": "🗄️ Services",
   "page.settings.title": "⚙️ Settings",
   "page.splash.subtitle": "Aapka development environment shuru ho raha hai...",
   "page.splash.title": "Zeltro load ho raha hai",
@@ -880,5 +880,6 @@
   "sys.update.installFailed": "Package manager code {code} ke saath ruk gaya.",
   "sys.update.hostUnreachable": "Is host tak nahi pahunch paye.",
   "sys.update.fetchFailed": "Updates check nahi ho paye (git fetch fail hua).",
-  "panel.workspace.idea": "Asli idea"
+  "panel.workspace.idea": "Asli idea",
+  "page.settings.general.dictationTitle": "🎤 Dictation"
 }

@@ -445,6 +445,16 @@ async function run() {
     if (!badgeOverlap.skipped) {
       check('the host badge does not sit under the status dot', !badgeOverlap.overlaps);
     }
+    const badgeLine = await win.evaluate(() => {
+      const card = document.querySelector('#projects-grid .project-card:not(.placeholder)');
+      const badge = card?.querySelector('.host-badge');
+      const title = card?.querySelector('.row-name');
+      if (!badge || !title) return { skipped: true };
+      return { skipped: false, below: badge.getBoundingClientRect().top >= title.getBoundingClientRect().bottom - 1 };
+    });
+    if (!badgeLine.skipped) {
+      check('the host badge has its own line under the title, leaving the title the full width', badgeLine.below);
+    }
 
     // --- Dashboard union --------------------------------------------------
     //

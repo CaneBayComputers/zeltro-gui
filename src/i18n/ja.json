@@ -481,7 +481,7 @@
   "page.settings.tabs.appearance": "🎨 外観",
   "page.settings.tabs.general": "⚙️ 一般",
   "page.settings.tabs.hosts": "🖧 リモート",
-  "page.settings.tabs.services": "🗄️ 共有サービス",
+  "page.settings.tabs.services": "🗄️ サービス",
   "page.settings.title": "⚙️ 設定",
   "page.splash.subtitle": "開発環境を初期化しています...",
   "page.splash.title": "Zeltro を読み込み中",
@@ -864,5 +864,6 @@
   "sys.update.installFailed": "パッケージマネージャーがコード {code} で終了しました。",
   "sys.update.hostUnreachable": "このホストに接続できません。",
   "sys.update.fetchFailed": "更新を確認できませんでした（git fetch に失敗）。",
-  "panel.workspace.idea": "最初のアイデア"
+  "panel.workspace.idea": "最初のアイデア",
+  "page.settings.general.dictationTitle": "🎤 音声入力"
 }

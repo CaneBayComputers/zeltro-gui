@@ -494,7 +494,7 @@
   "page.settings.tabs.appearance": "🎨 Appearance",
   "page.settings.tabs.general": "⚙️ General",
   "page.settings.tabs.hosts": "🖧 Remotes",
-  "page.settings.tabs.services": "🗄️ Shared Services",
+  "page.settings.tabs.services": "🗄️ Services",
   "page.settings.title": "⚙️ Settings",
   "page.splash.subtitle": "Initializing your development environment...",
   "page.splash.title": "Loading Zeltro",
@@ -880,5 +880,6 @@
   "sys.update.installFailed": "The package manager stopped with code {code}.",
   "sys.update.hostUnreachable": "Couldn't reach this host.",
   "sys.update.fetchFailed": "Couldn't check for updates (git fetch failed).",
-  "panel.workspace.idea": "Original idea"
+  "panel.workspace.idea": "Original idea",
+  "page.settings.general.dictationTitle": "🎤 Dictation"
 }

@@ -138,6 +138,8 @@ interface SharedService {
   status: string;
   port: string;
   ip_address: string;
+  /** The web UI, by IP, for services status probes over HTTP. */
+  http_url?: string;
 }
 
 interface SharedServices {
@@ -1435,10 +1437,10 @@ function renderProjects(): void {
                     <span class="project-status-dot ${statusClass}" title="${statusLabel}"></span>
                     <span class="row-emoji">${projectIcon}</span>
                     <h3 class="row-name" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</h3>
-                    ${hostBadge}
                     ${sessionBadge}
                     ${attentionBadge(key)}
                 </div>
+                ${hostBadge ? `<div class="row-host">${hostBadge}</div>` : ''}
                 ${project.description ? `<p class="project-description">${escapeHtml(project.description)}</p>` : ''}
                 <div class="project-urls">${projectUrls(parsed)}</div>
                 <div class="project-actions">${actions}</div>
@@ -1581,6 +1583,25 @@ async function showServiceManager(): Promise<void> {
     showServicesTab('optional');
 }
 
+// A service address with its host swapped for the service's IP. The CLI
+// listing names hosts by container (podium-phpmyadmin:8080), which resolves
+// only inside Docker; from this machine the IP is what works.
+function addressByIp(address: string, ip?: string): string {
+    const cleanIp = (ip || '').replace(/"/g, '');
+    if (!address || !cleanIp) return address;
+    const m = address.match(/^([a-z]+:\/\/)?([^/:]+)(.*)$/i);
+    if (!m) return address;
+    return `${m[1] || ''}${cleanIp}${m[3] || ''}`;
+}
+
+// The status entry for a listing slug. status keys by container, with either
+// prefix, and calls MariaDB what the listing calls mysql.
+function serviceStatusFor(slug: string): SharedService | undefined {
+    const container = slug === 'mysql' ? 'mariadb' : slug;
+    const key = Object.keys(sharedServices).find((k) => k.replace(/^(zeltro|podium)-/, '') === container);
+    return key ? sharedServices[key] : undefined;
+}
+
 async function refreshServiceCatalog(): Promise<void> {
     const catalog = await ipcRenderer.invoke('get-service-catalog', servicesHost);
     optionalServices = catalog.services || [];
@@ -1652,7 +1673,7 @@ function renderServiceManager(): void {
                 <div class="service-row${locked ? ' locked' : ''}" data-testid="service-row-${svc.slug}">
                     <div class="service-row-main">
                         <strong>${escapeHtml(svc.slug)}</strong>
-                        <code class="app-slug">${escapeHtml(svc.address || '')}</code>
+                        <code class="app-slug">${escapeHtml(addressByIp(svc.address || '', serviceStatusFor(svc.slug)?.ip_address))}</code>
                         <span class="service-state ${running ? 'on' : on ? 'stale' : 'off'}">${label}</span>
                     </div>
                     <p class="service-note">${escapeHtml(svc.description || '')}</p>
@@ -1764,13 +1785,14 @@ function renderServices(): void {
         const listed = optionalServices.find(
             svc => svc.slug === slug || (svc.slug === 'mysql' && slug === 'mariadb'));
 
-        // Web UI address comes from the CLI listing, which is rewritten on every
-        // enable — optional services moved to .250-.254, so anything hardcoded
-        // here would point at the old address.
-        const webUi = listed && listed.group === 'admin-ui' && listed.address
-            ? (listed.address.startsWith('http') ? listed.address : `http://${listed.address}`)
-            : slug === 'mailhog' ? 'http://localhost:8025'
-            : '';
+        // The web UI by its IP. status reports it as http_url for the services
+        // it probes; otherwise the CLI listing's address, whose host is the
+        // container name (podium-phpmyadmin), which only resolves inside
+        // Docker, so the service's own IP goes in its place.
+        const webUi = service.http_url
+            || (listed && listed.group === 'admin-ui' && listed.address
+                ? addressByIp(listed.address, service.ip_address)
+                : '');
         
         // Handle IP and port display
         let ipInfo = '';
@@ -4687,8 +4709,10 @@ function setCreateStage(stage: 'idea' | 'thinking' | 'choose' | 'building'): voi
 
     for (const [name, id] of Object.entries(stages)) {
         const el = document.getElementById(id);
-        if (el) el.style.display = name === stage ? 'block' : 'none';
+        // Building is a column whose output fills the window (styles.css).
+        if (el) el.style.display = name === stage ? (name === 'building' ? 'flex' : 'block') : 'none';
     }
+    document.getElementById('create-ai-modal')?.classList.toggle('building', stage === 'building');
 
     const classifyBtn = document.getElementById('create-classify-btn') as HTMLButtonElement;
     const confirmBtn = document.getElementById('create-confirm-btn') as HTMLButtonElement;
