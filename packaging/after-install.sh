@@ -23,6 +23,10 @@ if type update-alternatives >/dev/null 2>&1; then
 else
     ln -sf '/opt/${sanitizedProductName}/${executable}' '/usr/bin/${executable}'
 fi
+# Everything under the app folder belongs to root. Arch packages up to
+# 1.0.0-beta.7 were built with the CI user's uid (1001), and pacman keeps an
+# existing directory's owner on upgrade, so this repairs those machines.
+chown -R root:root '/opt/${sanitizedProductName}' 2>/dev/null || true
 chmod 4755 '/opt/${sanitizedProductName}/chrome-sandbox' || true
 if hash update-mime-database 2>/dev/null; then update-mime-database /usr/share/mime || true; fi
 if hash update-desktop-database 2>/dev/null; then update-desktop-database /usr/share/applications || true; fi
