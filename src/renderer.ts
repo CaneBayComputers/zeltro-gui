@@ -4872,7 +4872,14 @@ async function handleCreateFromChoice(): Promise<void> {
         }
     }
 
+    // Everything this run needs, taken now. The window can be closed while it
+    // runs and a second Create with AI started, which replaces these globals;
+    // read after the await, the first project would get the second's idea.
     const candidate = chosenCandidate;
+    const idea = currentIdea;
+    const host = createHost;
+    const profileId = createProfileId;
+    const customizationRequested = classification.customization_requested;
     installInProgress = true;
     const createOutput = document.getElementById('create-output');
     if (createOutput) createOutput.textContent = '';
@@ -4901,9 +4908,9 @@ async function handleCreateFromChoice(): Promise<void> {
         // Routed to the chosen host. This used to spawn `zeltro` on this
         // machine no matter what — the same bug as the AI settings panel, and
         // just as fatal on Windows, where there is no local zeltro to spawn.
-        const result = createHost === 'local'
+        const result = host === 'local'
             ? await ipcRenderer.invoke('execute-command-stream', 'zeltro', args)
-            : await ipcRenderer.invoke('execute-zeltro-stream-on', createHost, args[0], args.slice(1));
+            : await ipcRenderer.invoke('execute-zeltro-stream-on', host, args[0], args.slice(1));
         installInProgress = false;
         reconcileStreamOutput('create-output', { ...result, stdout: stripAnsi(result.stdout || '') });
 
@@ -4917,9 +4924,9 @@ async function handleCreateFromChoice(): Promise<void> {
         // Kept with the project: otherwise the idea survives only in the agent's
         // transcript, if it keeps one. Best effort: a failed save must not stop
         // the build.
-        if (currentIdea) {
-            ideaCache.set(projectKey(createHost, sanitized), currentIdea);
-            ipcRenderer.invoke('project-idea-save', createHost, sanitized, currentIdea).catch(() => { /* best effort */ });
+        if (idea) {
+            ideaCache.set(projectKey(host, sanitized), idea);
+            ipcRenderer.invoke('project-idea-save', host, sanitized, idea).catch(() => { /* best effort */ });
         }
 
         loadProjects();
@@ -4928,11 +4935,11 @@ async function handleCreateFromChoice(): Promise<void> {
         // Phase 3. The build is skipped only for a ready-to-run app that the
         // idea asked nothing extra of — a framework scaffold is empty, so it
         // always needs building regardless of customization_requested.
-        const needsBuild = !(candidate.kind === 'app' && classification!.customization_requested === false);
+        const needsBuild = !(candidate.kind === 'app' && customizationRequested === false);
 
         if (needsBuild) {
             if (title) title.textContent = tr('panel.createAi.buildingIdea', { name: sanitized });
-            openBuildTerminal(sanitized, currentIdea, createHost, createProfileId);
+            openBuildTerminal(sanitized, idea, host, profileId);
         } else {
             if (title) title.textContent = tr('panel.createAi.installedTitle', { app: candidate.display, name: sanitized });
             showSuccess(tr('panel.createAi.installedToast', { app: candidate.display, name: sanitized }));

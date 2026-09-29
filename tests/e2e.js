@@ -1807,6 +1807,47 @@ async function run() {
     check('…and a failure says so above the output', /exit 1/.test(streamed.title), streamed.title);
     await screenshot(win, '06b-create-output');
 
+    // Closing the window leaves the create running. A second Create with AI
+    // started meanwhile must not hand the first project the second's idea.
+    const raced = await win.evaluate(async (fixture) => {
+      const realInvoke = ipcRenderer.invoke;
+      const realSend = ipcRenderer.send;
+      const saved = [];
+      let finish;
+      ipcRenderer.send = (channel, ...args) => { if (channel !== 'telemetry-event') realSend.call(ipcRenderer, channel, ...args); };
+      ipcRenderer.invoke = async (channel, ...args) => {
+        if (channel === 'ensure-sudo') return true;
+        if (channel === 'project-idea-save') { saved.push(args); return { success: true }; }
+        if (channel === 'execute-command-stream') return new Promise((r) => { finish = r; });
+        return realInvoke.call(ipcRenderer, channel, ...args);
+      };
+      try {
+        currentIdea = 'first idea';
+        renderClassification(fixture);
+        selectCandidate(0);
+        document.getElementById('create-name').value = 'e2e-first';
+        const run = handleCreateFromChoice();
+        await new Promise((r) => setTimeout(r, 100));
+        closeModal();
+        currentIdea = 'second idea';
+        createHost = 'somewhere-else';
+        finish({ code: 0, stdout: '', stderr: '' });
+        await run;
+      } finally {
+        ipcRenderer.invoke = realInvoke;
+        ipcRenderer.send = realSend;
+        currentIdea = '';
+        createHost = 'local';
+        ideaCache.clear();
+      }
+      return saved;
+    }, FIXTURE);
+    check('a create keeps its own idea and host even if another starts while it runs',
+      raced.length === 1 && raced[0][0] === 'local' && raced[0][1] === 'e2e-first' && raced[0][2] === 'first idea',
+      JSON.stringify(raced));
+    await win.evaluate(() => showCreateWithAI());
+    await win.evaluate((fixture) => { renderClassification(fixture); setCreateStage('choose'); }, FIXTURE);
+
     await win.click('#create-ai-modal .modal-close');
     await win.waitForTimeout(200);
 
