@@ -899,11 +899,18 @@
   "panel.workspace.idea": "Idea original",
   "page.settings.general.dictationTitle": "🎤 Dictado",
   "license.buy.title": "🔑 Comprar una licencia comercial",
-  "license.buy.pay": "Paga con tarjeta a través del procesador de pagos de Cane Bay Computers. No necesitas cuenta, y allí se muestra el precio.",
-  "license.buy.key": "Tu clave, que empieza por zeltro-gui-key-, llega por correo cuando se procesa el pago. Pégala en Ajustes → Licencia.",
   "license.buy.invoice": "¿Necesitas una factura? Escribe a canebaycomputers@gmail.com.",
   "license.buy.whatIs": "¿Qué es una licencia comercial?",
   "license.buy.continue": "Continuar al pago",
-  "license.buy.email": "Escribe el correo electrónico al que debe llegar tu clave de licencia. Ahí la recibirás.",
-  "license.buy.business": "Si la licencia debe ir a nombre de tu empresa, escribe a canebaycomputers@gmail.com con el nombre de la empresa después de pagar."
+  "license.buy.intro": "Tu licencia se emite a nombre de tu empresa y te llega por correo en cuanto se procesa el pago. El precio aparece en la página de pago.",
+  "license.buy.businessLabel": "Nombre de la empresa",
+  "license.buy.emailLabel": "Correo para la clave de licencia",
+  "license.buy.contactLabel": "Tu nombre (opcional)",
+  "license.buy.businessRequired": "Escribe el nombre de tu empresa.",
+  "license.buy.emailInvalid": "Escribe un correo electrónico válido.",
+  "license.buy.starting": "Iniciando el pago…",
+  "license.buy.opened": "Termina el pago en tu navegador. Cuando se procese, te enviaremos la clave a {email}. Pégala en Ajustes → Licencia.",
+  "license.buy.openAgain": "Abrir de nuevo la página de pago",
+  "license.buy.failed": "No se pudo iniciar el pago aquí. Aún puedes pagar en nuestra página de pago y luego escribir a canebaycomputers@gmail.com con el nombre de tu empresa; te enviaremos la clave.",
+  "license.buy.openFallback": "Abrir la página de pago"
 }

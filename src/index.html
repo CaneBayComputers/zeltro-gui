@@ -1024,12 +1024,11 @@
             </div>
         </div>
 
-        <!-- Buying a license happens here, not on the website (Shawn, 2026-09-29).
-             The steps, then zeltro.ai/buy, which forwards to the payment page:
-             the stable address, so the processor's link can change on the site
-             without a release. The price is shown on the payment page, not here.
-             That page asks for a name, email and phone, with no note field, so the
-             business name comes by email. -->
+        <!-- Buying a license happens here (Shawn, 2026-09-29). The app sends the
+             buyer's details to the license server, which records the order and
+             starts a ValorPay payment page; the key is emailed once ValorPay
+             confirms the payment. The price is on the payment page, not here.
+             If the server can't start it, zeltro.ai/buy is the manual path. -->
         <div id="buy-license-modal" class="modal" data-testid="buy-license-modal">
             <div class="modal-content" style="max-width: 560px;">
                 <div class="modal-header">
@@ -1037,19 +1036,42 @@
                     <button class="modal-close" onclick="closeModal()">&times;</button>
                 </div>
                 <div class="modal-body">
-                    <ol class="buy-steps">
-                        <li data-i18n="license.buy.pay">Pay by card through Cane Bay Computers' payment processor. No account is needed, and the price is shown there.</li>
-                        <li data-i18n="license.buy.email">Enter the email address your license key should go to. That's where it will arrive.</li>
-                        <li data-i18n="license.buy.business">If the license should be in your business's name, email canebaycomputers@gmail.com with the business name after you pay.</li>
-                        <li data-i18n="license.buy.key">Your key, starting with zeltro-gui-key-, arrives by email once the payment goes through. Paste it into Settings → License.</li>
-                        <li data-i18n="license.buy.invoice">Need an invoice? Email canebaycomputers@gmail.com.</li>
-                    </ol>
+                    <div id="buy-form" data-testid="buy-form">
+                        <p class="stage-intro" data-i18n="license.buy.intro">Your license is issued in your business's name and emailed to you as soon as the payment goes through. The price is shown on the payment page.</p>
+                        <div class="form-group">
+                            <label for="buy-business" data-i18n="license.buy.businessLabel">Business name</label>
+                            <input type="text" id="buy-business" data-testid="buy-business" maxlength="120" autocomplete="organization">
+                            <div class="field-error" id="buy-business-error"></div>
+                        </div>
+                        <div class="form-group">
+                            <label for="buy-email" data-i18n="license.buy.emailLabel">Email for the license key</label>
+                            <input type="email" id="buy-email" data-testid="buy-email" maxlength="200" autocomplete="email">
+                            <div class="field-error" id="buy-email-error"></div>
+                        </div>
+                        <div class="form-group">
+                            <label for="buy-contact" data-i18n="license.buy.contactLabel">Your name (optional)</label>
+                            <input type="text" id="buy-contact" data-testid="buy-contact" maxlength="120" autocomplete="name">
+                        </div>
+                        <p class="form-help" data-i18n="license.buy.invoice">Need an invoice? Email canebaycomputers@gmail.com.</p>
+                    </div>
+                    <div id="buy-opened" data-testid="buy-opened" style="display: none;">
+                        <p class="buy-message" id="buy-opened-text"></p>
+                        <button class="btn btn-secondary btn-small" data-testid="buy-open-again"
+                                onclick="openUrl(buyPaymentUrl)" data-i18n="license.buy.openAgain">Open the payment page again</button>
+                    </div>
+                    <div id="buy-fallback" data-testid="buy-fallback" style="display: none;">
+                        <p class="buy-message" data-i18n="license.buy.failed">The payment couldn't be started here. You can still pay on our payment page, then email canebaycomputers@gmail.com with your business name, and we'll send your key.</p>
+                        <button class="btn btn-primary btn-small" data-testid="buy-open-fallback"
+                                onclick="openUrl(BUY_URL)" data-i18n="license.buy.openFallback">Open the payment page</button>
+                    </div>
                     <a href="#" class="buy-whatis" data-testid="buy-license-whatis"
                        onclick="event.preventDefault(); openUrl('https://zeltro.ai/commercial')" data-i18n="license.buy.whatIs">What's a commercial license?</a>
                 </div>
                 <div class="form-actions">
-                    <button class="btn btn-secondary" onclick="closeModal()" data-i18n="common.cancel">Cancel</button>
-                    <button class="btn btn-primary" data-testid="buy-license-continue"
+                    <button class="btn btn-secondary" id="buy-cancel" onclick="closeModal()" data-i18n="common.cancel">Cancel</button>
+                    <button class="btn btn-secondary" id="buy-enter-key" style="display: none;"
+                            onclick="closeModal(); showSettings('license')" data-i18n="license.panel.enterKey">Enter key</button>
+                    <button class="btn btn-primary" id="buy-continue" data-testid="buy-license-continue"
                             onclick="continueToPayment()" data-i18n="license.buy.continue">Continue to payment</button>
                 </div>
             </div>

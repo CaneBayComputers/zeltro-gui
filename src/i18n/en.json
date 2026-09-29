@@ -883,11 +883,18 @@
   "panel.workspace.idea": "Original idea",
   "page.settings.general.dictationTitle": "🎤 Dictation",
   "license.buy.title": "🔑 Buy a commercial license",
-  "license.buy.pay": "Pay by card through Cane Bay Computers' payment processor. No account is needed, and the price is shown there.",
-  "license.buy.key": "Your key, starting with zeltro-gui-key-, arrives by email once the payment goes through. Paste it into Settings → License.",
   "license.buy.invoice": "Need an invoice? Email canebaycomputers@gmail.com.",
   "license.buy.whatIs": "What's a commercial license?",
   "license.buy.continue": "Continue to payment",
-  "license.buy.email": "Enter the email address your license key should go to. That's where it will arrive.",
-  "license.buy.business": "If the license should be in your business's name, email canebaycomputers@gmail.com with the business name after you pay."
+  "license.buy.intro": "Your license is issued in your business's name and emailed to you as soon as the payment goes through. The price is shown on the payment page.",
+  "license.buy.businessLabel": "Business name",
+  "license.buy.emailLabel": "Email for the license key",
+  "license.buy.contactLabel": "Your name (optional)",
+  "license.buy.businessRequired": "Enter your business name.",
+  "license.buy.emailInvalid": "Enter a valid email address.",
+  "license.buy.starting": "Starting the payment…",
+  "license.buy.opened": "Finish paying in your browser. When the payment goes through, your key is emailed to {email}. Paste it into Settings → License.",
+  "license.buy.openAgain": "Open the payment page again",
+  "license.buy.failed": "The payment couldn't be started here. You can still pay on our payment page, then email canebaycomputers@gmail.com with your business name, and we'll send your key.",
+  "license.buy.openFallback": "Open the payment page"
 }

@@ -867,11 +867,18 @@
   "panel.workspace.idea": "最初のアイデア",
   "page.settings.general.dictationTitle": "🎤 音声入力",
   "license.buy.title": "🔑 商用ライセンスを購入",
-  "license.buy.pay": "Cane Bay Computers の決済サービスでカード払いします。アカウントは不要で、価格は決済ページに表示されます。",
-  "license.buy.key": "支払いが完了すると、zeltro-gui-key- で始まるキーがメールで届きます。設定 → ライセンス に貼り付けてください。",
   "license.buy.invoice": "請求書が必要な場合は canebaycomputers@gmail.com までメールしてください。",
   "license.buy.whatIs": "商用ライセンスとは？",
   "license.buy.continue": "支払いに進む",
-  "license.buy.email": "ライセンスキーの送り先にするメールアドレスを入力してください。キーはそこに届きます。",
-  "license.buy.business": "ライセンスを会社名義にする場合は、支払い後に会社名を canebaycomputers@gmail.com までメールしてください。"
+  "license.buy.intro": "ライセンスは会社名義で発行され、支払いが完了するとすぐにメールで届きます。価格は決済ページに表示されます。",
+  "license.buy.businessLabel": "会社名",
+  "license.buy.emailLabel": "ライセンスキーの送り先メール",
+  "license.buy.contactLabel": "お名前（任意）",
+  "license.buy.businessRequired": "会社名を入力してください。",
+  "license.buy.emailInvalid": "有効なメールアドレスを入力してください。",
+  "license.buy.starting": "決済を開始しています…",
+  "license.buy.opened": "ブラウザで支払いを完了してください。完了すると、キーが {email} に届きます。設定 → ライセンス に貼り付けてください。",
+  "license.buy.openAgain": "決済ページをもう一度開く",
+  "license.buy.failed": "ここでは決済を開始できませんでした。決済ページで支払ったあと、会社名を canebaycomputers@gmail.com までメールしていただければ、キーをお送りします。",
+  "license.buy.openFallback": "決済ページを開く"
 }

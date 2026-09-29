@@ -867,11 +867,18 @@
   "panel.workspace.idea": "最初的想法",
   "page.settings.general.dictationTitle": "🎤 语音输入",
   "license.buy.title": "🔑 购买商业许可",
-  "license.buy.pay": "通过 Cane Bay Computers 的支付服务用银行卡付款。无需注册账户，价格会在付款页面显示。",
-  "license.buy.key": "付款完成后，你的密钥（以 zeltro-gui-key- 开头）会通过邮件发送给你。请把它粘贴到 设置 → 许可。",
   "license.buy.invoice": "需要发票？请发邮件至 canebaycomputers@gmail.com。",
   "license.buy.whatIs": "什么是商业许可？",
   "license.buy.continue": "继续付款",
-  "license.buy.email": "填写接收许可密钥的电子邮箱。密钥会发送到这个地址。",
-  "license.buy.business": "如果许可需要登记在公司名下，请在付款后发邮件至 canebaycomputers@gmail.com 告知公司名称。"
+  "license.buy.intro": "许可会登记在你的公司名下，付款完成后立即通过邮件发送给你。价格显示在付款页面上。",
+  "license.buy.businessLabel": "公司名称",
+  "license.buy.emailLabel": "接收许可密钥的邮箱",
+  "license.buy.contactLabel": "你的姓名（可选）",
+  "license.buy.businessRequired": "请填写公司名称。",
+  "license.buy.emailInvalid": "请填写有效的电子邮箱。",
+  "license.buy.starting": "正在开始付款…",
+  "license.buy.opened": "请在浏览器中完成付款。付款完成后，密钥会发送到 {email}。请把它粘贴到 设置 → 许可。",
+  "license.buy.openAgain": "重新打开付款页面",
+  "license.buy.failed": "无法在这里开始付款。你仍可在我们的付款页面付款，然后把公司名称发邮件至 canebaycomputers@gmail.com，我们会把密钥发给你。",
+  "license.buy.openFallback": "打开付款页面"
 }

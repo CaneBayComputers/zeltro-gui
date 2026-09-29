@@ -4583,6 +4583,48 @@ ipcMain.handle('license-activate', async (_event, input: string) => {
     error: state.kind === 'disabled' ? t('sys.license.disabled') : state.kind === 'invalid' ? t('sys.license.invalid') : '' };
 });
 
+// Buying a license. The license server records the order and starts a
+// ValorPay hosted payment page; the app opens it. The key is issued and emailed
+// by the server once ValorPay confirms the payment (its signed webhook), never
+// from here. Only a ValorPay https address is opened: a server answer, or a
+// services override, cannot send the buyer anywhere else.
+function isPaymentPage(value: unknown): value is string {
+  try {
+    const u = new URL(String(value));
+    return u.protocol === 'https:' && /(^|\.)valorpaytech\.com$/i.test(u.hostname);
+  } catch { return false; }
+}
+
+ipcMain.handle('license-checkout', async (_event, input: { business?: string; email?: string; contact?: string }) => {
+  const base = services().licenseUrl;
+  let endpoint = '';
+  try { endpoint = base ? new URL('/api/v1/checkout', base).toString() : ''; } catch { endpoint = ''; }
+  if (!endpoint) return { ok: false, reason: 'unconfigured' };
+  const body = JSON.stringify({
+    business: String(input?.business || '').trim().slice(0, 120),
+    email: String(input?.email || '').trim().slice(0, 200),
+    contact: String(input?.contact || '').trim().slice(0, 120),
+    install_id: installId(), app_version: appVersion(), platform: process.platform
+  });
+  const res = await postJson(endpoint, body, { Accept: 'application/json' }, 20000);
+  if (res.status === 200) {
+    try {
+      const answer = JSON.parse(res.body);
+      if (isPaymentPage(answer.url)) {
+        void reportUsage('license_checkout_started', {});
+        return { ok: true, url: answer.url, order: String(answer.order || '') };
+      }
+    } catch { /* fall through */ }
+    return { ok: false, reason: 'unavailable' };
+  }
+  if (res.status === 422) {
+    let fields: string[] = [];
+    try { fields = Object.keys(JSON.parse(res.body).errors || {}); } catch { /* none */ }
+    return { ok: false, reason: 'invalid', fields };
+  }
+  return { ok: false, reason: res.status === 0 ? 'offline' : 'unavailable' };
+});
+
 ipcMain.handle('license-remove', async () => {
   writeLicenseStore(null);
   return currentLicense();
