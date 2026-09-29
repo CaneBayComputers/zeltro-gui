@@ -4579,6 +4579,23 @@ let currentIdea = '';
 let createHost = 'local';
 let createProfileId = HOST_DEFAULT_PROFILE;
 
+// The build stage shows the CLI's own output as it scaffolds or installs.
+// Like installStreamActive, cleared only when a new run starts or the modal
+// reopens, never on completion, so the last chunk (the URL) is not dropped.
+let createStreamActive = false;
+
+ipcRenderer.on('command-stream-data', (_event: any, payload: { type: string; data: string }) => {
+    if (!createStreamActive) return;
+    const output = document.getElementById('create-output');
+    if (!output) return;
+    output.textContent += unseenStreamText('create-output', { ...payload, data: stripAnsi(payload.data) });
+    output.scrollTop = output.scrollHeight;
+});
+
+function stripAnsi(text: string): string {
+    return text.replace(/\x1b\[[0-9;]*m/g, '');
+}
+
 async function showCreateWithAI(): Promise<void> {
     refreshMicButtons();
     classification = null;
@@ -4588,6 +4605,7 @@ async function showCreateWithAI(): Promise<void> {
     (document.getElementById('create-idea') as HTMLTextAreaElement).value = '';
     (document.getElementById('create-name') as HTMLInputElement).value = '';
     (document.getElementById('create-output') as HTMLElement).textContent = '';
+    createStreamActive = false;
     clearFieldErrors();
     setCreateStage('idea');
     showModal('create-ai-modal');
@@ -4856,6 +4874,11 @@ async function handleCreateFromChoice(): Promise<void> {
 
     const candidate = chosenCandidate;
     installInProgress = true;
+    const createOutput = document.getElementById('create-output');
+    if (createOutput) createOutput.textContent = '';
+    streamSkip['create-output'] = 0;
+    createStreamActive = true;
+    installStreamActive = false;
     setCreateStage('building');
 
     const title = document.getElementById('create-build-title');
@@ -4882,6 +4905,7 @@ async function handleCreateFromChoice(): Promise<void> {
             ? await ipcRenderer.invoke('execute-command-stream', 'zeltro', args)
             : await ipcRenderer.invoke('execute-zeltro-stream-on', createHost, args[0], args.slice(1));
         installInProgress = false;
+        reconcileStreamOutput('create-output', { ...result, stdout: stripAnsi(result.stdout || '') });
 
         if (result.code !== 0) {
             showError(tr('panel.createAi.createFailed', { code: result.code }));
@@ -4889,6 +4913,14 @@ async function handleCreateFromChoice(): Promise<void> {
             return;
         }
         track('project_created', { method: 'ai', [args[0] === 'install' ? 'app' : 'framework']: String(args[1] || '') });
+
+        // Kept with the project: otherwise the idea survives only in the agent's
+        // transcript, if it keeps one. Best effort: a failed save must not stop
+        // the build.
+        if (currentIdea) {
+            ideaCache.set(projectKey(createHost, sanitized), currentIdea);
+            ipcRenderer.invoke('project-idea-save', createHost, sanitized, currentIdea).catch(() => { /* best effort */ });
+        }
 
         loadProjects();
         loadServices();
@@ -5044,6 +5076,9 @@ function renderWorkspace(): void {
 
     const project = withMetadata(parsed);
     const disabled = isDisabled(parsed);
+    const key = selectedProjectKey;
+    const idea = ideaCache.get(key);
+    if (idea === undefined) void loadProjectIdea(hostId, name, key);
     placeholder.innerHTML = `
         <div class="workspace-empty" data-testid="workspace-project-${escapeHtml(project.name)}">
             <div class="workspace-emoji">${projectEmoji(parsed)}</div>
@@ -5054,7 +5089,24 @@ function renderWorkspace(): void {
                 ? `<p class="form-help">${tr('panel.workspace.disabledHint')}</p>`
                 : `<button class="btn btn-create" data-testid="workspace-modify"
                            onclick="modifyWithAI('${escapeHtml(project.name)}')">${tr('panel.workspace.openAiSession')}</button>`}
+            ${idea ? `
+            <details class="workspace-idea" data-testid="workspace-idea">
+                <summary>${tr('panel.workspace.idea')}</summary>
+                <p class="workspace-idea-text" data-no-i18n>${escapeHtml(idea)}</p>
+            </details>` : ''}
         </div>`;
+}
+
+// Each project's original idea (saved by Create with AI), by project key: ''
+// when it has none, absent until asked. Asked once per project per run.
+const ideaCache = new Map<string, string>();
+
+async function loadProjectIdea(hostId: string, name: string, key: string): Promise<void> {
+    ideaCache.set(key, '');
+    let idea = '';
+    try { idea = await ipcRenderer.invoke('project-idea-get', hostId, name) || ''; } catch { /* none */ }
+    ideaCache.set(key, idea);
+    if (idea && selectedProjectKey === key && !terminalSessions.has(activeTerminalId)) renderWorkspace();
 }
 
 // Tile terminals resize when a tile expands or the window changes, so the pty
@@ -6723,6 +6775,8 @@ async function handleInstallApp(): Promise<void> {
 
     installInProgress = true;
     installStreamActive = true;
+    createStreamActive = false;
+    streamSkip['install-output'] = 0;
     setInstallView('progress');
 
     const title = document.getElementById('install-progress-title');
@@ -6825,7 +6879,7 @@ ipcRenderer.on('command-stream-data', (_event: any, payload: { type: string; dat
     const output = document.getElementById('install-output');
     if (!output || !installStreamActive) return;
 
-    output.textContent += payload.data;
+    output.textContent += unseenStreamText('install-output', payload);
     output.scrollTop = output.scrollHeight;
 });
 
@@ -6837,7 +6891,11 @@ ipcRenderer.on('command-stream-data', (_event: any, payload: { type: string; dat
 // prefix of the captured stdout — the case when a trailing chunk was lost —
 // this restores the tail exactly.
 function reconcileInstallOutput(result: { stdout?: string; stderr?: string }): void {
-    const output = document.getElementById('install-output');
+    reconcileStreamOutput('install-output', result);
+}
+
+function reconcileStreamOutput(id: string, result: { stdout?: string; stderr?: string }): void {
+    const output = document.getElementById(id);
     if (!output) return;
 
     const captured = result.stdout || '';
@@ -6846,12 +6904,28 @@ function reconcileInstallOutput(result: { stdout?: string; stderr?: string }): v
 
     if (captured.startsWith(shown)) {
         output.textContent = captured;
+        // The chunks just filled in are usually still in flight, and would be
+        // appended a second time when they land.
+        streamSkip[id] = captured.length - shown.length;
     } else if (!shown.includes(captured.trimEnd().split('\n').pop() || '')) {
         // Not a clean prefix (stderr interleaved) and the final line never
         // arrived — append the captured tail rather than lose it.
         output.textContent = `${shown}\n${captured.slice(shown.length)}`;
+        streamSkip[id] = captured.length - shown.length;
     }
     output.scrollTop = output.scrollHeight;
+}
+
+// Characters of stdout already shown by reconcileStreamOutput, per pane, that a
+// late stream chunk must not add again. Reset when a pane starts a new run.
+const streamSkip: Record<string, number> = {};
+
+function unseenStreamText(id: string, payload: { type: string; data: string }): string {
+    const skip = streamSkip[id] || 0;
+    if (skip <= 0 || payload.type !== 'stdout') return payload.data;
+    const n = Math.min(skip, payload.data.length);
+    streamSkip[id] = skip - n;
+    return payload.data.slice(n);
 }
 
 function cloneProject(): void {

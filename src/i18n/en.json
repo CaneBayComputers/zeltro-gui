@@ -879,5 +879,6 @@
   "sys.update.cancelled": "The update was cancelled at the password prompt.",
   "sys.update.installFailed": "The package manager stopped with code {code}.",
   "sys.update.hostUnreachable": "Couldn't reach this host.",
-  "sys.update.fetchFailed": "Couldn't check for updates (git fetch failed)."
+  "sys.update.fetchFailed": "Couldn't check for updates (git fetch failed).",
+  "panel.workspace.idea": "Original idea"
 }

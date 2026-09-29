@@ -879,5 +879,6 @@
   "sys.update.cancelled": "Password prompt par update cancel ho gaya.",
   "sys.update.installFailed": "Package manager code {code} ke saath ruk gaya.",
   "sys.update.hostUnreachable": "Is host tak nahi pahunch paye.",
-  "sys.update.fetchFailed": "Updates check nahi ho paye (git fetch fail hua)."
+  "sys.update.fetchFailed": "Updates check nahi ho paye (git fetch fail hua).",
+  "panel.workspace.idea": "Asli idea"
 }

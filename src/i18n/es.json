@@ -895,5 +895,6 @@
   "sys.update.cancelled": "La actualización se canceló en la solicitud de contraseña.",
   "sys.update.installFailed": "El gestor de paquetes terminó con el código {code}.",
   "sys.update.hostUnreachable": "No se pudo contactar con este host.",
-  "sys.update.fetchFailed": "No se pudo comprobar si hay actualizaciones (falló git fetch)."
+  "sys.update.fetchFailed": "No se pudo comprobar si hay actualizaciones (falló git fetch).",
+  "panel.workspace.idea": "Idea original"
 }

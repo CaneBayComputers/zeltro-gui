@@ -167,6 +167,38 @@ async function run() {
       statusJson !== null && typeof statusJson.shared_services === 'object',
       statusJson === null ? 'stdout did not parse as JSON' : '');
 
+    // Create with AI saves the idea in the project, kept out of git. The save
+    // and read scripts run against a throwaway folder, never a real project.
+    {
+      const fs = require('fs');
+      const path = require('path');
+      const { execFileSync } = require('child_process');
+      const idea = require('../dist/idea.js');
+      const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), "zeltro-e2e-idea it's-"));
+      const text = "A webhook catcher. It's \"simple\": $(echo no) `echo no` \\n\nsecond line ✓";
+      const sh = (script) => execFileSync('sh', ['-c', script]).toString();
+      try {
+        execFileSync('git', ['init', '-q', dir]);
+        sh(idea.ideaSaveScript(dir, text));
+        const written = fs.readFileSync(path.join(dir, '.zeltro', 'idea.md'), 'utf8');
+        check('create saves the idea in the project, byte for byte', written === text, JSON.stringify(written));
+        check('…and reads it back exactly', idea.decodeIdea(sh(idea.ideaReadScript(dir))) === text);
+        const porcelain = execFileSync('git', ['-C', dir, 'status', '--porcelain', '--untracked-files=all']).toString();
+        check('…kept out of git by .git/info/exclude, not the project\'s .gitignore',
+          !porcelain.includes('.zeltro') && !fs.existsSync(path.join(dir, '.gitignore')), porcelain);
+        sh(idea.ideaSaveScript(dir, 'again'));
+        const exclude = fs.readFileSync(path.join(dir, '.git', 'info', 'exclude'), 'utf8');
+        check('…and saving again does not repeat the exclude line',
+          exclude.split('\n').filter((l) => l === '.zeltro/').length === 1, exclude);
+        check('…a project with no idea reads as none',
+          idea.decodeIdea(sh(idea.ideaReadScript(path.join(dir, 'nope')))) === '');
+        check('…and a project name cannot point outside the projects folder',
+          !idea.ideaProjectOk('../outside') && !idea.ideaProjectOk('a/b') && idea.ideaProjectOk('webhook-catcher'));
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
     // --- Dashboard ------------------------------------------------------
     console.log('\ndashboard');
 
@@ -1737,6 +1769,44 @@ async function run() {
     check('prompts for a name instead of inventing one',
       /pick one|does not suggest/i.test(nameHelp || ''), nameHelp || '');
 
+    // Creating shows the CLI's own output. The pane used to exist but was never
+    // fed, so a create looked like an empty bar doing nothing. The CLI is
+    // stubbed at the IPC boundary: the last chunk arrives AFTER the reply, as it
+    // can for real, and must not be dropped.
+    await win.click(t('candidate-trilium'));
+    await win.fill(t('create-name'), 'e2e-stream-check');
+    const streamed = await win.evaluate(async () => {
+      const real = ipcRenderer.invoke;
+      const send = (data) => ipcRenderer.emit('command-stream-data', {}, { type: 'stdout', data });
+      ipcRenderer.invoke = async (channel, ...args) => {
+        if (channel === 'ensure-sudo') return true;
+        if (channel === 'execute-command-stream') {
+          send('\x1b[32mPulling trilium image…\x1b[0m\n');
+          setTimeout(() => send('Port 8080 already in use\n'), 150);
+          return { code: 1, stdout: 'Pulling trilium image…\nPort 8080 already in use\n', stderr: '' };
+        }
+        return real.call(ipcRenderer, channel, ...args);
+      };
+      try {
+        await handleCreateFromChoice();
+        await new Promise((r) => setTimeout(r, 400));
+      } finally {
+        ipcRenderer.invoke = real;
+      }
+      return {
+        shown: getComputedStyle(document.getElementById('create-stage-building')).display !== 'none',
+        output: document.getElementById('create-output').textContent,
+        title: document.getElementById('create-build-title').textContent
+      };
+    });
+    check('creating shows the CLI output as it streams, colour codes stripped',
+      streamed.shown && streamed.output.includes('Pulling trilium image') && !streamed.output.includes('\x1b'),
+      JSON.stringify(streamed.output));
+    check('…including the last line exactly once, even when it arrives after the command ends',
+      streamed.output.split('Port 8080 already in use').length === 2, JSON.stringify(streamed.output));
+    check('…and a failure says so above the output', /exit 1/.test(streamed.title), streamed.title);
+    await screenshot(win, '06b-create-output');
+
     await win.click('#create-ai-modal .modal-close');
     await win.waitForTimeout(200);
 
@@ -2946,6 +3016,26 @@ async function run() {
       const names = await win.evaluate(() => window.__visibleProjects().filter((p) => !window.isDisabled(p)).map((p) => p.name));
       const [first, second] = names;
       if (!first) check('a visible project exists to host a session', false, 'no visible projects');
+
+      // The project page shows the idea it was created from, folded away and
+      // escaped. Seeded in the cache: the suite never writes into a project.
+      if (first) {
+        const shownIdea = await win.evaluate((n) => {
+          const key = projectKey('local', n);
+          ideaCache.set(key, 'Catch webhooks <b>raw</b>\nline two');
+          selectProject(key);
+          const el = document.querySelector('[data-testid="workspace-idea"]');
+          const out = el ? { open: el.open, text: el.querySelector('.workspace-idea-text').textContent,
+            bold: !!el.querySelector('b') } : null;
+          if (el) el.open = true;
+          return out;
+        }, first);
+        check('the project page shows the idea it was created from, folded and escaped',
+          !!shownIdea && !shownIdea.open && !shownIdea.bold && shownIdea.text === 'Catch webhooks <b>raw</b>\nline two',
+          JSON.stringify(shownIdea));
+        await screenshot(win, '08a-project-idea');
+        await win.evaluate((n) => { ideaCache.delete(projectKey('local', n)); selectProject(''); }, first);
+      }
 
       const echoLoop = 'stty -echo; echo ws-hello; while IFS= read -r l; do printf "GOT: %s\\n" "$l"; done';
       const open = (name) => win.evaluate(async ([n, cmd]) => {

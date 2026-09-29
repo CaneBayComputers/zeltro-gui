@@ -895,5 +895,6 @@
   "sys.update.cancelled": "La mise à jour a été annulée à la demande de mot de passe.",
   "sys.update.installFailed": "Le gestionnaire de paquets s'est arrêté avec le code {code}.",
   "sys.update.hostUnreachable": "Impossible de joindre cet hôte.",
-  "sys.update.fetchFailed": "Impossible de vérifier les mises à jour (git fetch a échoué)."
+  "sys.update.fetchFailed": "Impossible de vérifier les mises à jour (git fetch a échoué).",
+  "panel.workspace.idea": "Idée d’origine"
 }

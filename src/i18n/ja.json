@@ -863,5 +863,6 @@
   "sys.update.cancelled": "パスワードの入力で更新がキャンセルされました。",
   "sys.update.installFailed": "パッケージマネージャーがコード {code} で終了しました。",
   "sys.update.hostUnreachable": "このホストに接続できません。",
-  "sys.update.fetchFailed": "更新を確認できませんでした（git fetch に失敗）。"
+  "sys.update.fetchFailed": "更新を確認できませんでした（git fetch に失敗）。",
+  "panel.workspace.idea": "最初のアイデア"
 }

@@ -879,5 +879,6 @@
   "sys.update.cancelled": "Das Update wurde bei der Passwortabfrage abgebrochen.",
   "sys.update.installFailed": "Der Paketmanager wurde mit Code {code} beendet.",
   "sys.update.hostUnreachable": "Dieser Host ist nicht erreichbar.",
-  "sys.update.fetchFailed": "Updates konnten nicht geprüft werden (git fetch fehlgeschlagen)."
+  "sys.update.fetchFailed": "Updates konnten nicht geprüft werden (git fetch fehlgeschlagen).",
+  "panel.workspace.idea": "Ursprüngliche Idee"
 }

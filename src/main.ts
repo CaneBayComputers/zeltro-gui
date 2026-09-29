@@ -2,6 +2,7 @@ import { CLI_BIN, PRODUCT, CLI_CONFIG_DIR } from './branding';
 import { t, setLanguage, getLanguage, isLanguage, matchLanguage, intlLocale, LANGUAGES } from './i18n';
 import { prepareUserData } from './userdata';
 import { loadServices, Services } from './services';
+import { ideaProjectOk, ideaSaveScript, ideaReadScript, decodeIdea } from './idea';
 import {
   looksLikeKey, normaliseKey, verifyAnswer, licenseState, dueForCheck, SignedAnswer, LicenseState
 } from './license';
@@ -3778,6 +3779,42 @@ ipcMain.handle('get-projects-dir-on', async (
   if (hostId === 'local') return getProjectsDir();
   const result = await executorFor(hostId).exec(['projects-dir']);
   return result.code === 0 ? result.stdout.trim() : '';
+});
+
+// --- A project's original idea (src/idea.ts) --------------------------------
+
+async function projectDirOn(hostId: string, project: string): Promise<string> {
+  const base = hostId === 'local'
+    ? getProjectsDir()
+    : ((await executorFor(hostId).exec(['projects-dir'])).stdout || '').trim();
+  return base ? `${base.replace(/\/+$/, '')}/${project}` : '';
+}
+
+ipcMain.handle('project-idea-save', async (
+  _event: IpcMainInvokeEvent,
+  hostId: string,
+  project: string,
+  idea: string
+): Promise<{ success: boolean; error?: string }> => {
+  if (!ideaProjectOk(project) || typeof idea !== 'string' || !idea.trim()) {
+    return { success: false, error: 'invalid' };
+  }
+  const dir = await projectDirOn(hostId, project);
+  if (!dir) return { success: false, error: 'no projects directory' };
+  const result = await ghOn(hostId, ideaSaveScript(dir, idea));
+  return result.code === 0 ? { success: true } : { success: false, error: result.stderr || `exit ${result.code}` };
+});
+
+ipcMain.handle('project-idea-get', async (
+  _event: IpcMainInvokeEvent,
+  hostId: string,
+  project: string
+): Promise<string> => {
+  if (!ideaProjectOk(project)) return '';
+  const dir = await projectDirOn(hostId, project);
+  if (!dir) return '';
+  const result = await ghOn(hostId, ideaReadScript(dir));
+  return result.code === 0 ? decodeIdea(result.stdout) : '';
 });
 
 function getProjectsDir(): string {
