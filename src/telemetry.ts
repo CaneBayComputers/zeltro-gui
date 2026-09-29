@@ -8,7 +8,7 @@
 //   errors  uncaught errors from both processes: type, message and stack,
 //           with the app version, OS and language. Sent to Bugsink in the
 //           Sentry envelope format.
-// Both carry an anonymous install id, a random UUID made on first run.
+// Both carry an install id, a random UUID made on first run.
 //
 // What never goes out: project names, file contents, prompts, keys, hostnames,
 // paths, usernames. Everything that leaves is passed through scrub() first,

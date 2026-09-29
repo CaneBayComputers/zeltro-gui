@@ -1,6 +1,6 @@
 ZELTRO GUI — END USER LICENSE AGREEMENT
 
-Version 2026-09-28
+Version 2026-09-29
 
 Copyright (c) 2024-2026 Shawn Welch, doing business as Cane Bay Computers &
 Mobile ("Cane Bay Computers", "we", "us"). All rights reserved.
@@ -58,14 +58,17 @@ You may not, and may not let anyone else:
 
 4. USAGE COUNTS AND ERROR REPORTS
 
-The Software sends us anonymous usage counts (which features are used) and
-error reports. This is required to use the Software and cannot be switched off.
+The Software sends us usage counts (which features are used) and error
+reports. This is required to use the Software and cannot be switched off.
 Error reports have file paths, usernames, computer names and tokens removed
 before they leave your computer. Your code, prompts, files, project names and
 keys are never sent. When a license key is entered, the Software checks it with
-our license server, sending the key, an anonymous install ID, the app version
-and your operating system. The details are in our privacy policy at
-https://zeltro.build/privacy, which forms part of this agreement.
+our license server, sending the key, an install ID (a random identifier made
+when the Software first runs), the app version and your operating system. Our
+servers record the IP address each of these comes from, for security, abuse
+prevention and rough location. The details, including how long anything is
+kept, are in our privacy policy at https://zeltro.build/privacy, which forms
+part of this agreement.
 
 5. THIRD-PARTY SERVICES AND SOFTWARE
 

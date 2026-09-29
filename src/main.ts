@@ -4311,12 +4311,12 @@ function disposeExecutors(): void {
 //
 // Zeltro GUI is closed source (Shawn, 2026-09-28): free for personal use, and a
 // lifetime commercial license (per business; the price is on zeltro.build) for commercial use. The
-// terms are accepted on first run and include sending anonymous usage counts
+// terms are accepted on first run and include sending usage counts
 // and scrubbed error reports — required, not a setting. Declining quits.
 // Nothing is sent before they are accepted.
 // ---------------------------------------------------------------------------
 
-const TERMS_VERSION = '2026-09-28';
+const TERMS_VERSION = '2026-09-29';
 const COMMERCIAL_URL = 'https://zeltro.build/commercial';
 const TERMS_URL = 'https://zeltro.build/terms';
 const PRIVACY_URL = 'https://zeltro.build/privacy';

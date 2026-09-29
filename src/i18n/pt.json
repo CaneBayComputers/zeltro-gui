@@ -860,7 +860,7 @@
   "terms.title": "Antes de começar",
   "terms.personal": "O Zeltro é gratuito para uso pessoal.",
   "terms.commercial": "Usá-lo em uma empresa ou em trabalhos pagos exige uma licença comercial vitalícia: uma por empresa, paga uma única vez.",
-  "terms.telemetry": "O app envia contagens de uso anônimas (quais recursos são usados) e relatórios de erro, para que problemas sejam encontrados e corrigidos. Isso é obrigatório e não pode ser desativado.",
+  "terms.telemetry": "O app envia contagens de uso (quais recursos são usados) e relatórios de erro, para que problemas sejam encontrados e corrigidos, e nossos servidores registram o endereço IP de onde eles vêm. Isso é obrigatório e não pode ser desativado.",
   "terms.never": "Seu código, seus prompts, seus arquivos, os nomes dos seus projetos e suas chaves nunca vão para o Zeltro. Os relatórios de erro têm caminhos, nomes de usuário, nomes de computador e tokens removidos antes de sair do seu computador.",
   "terms.readTerms": "Ler os termos completos",
   "terms.readPrivacy": "Ler a política de privacidade",

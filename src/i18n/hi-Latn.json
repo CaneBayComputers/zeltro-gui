@@ -844,7 +844,7 @@
   "terms.title": "Shuru karne se pehle",
   "terms.personal": "Zeltro personal use ke liye free hai.",
   "terms.commercial": "Business ya paid kaam ke liye use karne par lifetime commercial license chahiye: har business ke liye ek, ek hi baar payment.",
-  "terms.telemetry": "App anonymous usage counts (kaunse features use hote hain) aur error reports bhejta hai, taaki problems mil sakein aur theek ho sakein. Yeh zaroori hai aur band nahi kiya ja sakta.",
+  "terms.telemetry": "App usage counts (kaunse features use hote hain) aur error reports bhejta hai, taaki problems mil sakein aur theek ho sakein, aur hamare servers unka IP address record karte hain. Yeh zaroori hai aur band nahi kiya ja sakta.",
   "terms.never": "Aapka code, prompts, files, project names aur keys kabhi Zeltro ko nahi jaate. Error reports se paths, usernames, computer names aur tokens aapke computer se nikalne se pehle hata diye jaate hain.",
   "terms.readTerms": "Poore terms padhein",
   "terms.readPrivacy": "Privacy policy padhein",

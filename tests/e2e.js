@@ -189,6 +189,21 @@ async function run() {
         /--idea\b/.test(helpText), helpText.slice(0, 200));
     }
 
+    // Production addresses are for packaged builds only, so development runs
+    // never land in the real stats or error list.
+    {
+      const { loadServices } = require('../dist/services.js');
+      const empty = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'zeltro-svc-'));
+      const dev = loadServices(empty, {}, false);
+      const shipped = loadServices(empty, {}, true);
+      check('a development run reports nowhere unless told to',
+        !dev.usageUrl && !dev.errorsDsn && !dev.licenseUrl, JSON.stringify(dev));
+      check('…while a packaged build reports to stats.zeltro.build and errors.zeltro.build',
+        /^https:\/\/stats\.zeltro\.build/.test(shipped.usageUrl) && /@errors\.zeltro\.build\//.test(shipped.errorsDsn)
+          && Boolean(shipped.usageSite), JSON.stringify(shipped));
+      require('fs').rmSync(empty, { recursive: true, force: true });
+    }
+
     // --- Dashboard ------------------------------------------------------
     console.log('\ndashboard');
 
