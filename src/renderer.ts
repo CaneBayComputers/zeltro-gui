@@ -640,6 +640,8 @@ function parseProjectStatusJSON(statusOutput: string, hostId: string = 'local',
                 // exact string disabled disables" stays on this side.
                 (project as any).last_on = meta.last_on || '';
                 (project as any).status_meta = meta.status || '';
+                // Only the flag: the idea itself is fetched when its page opens.
+                (project as any).has_idea = meta.has_idea === true;
                 // Which machine this project lives on. Everything downstream —
                 // the tile's actions, its terminal, its key — needs it.
                 (project as any).hostId = hostId;
@@ -5085,7 +5087,7 @@ function renderWorkspace(): void {
     const disabled = isDisabled(parsed);
     const key = selectedProjectKey;
     const idea = ideaCache.get(key);
-    if (idea === undefined) void loadProjectIdea(hostId, name, key);
+    if (idea === undefined && (parsed as any).has_idea) void loadProjectIdea(hostId, name, key);
     placeholder.innerHTML = `
         <div class="workspace-empty" data-testid="workspace-project-${escapeHtml(project.name)}">
             <div class="workspace-emoji">${projectEmoji(parsed)}</div>
@@ -5104,8 +5106,9 @@ function renderWorkspace(): void {
         </div>`;
 }
 
-// Each project's original idea (saved by Create with AI), by project key: ''
-// when it has none, absent until asked. Asked once per project per run.
+// Each project's original idea (x-metadata, saved by Create with AI), by
+// project key: '' while loading or when unreadable, absent until asked. Asked
+// once per project per run, and only when status says it has one.
 const ideaCache = new Map<string, string>();
 
 async function loadProjectIdea(hostId: string, name: string, key: string): Promise<void> {

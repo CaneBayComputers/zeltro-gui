@@ -2,7 +2,6 @@ import { CLI_BIN, PRODUCT, CLI_CONFIG_DIR } from './branding';
 import { t, setLanguage, getLanguage, isLanguage, matchLanguage, intlLocale, LANGUAGES } from './i18n';
 import { prepareUserData } from './userdata';
 import { loadServices, Services } from './services';
-import { ideaProjectOk, ideaSaveScript, ideaReadScript, decodeIdea } from './idea';
 import {
   looksLikeKey, normaliseKey, verifyAnswer, licenseState, dueForCheck, SignedAnswer, LicenseState
 } from './license';
@@ -3781,13 +3780,52 @@ ipcMain.handle('get-projects-dir-on', async (
   return result.code === 0 ? result.stdout.trim() : '';
 });
 
-// --- A project's original idea (src/idea.ts) --------------------------------
+// --- A project's original idea ----------------------------------------------
+//
+// Create with AI hands the idea to an agent, and until now nothing else kept
+// it: when that session died, the idea survived only in the agent's own
+// transcript, if it keeps one. It lives in the project's x-metadata, written
+// and read by the CLI (zeltro-cli #98), so it works the same on every host.
+// The text goes on stdin (`--idea -`): Linux caps one argument at 128 KB.
 
-async function projectDirOn(hostId: string, project: string): Promise<string> {
-  const base = hostId === 'local'
-    ? getProjectsDir()
-    : ((await executorFor(hostId).exec(['projects-dir'])).stdout || '').trim();
-  return base ? `${base.replace(/\/+$/, '')}/${project}` : '';
+const IDEA_MAX_BYTES = 204800;
+const ideaSupport = new Map<string, boolean>();
+
+function projectNameOk(project: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(project) && !project.includes('..');
+}
+
+// An older CLI rejects --idea, and has no get-metadata at all; ask once per host.
+async function hostSavesIdeas(hostId: string): Promise<boolean> {
+  if (!ideaSupport.has(hostId)) {
+    const help = await executorFor(hostId).exec(['set-metadata', '--help']);
+    ideaSupport.set(hostId, /--idea\b/.test(`${help.stdout}\n${help.stderr}`));
+  }
+  return ideaSupport.get(hostId)!;
+}
+
+function zeltroWithInput(hostId: string, args: string[], input: string): Promise<CommandResult> {
+  if (hostId !== 'local') {
+    const exec = executorFor(hostId) as any;
+    if (typeof exec.execRawWithInput !== 'function') {
+      return Promise.resolve({ code: 1, stdout: '', stderr: `${hostId}: cannot send input` });
+    }
+    // The same binary the executor's own commands use.
+    const bin = exec.profile?.zeltroPath || exec.host?.zeltroPath || REMOTE_ZELTRO_CANDIDATES[0];
+    return exec.execRawWithInput(`${REMOTE_PATH_PREFIX} NO_COLOR=1 ${bin} ${args.map(shq).join(' ')}`, input);
+  }
+  return new Promise((resolve) => {
+    const zeltro = resolveZeltro();
+    const child = spawn(zeltro.command, [...zeltro.prefix, ...args], {
+      cwd: os.homedir(), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, NO_COLOR: '1' }
+    });
+    let stdout = ''; let stderr = '';
+    child.stdout?.on('data', (d: Buffer) => { stdout += d.toString(); });
+    child.stderr?.on('data', (d: Buffer) => { stderr += d.toString(); });
+    child.on('close', (code: number | null) => resolve({ code: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() }));
+    child.on('error', (e: Error) => resolve({ code: 1, stdout: '', stderr: e.message }));
+    child.stdin?.end(input);
+  });
 }
 
 ipcMain.handle('project-idea-save', async (
@@ -3796,13 +3834,14 @@ ipcMain.handle('project-idea-save', async (
   project: string,
   idea: string
 ): Promise<{ success: boolean; error?: string }> => {
-  if (!ideaProjectOk(project) || typeof idea !== 'string' || !idea.trim()) {
+  if (!projectNameOk(project) || typeof idea !== 'string' || !idea.trim()) {
     return { success: false, error: 'invalid' };
   }
-  const dir = await projectDirOn(hostId, project);
-  if (!dir) return { success: false, error: 'no projects directory' };
-  const result = await ghOn(hostId, ideaSaveScript(dir, idea));
-  return result.code === 0 ? { success: true } : { success: false, error: result.stderr || `exit ${result.code}` };
+  if (!(await hostSavesIdeas(hostId))) return { success: false, error: 'unsupported' };
+  let text = idea;
+  while (Buffer.byteLength(text, 'utf8') > IDEA_MAX_BYTES) text = text.slice(0, Math.floor(text.length * 0.9));
+  const result = await zeltroWithInput(hostId, ['set-metadata', project, '--idea', '-', '--json-output'], text);
+  return result.code === 0 ? { success: true } : { success: false, error: result.stderr || result.stdout || `exit ${result.code}` };
 });
 
 ipcMain.handle('project-idea-get', async (
@@ -3810,11 +3849,13 @@ ipcMain.handle('project-idea-get', async (
   hostId: string,
   project: string
 ): Promise<string> => {
-  if (!ideaProjectOk(project)) return '';
-  const dir = await projectDirOn(hostId, project);
-  if (!dir) return '';
-  const result = await ghOn(hostId, ideaReadScript(dir));
-  return result.code === 0 ? decodeIdea(result.stdout) : '';
+  if (!projectNameOk(project)) return '';
+  const result = await executorFor(hostId).exec(['get-metadata', project, '--json-output']);
+  if (result.code !== 0) return '';
+  try {
+    const idea = JSON.parse(result.stdout)?.metadata?.idea;
+    return typeof idea === 'string' ? idea : '';
+  } catch { return ''; }
 });
 
 function getProjectsDir(): string {

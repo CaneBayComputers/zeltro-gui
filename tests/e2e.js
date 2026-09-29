@@ -167,36 +167,26 @@ async function run() {
       statusJson !== null && typeof statusJson.shared_services === 'object',
       statusJson === null ? 'stdout did not parse as JSON' : '');
 
-    // Create with AI saves the idea in the project, kept out of git. The save
-    // and read scripts run against a throwaway folder, never a real project.
+    // The original idea lives in the project's x-metadata, through the CLI
+    // (zeltro-cli #98). Read-only here: the suite never writes to a project.
     {
-      const fs = require('fs');
-      const path = require('path');
-      const { execFileSync } = require('child_process');
-      const idea = require('../dist/idea.js');
-      const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), "zeltro-e2e-idea it's-"));
-      const text = "A webhook catcher. It's \"simple\": $(echo no) `echo no` \\n\nsecond line ✓";
-      const sh = (script) => execFileSync('sh', ['-c', script]).toString();
-      try {
-        // Saved BEFORE the repo exists: a scaffold may have none, and the agent
-        // runs `git init` later. It must stay out of git all the same.
-        sh(idea.ideaSaveScript(dir, text));
-        execFileSync('git', ['init', '-q', dir]);
-        const written = fs.readFileSync(path.join(dir, '.zeltro', 'idea.md'), 'utf8');
-        check('create saves the idea in the project, byte for byte', written === text, JSON.stringify(written));
-        check('…and reads it back exactly', idea.decodeIdea(sh(idea.ideaReadScript(dir))) === text);
-        const porcelain = execFileSync('git', ['-C', dir, 'status', '--porcelain', '--untracked-files=all']).toString();
-        check('…kept out of git even when the repo is created afterwards, without touching the project\'s .gitignore',
-          !porcelain.includes('.zeltro') && !fs.existsSync(path.join(dir, '.gitignore')), porcelain);
-        sh(idea.ideaSaveScript(dir, 'again'));
-        check('…and saving again replaces it', fs.readFileSync(path.join(dir, '.zeltro', 'idea.md'), 'utf8') === 'again');
-        check('…a project with no idea reads as none',
-          idea.decodeIdea(sh(idea.ideaReadScript(path.join(dir, 'nope')))) === '');
-        check('…and a project name cannot point outside the projects folder',
-          !idea.ideaProjectOk('../outside') && !idea.ideaProjectOk('a/b') && idea.ideaProjectOk('webhook-catcher'));
-      } finally {
-        fs.rmSync(dir, { recursive: true, force: true });
-      }
+      const ideaCheck = await app.evaluate(async ({ ipcMain }) => {
+        const save = ipcMain._invokeHandlers.get('project-idea-save');
+        const get = ipcMain._invokeHandlers.get('project-idea-get');
+        return {
+          badName: await save({}, 'local', '../outside', 'x'),
+          emptyIdea: await save({}, 'local', 'anything', '   '),
+          missing: await get({}, 'local', 'zeltro-no-such-project-e2e'),
+          badGet: await get({}, 'local', 'a/b')
+        };
+      });
+      check('saving an idea refuses a project name that points outside the projects folder',
+        ideaCheck.badName.success === false && ideaCheck.emptyIdea.success === false, JSON.stringify(ideaCheck));
+      check('…and reading one for a project without it gives nothing, not an error',
+        ideaCheck.missing === '' && ideaCheck.badGet === '', JSON.stringify(ideaCheck));
+      const helpText = require('child_process').execFileSync('zeltro', ['set-metadata', '--help']).toString();
+      check('the installed CLI stores ideas (set-metadata --idea), which the app probes for',
+        /--idea\b/.test(helpText), helpText.slice(0, 200));
     }
 
     // --- Dashboard ------------------------------------------------------

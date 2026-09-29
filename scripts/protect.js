@@ -29,7 +29,7 @@ const { spawnSync } = require('child_process');
 const JavaScriptObfuscator = require('javascript-obfuscator');
 
 const DIST = path.join(__dirname, '..', 'dist');
-const MAIN_PROCESS = ['main', 'wsl', 'userdata', 'branding', 'license', 'services', 'telemetry', 'idea'];
+const MAIN_PROCESS = ['main', 'wsl', 'userdata', 'branding', 'license', 'services', 'telemetry'];
 const PAGES = ['renderer', 'installer', 'i18n'];
 
 const common = {
