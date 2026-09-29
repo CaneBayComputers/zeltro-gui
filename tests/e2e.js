@@ -4300,6 +4300,21 @@ async function run() {
           && /gpgcheck=1/.test(post) && /BEGIN PGP PUBLIC KEY BLOCK/.test(post));
     }
 
+    // A target's `depends` REPLACES electron-builder's defaults, so each must
+    // name Electron's own runtime libraries too. Without them the app dies at
+    // launch with "libnss3.so: cannot open shared object file" on any machine
+    // that did not already have them (found on minimal Fedora and Arch).
+    {
+      const build = JSON.parse(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8')).build;
+      const need = { deb: ['libnss3', 'libgbm1', 'libgtk-3-0', 'libasound2'], rpm: ['nss', 'mesa-libgbm', 'gtk3', 'alsa-lib'],
+        pacman: ['nss', 'mesa', 'gtk3', 'alsa-lib'] };
+      for (const [target, libs] of Object.entries(need)) {
+        const deps = (build[target]?.depends || []).join(' ');
+        const missing = libs.filter((l) => !deps.includes(l));
+        check(`the ${target} package depends on Electron's runtime libraries`, missing.length === 0, missing.join(', '));
+      }
+    }
+
     // --- The Windows installer ------------------------------------------
     //
     // A real NSIS .exe built on GitHub's Windows runner, replacing the
