@@ -3636,7 +3636,10 @@ let sshEncryption = { available: false, backend: 'unknown' };
 // Keyed by profile id so a result belongs to the row that produced it — a
 // single shared status line would attribute a slow host's failure to whichever
 // row was tested last.
-let sshTestResults: Record<string, { ok: boolean; stage: string; detail: string; testing?: boolean }> = {};
+let sshTestResults: Record<string, { ok: boolean; stage: string; detail: string; testing?: boolean; missing?: boolean }> = {};
+// What an install on each host has printed so far; kept apart from the cards,
+// which are re-rendered wholesale.
+const sshInstallLogs: Record<string, string> = {};
 
 async function loadSshProfiles(): Promise<void> {
     const store = await ipcRenderer.invoke('get-ssh-store');
@@ -4010,7 +4013,7 @@ function renderSshProfiles(): void {
     host.innerHTML = sshProfiles.map((p, i) => {
         const r = sshTestResults[p.id];
         const status = r?.testing
-            ? `<span class="ssh-status testing">${tr('panel.ssh.testing')}</span>`
+            ? `<span class="ssh-status testing">${escapeHtml(r.detail || tr('panel.ssh.testing'))}</span>`
             : r
                 ? `<span class="ssh-status ${r.ok ? 'ok' : 'bad'}">${r.ok ? tr('panel.ssh.reachable', { detail: escapeHtml(r.detail) }) : `${escapeHtml(r.stage)}: ${escapeHtml(r.detail)}`}</span>`
                 : '';
@@ -4057,10 +4060,16 @@ function renderSshProfiles(): void {
                         onclick="removeSshProfile(${i})">${tr('common.remove')}</button>
                 ${r?.stage === 'configure'
                     ? `<button class="btn btn-primary btn-small" data-testid="ssh-configure-${i}"
-                               onclick="configureSshHost(${i})">${tr('panel.ssh.runConfigure')}</button>`
+                               onclick="installZeltroOnHost(${i})">${tr('panel.ssh.runConfigure')}</button>`
+                    : ''}
+                ${r?.stage === 'zeltro' && r.missing
+                    ? `<button class="btn btn-primary btn-small" data-testid="ssh-install-${i}"
+                               onclick="installZeltroOnHost(${i})">${tr('panel.ssh.installZeltro')}</button>`
                     : ''}
                 ${status}
             </div>
+            <pre class="ssh-install-log" id="ssh-install-log-${escapeHtml(p.id)}" data-testid="ssh-install-log-${i}"
+                 style="${sshInstallLogs[p.id] ? '' : 'display: none;'}">${escapeHtml(sshInstallLogs[p.id] || '')}</pre>
         </div>`;
     }).join('');
 }
@@ -4095,6 +4104,82 @@ async function removeSshProfile(index: number): Promise<void> {
     sshProfiles.splice(index, 1);
     renderSshProfiles();
     await persistSshProfiles();
+}
+
+// Put Zeltro (the CLI and Docker) on an SSH host, or configure one that has
+// it: offered when the connection test finds it missing or unconfigured. The
+// main process picks the host's installer; if sudo there needs a password, it's
+// asked for here and used once (hostSetup).
+async function installZeltroOnHost(index: number): Promise<void> {
+    const p = sshProfiles[index];
+    if (!p) return;
+    await persistSshProfiles();
+    const name = p.label || p.host || tr('panel.ssh.unnamed');
+    const before = sshTestResults[p.id];
+    let password: string | undefined;
+    sshInstallLogs[p.id] = '';
+
+    for (;;) {
+        sshTestResults[p.id] = { ok: false, stage: '', detail: tr('panel.ssh.installing'), testing: true };
+        renderSshProfiles();
+        const result = await ipcRenderer.invoke('host-setup', p.id, { password });
+        password = undefined;
+        if (result.ok) {
+            showSuccess(tr('panel.ssh.installed', { name }));
+            await testSshProfile(index);
+            return;
+        }
+        if (result.reason === 'password' || result.reason === 'wrongPassword') {
+            const typed = await askSudoPassword(name, result.reason === 'wrongPassword');
+            if (typed !== null) { password = typed; continue; }
+            sshTestResults[p.id] = { ...(before || { ok: false, stage: '', detail: '' }), testing: false };
+            renderSshProfiles();
+            return;
+        }
+        showError(result.detail || tr('panel.ssh.installFailed'));
+        sshTestResults[p.id] = { ok: false, stage: before?.stage || 'zeltro', detail: result.detail || tr('panel.ssh.installFailed'),
+            missing: before?.missing === true };
+        renderSshProfiles();
+        return;
+    }
+}
+
+ipcRenderer.on('host-setup-data', (_event: any, payload: { hostId: string; text: string }) => {
+    if (payload.hostId === 'local') return;
+    const text = payload.text.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+    const log = ((sshInstallLogs[payload.hostId] || '') + text).slice(-20000);
+    sshInstallLogs[payload.hostId] = log;
+    const el = document.getElementById(`ssh-install-log-${payload.hostId}`);
+    if (el) {
+        el.style.display = '';
+        el.textContent = log;
+        el.scrollTop = el.scrollHeight;
+    }
+});
+
+// The host's sudo password, asked for in the app. Resolves null on cancel. It
+// goes straight to the main process for one use and isn't kept anywhere.
+function askSudoPassword(hostName: string, wrong: boolean): Promise<string | null> {
+    return new Promise((resolve) => {
+        const input = document.getElementById('sudo-password-input') as HTMLInputElement | null;
+        const text = document.getElementById('sudo-password-text');
+        const ok = document.getElementById('sudo-password-ok');
+        const cancel = document.getElementById('sudo-password-cancel');
+        if (!input || !text || !ok || !cancel) { resolve(null); return; }
+        text.textContent = tr(wrong ? 'panel.ssh.passwordWrong' : 'panel.ssh.passwordPrompt', { name: hostName });
+        input.value = '';
+        const finish = (value: string | null) => {
+            ok.onclick = null; cancel.onclick = null; input.onkeydown = null;
+            input.value = '';
+            hideModal('sudo-password-modal');
+            resolve(value);
+        };
+        ok.onclick = () => finish(input.value);
+        cancel.onclick = () => finish(null);
+        input.onkeydown = (e) => { if (e.key === 'Enter') finish(input.value); if (e.key === 'Escape') finish(null); };
+        showModal('sudo-password-modal');
+        setTimeout(() => input.focus(), 50);
+    });
 }
 
 // Offered only when the connection test found Zeltro installed but not
@@ -7931,6 +8016,7 @@ async function submitEditProject(): Promise<void> {
 (window as any).browseForKey = browseForKey;
 (window as any).__sshCredentials = () => sshCredentials;
 (window as any).configureSshHost = configureSshHost;
+(window as any).installZeltroOnHost = installZeltroOnHost;
 (window as any).__sshProfiles = () => sshProfiles;
 (window as any).applyEndpoint = applyEndpoint;
 (window as any).revealApiBase = revealApiBase;

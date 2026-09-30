@@ -111,6 +111,17 @@
                             the `aws` CLI directly if a project needs it.
                         -->
 
+                        <!-- Installing Docker and the Zeltro CLI, and configuring,
+                             need sudo; there is no terminal to type into here. -->
+                        <div class="config-section" id="sudo-password-group" data-testid="sudo-password-group">
+                            <h3 data-i18n="setup.config.passwordTitle">🔐 Your computer password</h3>
+                            <p class="section-description" data-i18n="setup.config.passwordDescription">Zeltro installs Docker and the Zeltro CLI, which needs administrator rights once. Your password is used only for this setup and never stored.</p>
+                            <div class="form-group">
+                                <label for="sudo-password" data-i18n="setup.config.password">Password:</label>
+                                <input type="password" id="sudo-password" data-testid="sudo-password" autocomplete="current-password" />
+                            </div>
+                        </div>
+
                         <div class="config-section">
                             <h3 data-i18n="setup.config.projectsTitle">📁 Projects Directory</h3>
                             <p class="section-description" data-i18n="setup.config.projectsDescription">Choose where your development projects will be stored</p>
@@ -143,6 +154,8 @@
                         </div>
                         <div class="progress-text" id="progress-text" data-i18n="setup.install.preparing">Preparing installation...</div>
                     </div>
+
+                    <pre id="installation-log" class="installation-log" data-testid="installation-log" style="display: none;"></pre>
 
                     <!-- Debug output goes to console only -->
                     <div class="debug-info">

@@ -1151,19 +1151,20 @@ const REMOTE_PATH_PREFIX = 'PATH=/usr/local/bin:/opt/homebrew/bin:$PATH';
 ipcMain.handle('test-ssh-profile', async (
   _event: IpcMainInvokeEvent,
   profile: SshProfile
-): Promise<{ ok: boolean; stage: string; detail: string; zeltroPath?: string }> => {
+): Promise<{ ok: boolean; stage: string; detail: string; zeltroPath?: string; missing?: boolean }> => {
   const { Client } = require('ssh2');
 
   return new Promise((resolve) => {
     let settled = false;
     let resolvedPath = '';
+    let missing = false;
     const done = (ok: boolean, stage: string, detail: string) => {
       if (settled) return;
       settled = true;
       try { conn.end(); } catch { /* already closed */ }
       // Hand the resolved path back so the profile can remember it and the
       // form can show it, rather than probing on every call.
-      resolve({ ok, stage, detail, zeltroPath: resolvedPath });
+      resolve({ ok, stage, detail, zeltroPath: resolvedPath, missing });
     };
 
     const built = connectOptionsFor(profile);
@@ -1208,6 +1209,8 @@ ipcMain.handle('test-ssh-profile', async (
           const configured = lines.includes('CONFIGURED');
 
           if (!bin) {
+            // Reachable, just without Zeltro: the app can install it there.
+            missing = true;
             return done(false, 'zeltro',
               t('sys.ssh.zeltroNotFound', { paths: listOr(REMOTE_ZELTRO_CANDIDATES) }));
           }
@@ -2102,6 +2105,164 @@ ipcMain.handle('get-platform-capabilities', async (): Promise<{
   wsl: wslSupported() && readWslHost(wslStateFiles()) !== null
 }));
 
+// --- Installing Zeltro (CLI and Docker) on a host ------------------------------
+//
+// The app puts Zeltro on this computer (Linux or macOS) or on an SSH host
+// itself, so a downloaded package, or a bare server, needs nothing else. The
+// CLI's own platform installer does the work, Docker included; it runs without
+// a terminal, but calls sudo, which nothing here could answer. So when sudo
+// needs a password, the person types it once in the app, and it's used for a
+// short-lived passwordless-sudo grant (/etc/sudoers.d/zeltro-install-<user>)
+// that is removed as soon as install and configure are done, and removes
+// itself after two hours whatever happens. The password is only ever written
+// to sudo's stdin: never logged, stored or put on a command line.
+// (Windows has its own path: the WSL setup, which installs the same way.)
+const CLI_INSTALLER_BASE = 'https://raw.githubusercontent.com/CaneBayComputers/zeltro-cli/master';
+const CLI_INSTALLERS: Record<string, string> = {
+  ubuntu: 'install-ubuntu.sh', fedora: 'install-fedora.sh', arch: 'install-arch.sh', mac: 'install-mac.sh'
+};
+
+const DETECT_PLATFORM_SCRIPT = [
+  'if [ "$(uname -s)" = Darwin ]; then echo PLATFORM=mac; exit 0; fi',
+  '. /etc/os-release 2>/dev/null',
+  'for id in $ID $ID_LIKE; do case "$id" in',
+  '  ubuntu|debian) echo PLATFORM=ubuntu; exit 0 ;;',
+  '  fedora|rhel|centos|rocky|almalinux) echo PLATFORM=fedora; exit 0 ;;',
+  '  arch|manjaro|endeavouros|garuda) echo PLATFORM=arch; exit 0 ;;',
+  'esac; done',
+  'echo "PLATFORM=unsupported:${PRETTY_NAME:-$(uname -s)}"'
+].join('\n');
+
+const SUDO_GRANT_SCRIPT = [
+  'u=$(id -un)',
+  "g=$(cat <<'GRANT'",
+  'n=$(printf %s "$1" | tr -c "A-Za-z0-9_-" _)',
+  'f="/etc/sudoers.d/zeltro-install-$n"',
+  'printf "%s ALL=(ALL) NOPASSWD: ALL\\n" "$1" > "$f" && chmod 440 "$f" || exit 2',
+  'if command -v visudo >/dev/null 2>&1 && ! visudo -cf "$f" >/dev/null 2>&1; then rm -f "$f"; exit 3; fi',
+  `nohup sh -c 'sleep 7200; rm -f "$0"' "$f" >/dev/null 2>&1 </dev/null &`,
+  'GRANT',
+  ')',
+  `sudo -S -p '' sh -c "$g" _ "$u"`
+].join('\n');
+
+const SUDO_REVOKE_SCRIPT =
+  'n=$(printf %s "$(id -un)" | tr -c "A-Za-z0-9_-" _); sudo -n rm -f "/etc/sudoers.d/zeltro-install-$n"';
+
+const FIND_ZELTRO_SCRIPT = [
+  ...REMOTE_ZELTRO_CANDIDATES.map((c) => `[ -x ${c} ] && { echo BIN=${c}; exit 0; }`),
+  'c=$(command -v zeltro 2>/dev/null) && echo BIN=$c',
+  'true'
+].join('\n');
+
+type HostRun = (script: string, opts?: { input?: string; onData?: (chunk: string) => void }) => Promise<CommandResult>;
+
+function hostRunner(hostId: string): HostRun {
+  if (hostId === 'local') {
+    return (script, opts = {}) => new Promise((resolve) => {
+      const child = spawn('bash', ['-c', script], {
+        cwd: os.homedir(), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, NO_COLOR: '1' }
+      });
+      let stdout = ''; let stderr = '';
+      child.stdout?.on('data', (d: Buffer) => { const s = d.toString(); stdout += s; opts.onData?.(s); });
+      child.stderr?.on('data', (d: Buffer) => { const s = d.toString(); stderr += s; opts.onData?.(s); });
+      child.on('close', (code) => resolve({ code: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() }));
+      child.on('error', (e) => resolve({ code: 1, stdout: '', stderr: e.message }));
+      child.stdin?.end(opts.input ?? '');
+    });
+  }
+  const exec = executorFor(hostId) as any;
+  if (typeof exec.execRawStream === 'function') {
+    return (script, opts = {}) => exec.execRawStream(script, opts.onData || (() => { /* quiet */ }), opts.input);
+  }
+  return async () => ({ code: 1, stdout: '', stderr: t('sys.ssh.unknownHost', { host: hostId }) });
+}
+
+interface HostSetupOptions { password?: string; gitName?: string; gitEmail?: string; projectsDir?: string; }
+interface HostSetupResult {
+  ok: boolean;
+  reason?: 'password' | 'wrongPassword' | 'unsupported' | 'install' | 'configure';
+  detail?: string;
+}
+
+async function hostSetup(hostId: string, opts: HostSetupOptions, onData: (chunk: string) => void): Promise<HostSetupResult> {
+  const run = hostRunner(hostId);
+  const line = (text: string) => onData(`\n${text}\n`);
+
+  const detected = (await run(DETECT_PLATFORM_SCRIPT)).stdout.match(/PLATFORM=(.*)/)?.[1]?.trim() || 'unsupported:';
+  const installer = CLI_INSTALLERS[detected];
+  if (!installer) {
+    return { ok: false, reason: 'unsupported', detail: t('sys.hostSetup.unsupported', { os: detected.replace(/^unsupported:/, '') || '?' }) };
+  }
+
+  let granted = false;
+  if ((await run('sudo -n true')).code !== 0) {
+    if (!opts.password) return { ok: false, reason: 'password' };
+    const grant = await run(SUDO_GRANT_SCRIPT, { input: `${opts.password}\n` });
+    if (grant.code !== 0 || (await run('sudo -n true')).code !== 0) {
+      return grant.code === 1
+        ? { ok: false, reason: 'wrongPassword' }
+        : { ok: false, reason: 'install', detail: t('sys.hostSetup.sudoFailed', { code: grant.code }) };
+    }
+    granted = true;
+  }
+
+  try {
+    let bin = (await run(FIND_ZELTRO_SCRIPT)).stdout.match(/BIN=(.*)/)?.[1]?.trim() || '';
+    if (!bin) {
+      line(t('sys.hostSetup.installing'));
+      const installed = await run([
+        'set -e', 'cd ~',
+        `curl -fsSL ${CLI_INSTALLER_BASE}/${installer} -o /tmp/zeltro-install.sh`,
+        'bash /tmp/zeltro-install.sh < /dev/null'
+      ].join('\n'), { onData });
+      // Judged by looking, as the WSL setup does, not by the installer's words.
+      bin = (await run(FIND_ZELTRO_SCRIPT)).stdout.match(/BIN=(.*)/)?.[1]?.trim() || '';
+      if (!bin) {
+        return { ok: false, reason: 'install', detail: t('sys.hostSetup.installFailed', { code: installed.code }) };
+      }
+    }
+
+    const configured = (await run('grep -qs "^PROJECTS_DIR=" /etc/zeltro-cli/.env')).code === 0;
+    if (!configured) {
+      line(t('sys.hostSetup.configuring'));
+      const args = ['configure', '--non-interactive'];
+      if (opts.gitName) args.push('--git-name', opts.gitName);
+      if (opts.gitEmail) args.push('--git-email', opts.gitEmail);
+      if (opts.projectsDir) args.push('--projects-dir', opts.projectsDir);
+      // A fresh login for this one command: the installer has just added the
+      // user to the docker group, which this session doesn't have yet. sudo
+      // -u re-reads the groups (on Linux; macOS's Docker has no such group).
+      const command = `${REMOTE_PATH_PREFIX} NO_COLOR=1 ${shq(bin)} ${args.map(shq).join(' ')}`;
+      const configure = await run(detected === 'mac'
+        ? command
+        : `sudo -n -u "$(id -un)" -H env PATH="$PATH" bash -c ${shq(command)}`, { onData });
+      if (configure.code !== 0 || (await run('grep -qs "^PROJECTS_DIR=" /etc/zeltro-cli/.env')).code !== 0) {
+        return { ok: false, reason: 'configure', detail: t('sys.hostSetup.configureFailed', { code: configure.code }) };
+      }
+    }
+    return { ok: true };
+  } finally {
+    if (granted) await run(SUDO_REVOKE_SCRIPT);
+    // A new connection picks up the docker group, and the path to zeltro.
+    if (hostId !== 'local') executors.delete(hostId);
+  }
+}
+
+ipcMain.handle('host-setup', async (event: IpcMainInvokeEvent, hostId: string, opts: HostSetupOptions = {}) => {
+  const send = (text: string) => { if (!event.sender.isDestroyed()) event.sender.send('host-setup-data', { hostId, text }); };
+  try {
+    return await hostSetup(hostId, opts || {}, send);
+  } catch (error) {
+    return { ok: false, reason: 'install', detail: (error as Error).message };
+  }
+});
+
+// Whether a host's sudo needs a password, so the password field is shown only
+// where it's needed.
+ipcMain.handle('host-sudo-needs-password', async (_event: IpcMainInvokeEvent, hostId: string) =>
+  (await hostRunner(hostId)('sudo -n true')).code !== 0);
+
 // Run `zeltro configure` on a remote host.
 //
 // Offered when the connection test finds Zeltro installed but unconfigured.
@@ -2138,10 +2299,35 @@ ipcMain.handle('configure-ssh-host', async (
 // and leave everything else (docker, git) alone — those genuinely are expected
 // to be on PATH, and silently rewriting them would hide a real misconfiguration.
 function resolveIfZeltro(command: string, args: string[]): { command: string; args: string[] } {
+  if (command === 'docker') return withDockerGroup(command, args);
   if (command !== 'zeltro') return { command, args };
 
   const zeltro = resolveZeltro();
-  return { command: zeltro.command, args: [...zeltro.prefix, ...args] };
+  return withDockerGroup(zeltro.command, [...zeltro.prefix, ...args]);
+}
+
+// Installing Zeltro adds the user to the docker group, but group membership
+// only applies from the next login: until then this app, and everything it
+// starts, can't reach Docker ("permission denied on docker.sock"). Rather than
+// telling people to log out, zeltro and docker run under `sg docker` for as
+// long as that's the case. Read on every call: cheap, and it stops the moment
+// they've logged in again.
+function dockerGroupPending(): boolean {
+  if (process.platform !== 'linux' || typeof process.getgroups !== 'function') return false;
+  try {
+    const line = fs.readFileSync('/etc/group', 'utf8').split('\n').find((l) => l.startsWith('docker:'));
+    if (!line) return false;
+    const [, , gid, members = ''] = line.split(':');
+    if (!members.split(',').map((m) => m.trim()).includes(os.userInfo().username)) return false;
+    return !process.getgroups().includes(Number(gid));
+  } catch {
+    return false;
+  }
+}
+
+function withDockerGroup(command: string, args: string[]): { command: string; args: string[] } {
+  if (!dockerGroupPending() || !resolveBinary('sg')) return { command, args };
+  return { command: 'sg', args: ['docker', '-c', [command, ...args].map(shq).join(' ')] };
 }
 
 // Read a single KEY=value out of Zeltro's config. Returns null when the file is
@@ -4049,8 +4235,8 @@ class LocalExecutor implements Executor {
   execStream(args: string[], onData: (chunk: string) => void, env: CommandEnv = {}): Promise<CommandResult> {
     assertEnvNames(env);
     return new Promise((resolve) => {
-      const zeltro = resolveZeltro();
-      const child = spawn(zeltro.command, [...zeltro.prefix, ...args], {
+      const zeltro = resolveIfZeltro('zeltro', args);
+      const child = spawn(zeltro.command, zeltro.args, {
         cwd: os.homedir(),
         stdio: ['pipe', 'pipe', 'pipe'],
         env: { ...process.env, NO_COLOR: '1', ...env }
@@ -4249,6 +4435,26 @@ class SshExecutor implements Executor {
           resolve({ code: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() });
         });
         stream.end(input);
+      });
+    });
+  }
+
+  /** A raw command, its output streamed as it comes, optionally with stdin. */
+  async execRawStream(command: string, onData: (chunk: string) => void, input?: string): Promise<CommandResult> {
+    let conn;
+    try {
+      conn = await this.connect();
+    } catch (error) {
+      return { code: 1, stdout: '', stderr: `${this.label}: ${(error as Error).message}` };
+    }
+    return new Promise((resolve) => {
+      conn.exec(command, (err: any, stream: any) => {
+        if (err) return resolve({ code: 1, stdout: '', stderr: err.message });
+        let stdout = ''; let stderr = '';
+        stream.on('data', (d: Buffer) => { const t = d.toString(); stdout += t; onData(t); });
+        stream.stderr.on('data', (d: Buffer) => { const t = d.toString(); stderr += t; onData(t); });
+        stream.on('close', (code: number) => resolve({ code: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() }));
+        stream.end(input ?? '');
       });
     });
   }
@@ -5266,8 +5472,8 @@ app.on('before-quit', () => stopWslKeepAlive());
 function runZeltro(args: string[], env: CommandEnv = {}): Promise<CommandResult> {
   assertEnvNames(env);
   return new Promise((resolve) => {
-    const zeltro = resolveZeltro();
-    const child = spawn(zeltro.command, [...zeltro.prefix, ...args], {
+    const zeltro = resolveIfZeltro('zeltro', args);
+    const child = spawn(zeltro.command, zeltro.args, {
       cwd: os.homedir(),
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, NO_COLOR: '1', ...env }

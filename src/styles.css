@@ -3424,6 +3424,8 @@ body { overflow: hidden; }
 .sandbox-status { margin: 0 0 0.9rem; padding: 0.6rem 0.8rem; border: 1px solid var(--border-subtle); border-radius: 8px;
     font-size: 0.92rem; color: var(--text-primary); }
 .sandbox-status.used-up { border-color: var(--neon-orange); }
+.ssh-install-log { margin: 0.6rem 0 0; max-height: 220px; overflow: auto; padding: 0.6rem; border-radius: 6px;
+    background: rgba(0, 0, 0, 0.35); color: var(--text-secondary); font-size: 0.78rem; white-space: pre-wrap; word-break: break-word; }
 .buy-waiting { color: var(--text-secondary); font-size: 0.92rem; margin: 0 0 0.9rem; display: flex; align-items: center; gap: 0.5rem; }
 .spinner-inline { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent;
     border-radius: 50%; display: inline-block; animation: spin 0.8s linear infinite; }

@@ -2085,6 +2085,38 @@ async function run() {
         JSON.stringify(credit.status));
     }
 
+    // A reachable SSH host without Zeltro offers to install it, and the sudo
+    // password is asked for in the app, returned once, and not kept.
+    {
+      const ui = await win.evaluate(async () => {
+        const saved = JSON.parse(JSON.stringify(sshProfiles));
+        sshProfiles.splice(0, sshProfiles.length, { id: 'host-install-test', label: 'Bare box', host: 'bare.test', port: 22, user: 'me', keyPath: '' });
+        sshTestResults['host-install-test'] = { ok: false, stage: 'zeltro', detail: 'not found', missing: true };
+        renderSshProfiles();
+        const button = !!document.querySelector('[data-testid="ssh-install-0"]');
+        const pending = askSudoPassword('Bare box', false);
+        const shown = document.getElementById('sudo-password-modal').classList.contains('show');
+        const prompt = document.getElementById('sudo-password-text').textContent;
+        document.getElementById('sudo-password-input').value = 'hunter2';
+        document.getElementById('sudo-password-ok').click();
+        const typed = await pending;
+        const cleared = document.getElementById('sudo-password-input').value === ''
+          && !document.getElementById('sudo-password-modal').classList.contains('show');
+        const cancelled = askSudoPassword('Bare box', true);
+        const wrongText = document.getElementById('sudo-password-text').textContent;
+        document.getElementById('sudo-password-cancel').click();
+        const none = await cancelled;
+        delete sshTestResults['host-install-test'];
+        sshProfiles.splice(0, sshProfiles.length, ...saved);
+        renderSshProfiles();
+        return { button, shown, prompt, typed, cleared, none, wrongText };
+      });
+      check('a reachable SSH host without Zeltro offers to install it there', ui.button);
+      check('…asking for its sudo password in the app, and handing it back once without keeping it',
+        ui.shown && /Bare box/.test(ui.prompt) && ui.typed === 'hunter2' && ui.cleared, JSON.stringify(ui));
+      check('…a wrong password says so, and cancelling gives nothing', ui.none === null && /didn't work/.test(ui.wrongText), ui.wrongText);
+    }
+
     // --- Clone modal (mode selector added during the CLI re-sync) -------
     console.log('\nclone');
     await win.click(t('clone-project'));
@@ -4566,6 +4598,28 @@ async function run() {
       check('…and adds the signed Zeltro repo for apt and dnf, so system updates update it',
         /packages\.zeltro\.ai\/apt stable main/.test(post) && /baseurl=https:\/\/packages\.zeltro\.ai\/rpm/.test(post)
           && /gpgcheck=1/.test(post) && /BEGIN PGP PUBLIC KEY BLOCK/.test(post));
+    }
+
+    // The package no longer installs the CLI itself: the CLI's installer runs
+    // apt/dnf, whose lock the package manager holds, so it failed on Ubuntu and
+    // hung on Fedora. The app installs the CLI and Docker on first run instead.
+    {
+      const post = fsMod.readFileSync(pathMod.join(ROOT, 'packaging/after-install.sh'), 'utf8');
+      check('the Linux post-install no longer runs the CLI installer inside the package manager',
+        !/install-(ubuntu|fedora|arch)\.sh/.test(post) && !/\|\s*bash/.test(post), '');
+      const handler = (name) => app.evaluate(async ({ ipcMain }, n) => typeof ipcMain._invokeHandlers.get(n) === 'function', name);
+      check('the app has its own installer for this computer and SSH hosts',
+        await handler('host-setup') && await handler('host-sudo-needs-password'));
+      // On a machine that already has Zeltro, configured, setup is a no-op.
+      const setup = await app.evaluate(async ({ ipcMain }) => {
+        const sent = [];
+        const res = await ipcMain._invokeHandlers.get('host-setup')(
+          { sender: { isDestroyed: () => false, send: (ch, p) => sent.push(p) } }, 'local', {});
+        return { res, sent: sent.length };
+      });
+      const needsPw = await app.evaluate(async ({ ipcMain }) => ipcMain._invokeHandlers.get('host-sudo-needs-password')({}, 'local'));
+      check('…which leaves an installed, configured computer as it is',
+        setup.res.ok === true || (setup.res.reason === 'password' && needsPw === true), JSON.stringify(setup));
     }
 
     // A target's `depends` REPLACES electron-builder's defaults, so each must

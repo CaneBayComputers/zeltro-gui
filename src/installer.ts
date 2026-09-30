@@ -418,8 +418,8 @@ async function startInstallation(): Promise<void> {
             backBtn.style.display = 'none';
         }
         
-        // The deb/mac installer should have already installed Zeltro CLI globally
-        // Run configuration (now includes service startup)
+        // Installs the Zeltro CLI (and Docker) first if they're missing, then
+        // configures: a downloaded package brings only the app.
         updateProgress(10, tr('setup.progress.configuring'));
         await runZeltroConfig();
         
@@ -439,6 +439,9 @@ async function startInstallation(): Promise<void> {
         if (logOutput) {
             logOutput.textContent += `\n\nERROR: ${(error as Error).message}`;
         }
+        // Back to the form, to fix a password or try again.
+        const backBtn = document.getElementById('back-btn') as HTMLButtonElement | null;
+        if (backBtn) backBtn.style.display = '';
     }
 }
 
@@ -557,39 +560,24 @@ async function runZeltroConfig(): Promise<void> {
         try {
             const { ipcRenderer } = require('electron');
             
-            // Step 1: Ensure sudo is authenticated using timeout approach
-            updateProgress(15, tr('setup.progress.authenticating'));
-            const sudoCheck = await ipcRenderer.invoke('execute-command', 'sudo', ['-n', 'true']);
-            
-            if (sudoCheck.code !== 0) {
-                // Need to authenticate - this will prompt for password
-                updateProgress(15, tr('setup.progress.authRequired'));
-                const sudoAuth = await ipcRenderer.invoke('execute-command', 'sudo', ['-v']);
-                
-                if (sudoAuth.code !== 0) {
-                    throw new Error(tr('setup.errors.authFailed'));
-                }
-            }
-            
-            // Step 2: Collect configuration from form
             const gitName = (document.getElementById('git-name') as HTMLInputElement)?.value || '';
             const gitEmail = (document.getElementById('git-email') as HTMLInputElement)?.value || '';
             const projectsDir = (document.getElementById('projects-dir') as HTMLInputElement)?.value || '';
+            const passwordInput = document.getElementById('sudo-password') as HTMLInputElement | null;
+            const password = passwordInput?.value || '';
 
-            // Step 3: Build config arguments.
-            // `zeltro configure` no longer asks about AWS or GitHub, and its
-            // parser silently swallows unknown flags — so anything stale here
-            // fails invisibly rather than loudly. Only these three are real.
-            // --non-interactive guarantees it never blocks on a prompt; the VPC
-            // subnet is chosen automatically.
-            const configArgs: string[] = ['configure', '--non-interactive', '--json-output'];
-            if (gitName) configArgs.push('--git-name', gitName);
-            if (gitEmail) configArgs.push('--git-email', gitEmail);
-            if (projectsDir) configArgs.push('--projects-dir', projectsDir);
-
-            // Step 4: Run zeltro configure (now includes service startup)
+            // The installer and `zeltro configure` both need sudo. There's no
+            // terminal here to answer its prompt, so the main process uses the
+            // password from the form for a short-lived grant (see hostSetup).
             updateProgress(20, tr('setup.progress.configuringAndStarting'));
-            console.log('Running zeltro configure with args:', configArgs);
+            const log = document.getElementById('installation-log') as HTMLElement | null;
+            if (log) { log.textContent = ''; log.style.display = 'block'; }
+            const onData = (_event: any, payload: { hostId: string; text: string }) => {
+                if (payload.hostId !== 'local' || !log) return;
+                log.textContent += payload.text.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+                log.scrollTop = log.scrollHeight;
+            };
+            ipcRenderer.on('host-setup-data', onData);
             
             // Start Docker progress monitoring immediately since configure now starts services
             const progressInterval = setInterval(async () => {
@@ -613,18 +601,24 @@ async function runZeltroConfig(): Promise<void> {
                 }
             }, 2000);
             
-            const result: StreamCommandResult = await ipcRenderer.invoke('execute-command-stream', 'zeltro', configArgs);
-            
-            // Clear progress monitoring
-            clearInterval(progressInterval);
-            
-            console.log('Config finished with result:', result);
-            
-            if (result.code === 0) {
+            let result: { ok: boolean; reason?: string; detail?: string };
+            try {
+                result = await ipcRenderer.invoke('host-setup', 'local', { password, gitName, gitEmail, projectsDir });
+            } finally {
+                clearInterval(progressInterval);
+                ipcRenderer.removeListener('host-setup-data', onData);
+                if (passwordInput) passwordInput.value = '';
+            }
+
+            if (result.ok) {
                 updateProgress(95, tr('setup.progress.configured'));
                 resolve();
+            } else if (result.reason === 'password' || result.reason === 'wrongPassword') {
+                const group = document.getElementById('sudo-password-group');
+                if (group) group.style.display = '';
+                throw new Error(tr(result.reason === 'password' ? 'setup.errors.passwordNeeded' : 'setup.errors.wrongPassword'));
             } else {
-                throw new Error(tr('setup.errors.configFailed', { code: result.code, detail: result.stderr }));
+                throw new Error(result.detail || tr('setup.errors.configFailed', { code: 1, detail: '' }));
             }
             
         } catch (error) {
@@ -648,6 +642,14 @@ function openDashboard(): void {
 }
 
 async function loadConfiguration(): Promise<void> {
+    // The password field only where sudo needs one.
+    try {
+        const { ipcRenderer } = require('electron');
+        const needs = await ipcRenderer.invoke('host-sudo-needs-password', 'local');
+        const group = document.getElementById('sudo-password-group');
+        if (group) group.style.display = needs ? '' : 'none';
+    } catch { /* shown by default */ }
+
     // Pre-fill Git configuration
     console.log('🔄 Loading configuration - pre-filling Git settings...');
     console.log('🔍 Current step:', currentStep);

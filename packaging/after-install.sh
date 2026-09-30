@@ -10,7 +10,7 @@
 #    on current Ubuntu without it) and /usr/bin had no command.
 # 2. The Zeltro package repository (deb and rpm), so the app is updated with
 #    the system's own updates. Added only when missing, never overwritten.
-# 3. Zeltro CLI, if it is missing.
+# 3. Nothing for the Zeltro CLI: the app installs it on first run (see below).
 
 # --- 1. electron-builder's defaults --------------------------------------------
 if type update-alternatives >/dev/null 2>&1; then
@@ -95,50 +95,9 @@ REPO
 fi
 
 # --- 3. Zeltro CLI -----------------------------------------------------------------
-# The GUI is a front end for Zeltro CLI and is useless without it, so a package
-# install has to do what the shell installers do: put the CLI in place first if
-# it is missing.
-install_cli() {
-CLI_INSTALLERS="https://raw.githubusercontent.com/CaneBayComputers/zeltro-cli/master"
-
-# Do NOT rely on `command -v` alone. Debian policy runs maintainer scripts with
-# a PATH that excludes /usr/local/bin — which is exactly where the CLI installs —
-# so the probe reports "missing" on a machine that has it, and the package then
-# tells the user to install something they already have.
-if command -v zeltro >/dev/null 2>&1 \
-   || [ -x /usr/local/bin/zeltro ] \
-   || [ -x /usr/bin/zeltro ] \
-   || [ -x /opt/zeltro-cli/src/zeltro ]; then
-    return 0
-fi
-
-echo "Zeltro CLI not found — installing it (the GUI requires it)."
-
-# Pick the installer matching this machine rather than guessing from the package
-# format: a .deb can be installed on a machine whose package manager is not apt.
-if   command -v apt-get >/dev/null 2>&1; then SCRIPT=install-ubuntu.sh
-elif command -v dnf     >/dev/null 2>&1; then SCRIPT=install-fedora.sh
-elif command -v pacman  >/dev/null 2>&1; then SCRIPT=install-arch.sh
-else
-    echo "Could not identify the package manager. Install Zeltro CLI manually:"
-    echo "  https://github.com/CaneBayComputers/zeltro-cli"
-    return 0   # Do not fail the package install over this; the GUI will say so too.
-fi
-
-# The CLI installer needs a real user for sudo and $HOME, not root mid-install.
-# When the package manager runs us as root, defer instead of installing wrong.
-if [ "$(id -u)" = "0" ] && [ -z "${SUDO_USER:-}" ]; then
-    echo "Run this once as your normal user to finish setup:"
-    echo "  curl -fsSL $CLI_INSTALLERS/$SCRIPT | bash"
-    return 0
-fi
-
-RUN_AS="${SUDO_USER:-$(id -un)}"
-sudo -u "$RUN_AS" bash -c "curl -fsSL '$CLI_INSTALLERS/$SCRIPT' | bash" || {
-    echo "Zeltro CLI install did not complete. Run it manually:"
-    echo "  curl -fsSL $CLI_INSTALLERS/$SCRIPT | bash"
-}
-return 0
-}
-install_cli || true
+# Not installed from here any more. The CLI's installer uses apt/dnf/pacman
+# itself, and the package manager running this script holds their lock: on
+# Ubuntu it failed ("Could not get lock /var/lib/dpkg/lock-frontend"), and on
+# Fedora it waited on dnf's lock forever, hanging the install. The app installs
+# the CLI and Docker on its first run instead, asking for the password there.
 exit 0
