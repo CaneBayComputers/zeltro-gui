@@ -1716,17 +1716,36 @@ ipcMain.handle('install-app-update', async () => {
 // (/opt/zeltro-cli) updates through the system's package manager instead and
 // is only reported.
 
+// The installers clone the CLI with sudo, so on WSL and most remote hosts its
+// checkout belongs to root. git then refuses to touch it as the user ("dubious
+// ownership"), and couldn't write a fetch into it anyway: the check used to
+// report "fetch failed" there, so those CLIs were never updated automatically.
+// Now it reads with safe.directory for that one checkout, and asks the remote
+// directly when it can't fetch. That can say "behind", but not by how much.
+// (`zeltro update` itself pulls with sudo when it has to.)
 const CLI_STATUS_SCRIPT = [
   'z=$(command -v zeltro || echo /usr/local/bin/zeltro)',
   'd=$(dirname "$(dirname "$(readlink -f "$z")")")',
   'if [ ! -d "$d/.git" ]; then echo KIND=package; exit 0; fi',
   'echo KIND=git',
-  'git -C "$d" fetch --quiet origin 2>/dev/null || echo FETCH=failed',
-  'echo "LOCAL=$(git -C "$d" rev-parse --short HEAD 2>/dev/null)"',
-  'echo "REMOTE=$(git -C "$d" rev-parse --short @{u} 2>/dev/null)"',
-  'echo "BEHIND=$(git -C "$d" rev-list --count HEAD..@{u} 2>/dev/null)"',
-  'echo "DIRTY=$(git -C "$d" status --porcelain --untracked-files=no 2>/dev/null | head -1 | wc -l)"'
-].join('; ');
+  'g() { git -c safe.directory="$d" -C "$d" "$@"; }',
+  'echo "LOCAL=$(g rev-parse --short HEAD 2>/dev/null)"',
+  'echo "DIRTY=$(g status --porcelain --untracked-files=no 2>/dev/null | head -1 | wc -l)"',
+  'if [ -w "$d/.git" ]; then',
+  '  g fetch --quiet origin 2>/dev/null || echo FETCH=failed',
+  '  echo "REMOTE=$(g rev-parse --short @{u} 2>/dev/null)"',
+  '  echo "BEHIND=$(g rev-list --count HEAD..@{u} 2>/dev/null)"',
+  'else',
+  '  u=$(g rev-parse --abbrev-ref --symbolic-full-name @{u} 2>/dev/null)',
+  '  r=$(g ls-remote origin "refs/heads/${u#*/}" 2>/dev/null | cut -f1)',
+  '  if [ -z "$r" ]; then echo FETCH=failed',
+  '  else',
+  '    echo "REMOTE=$(printf %.7s "$r")"',
+  '    if [ "$r" = "$(g rev-parse HEAD 2>/dev/null)" ] || g merge-base --is-ancestor "$r" HEAD 2>/dev/null; then echo BEHIND=0',
+  '    else echo BEHIND=1; echo BEHIND_UNKNOWN=1; fi',
+  '  fi',
+  'fi'
+].join('\n');
 
 interface CliHostStatus {
   hostId: string;
@@ -1734,6 +1753,8 @@ interface CliHostStatus {
   local: string;
   remote: string;
   behind: number;
+  /** Behind, by a count only a fetch could give. */
+  behindUnknown?: boolean;
   dirty: boolean;
   error?: string;
 }
@@ -1747,7 +1768,7 @@ ipcMain.handle('cli-host-status', async (_event: IpcMainInvokeEvent, hostId: str
   if (field('KIND') === 'package') return { ...base, kind: 'package' };
   if (field('FETCH') === 'failed') return { ...base, kind: 'git', local: field('LOCAL'), error: t('sys.update.fetchFailed') };
   return { ...base, kind: 'git', local: field('LOCAL'), remote: field('REMOTE'),
-    behind: Number(field('BEHIND')) || 0, dirty: field('DIRTY') === '1' };
+    behind: Number(field('BEHIND')) || 0, behindUnknown: field('BEHIND_UNKNOWN') === '1', dirty: field('DIRTY') === '1' };
 });
 
 // `zeltro update` without --full: the pull only. --full re-runs the platform

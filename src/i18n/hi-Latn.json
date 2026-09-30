@@ -294,6 +294,7 @@
   "flow.updates.checking": "Check ho raha hai…",
   "flow.updates.commitsBehind_one": "{count} commit peeche",
   "flow.updates.commitsBehind_other": "{count} commits peeche",
+  "flow.updates.cliBehind": "Ek update uplabdh hai",
   "flow.updates.dirty": "Uncommitted changes hain — update se pehle commit ya stash karein.",
   "flow.updates.noCheckouts": "Update karne ke liye koi Zeltro checkout nahi mila.",
   "flow.updates.restartInstall": "Restart karke install karein",

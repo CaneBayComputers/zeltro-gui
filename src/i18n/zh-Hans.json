@@ -281,6 +281,7 @@
   "flow.updates.behindShort": "{label}（落后 {count} 个）",
   "flow.updates.checking": "正在检查……",
   "flow.updates.commitsBehind_other": "落后 {count} 个提交",
+  "flow.updates.cliBehind": "有可用更新",
   "flow.updates.dirty": "有未提交的更改——请先提交或暂存（stash）再更新。",
   "flow.updates.noCheckouts": "没有找到可更新的 Zeltro 检出副本。",
   "flow.updates.restartInstall": "重启并安装",

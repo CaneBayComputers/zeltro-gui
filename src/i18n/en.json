@@ -294,6 +294,7 @@
   "flow.updates.checking": "Checking…",
   "flow.updates.commitsBehind_one": "{count} commit behind",
   "flow.updates.commitsBehind_other": "{count} commits behind",
+  "flow.updates.cliBehind": "An update is available",
   "flow.updates.dirty": "Uncommitted changes — commit or stash before updating.",
   "flow.updates.noCheckouts": "No Zeltro checkouts found to update.",
   "flow.updates.restartInstall": "Restart and install",

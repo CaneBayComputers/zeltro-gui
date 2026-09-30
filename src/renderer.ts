@@ -8209,7 +8209,7 @@ function renderUpdates(): void {
 
 interface HostCliStatus {
     hostId: string; kind: 'git' | 'package' | 'unknown';
-    local: string; remote: string; behind: number; dirty: boolean; error?: string;
+    local: string; remote: string; behind: number; behindUnknown?: boolean; dirty: boolean; error?: string;
     updating?: boolean;
 }
 
@@ -8243,7 +8243,7 @@ function renderHostCliRow(h: HostCliStatus): string {
     else if (h.kind === 'package')      { state = tr('flow.updates.cliPackage'); cls = 'ok'; }
     else if (h.behind > 0 && h.dirty)   { state = tr('flow.updates.dirty'); cls = 'bad'; }
     else if (h.behind > 0) {
-        state = tr('flow.updates.commitsBehind', { count: h.behind }); cls = 'bad';
+        state = h.behindUnknown ? tr('flow.updates.cliBehind') : tr('flow.updates.commitsBehind', { count: h.behind }); cls = 'bad';
         action = `<button class="btn btn-primary btn-small" data-testid="update-run-host-cli-${escapeHtml(h.hostId)}"
                           onclick="runHostCliUpdate('${escapeHtml(h.hostId)}')">${tr('common.update')}</button>`;
     } else                              { state = tr('flow.updates.upToDate'); cls = 'ok'; }
