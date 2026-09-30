@@ -30,6 +30,9 @@ chown -R root:root '/opt/${sanitizedProductName}' 2>/dev/null || true
 chmod 4755 '/opt/${sanitizedProductName}/chrome-sandbox' || true
 if hash update-mime-database 2>/dev/null; then update-mime-database /usr/share/mime || true; fi
 if hash update-desktop-database 2>/dev/null; then update-desktop-database /usr/share/applications || true; fi
+# The launcher icon. Without a refreshed icon cache, desktops that read the
+# cache show a generic icon (a gear) for Zeltro until something else rebuilds it.
+if hash gtk-update-icon-cache 2>/dev/null; then gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true; fi
 
 # --- 2. The package repository ---------------------------------------------------
 # Which package this is, from how the package manager called us: a deb's
