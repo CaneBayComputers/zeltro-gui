@@ -3971,6 +3971,36 @@ async function run() {
       check('the first-run setup page leads with a language choice',
         setupPage.visible && setupPage.options === i18nMod.LANGUAGES.length && setupPage.value === 'de' && setupPage.lang === 'de',
         JSON.stringify(setupPage));
+      // What it says is today's Zeltro: no PHP-platform copy (Laravel,
+      // WordPress, LAN demos), and no Git step, which lives in Settings now.
+      const setupCopy = await app.evaluate(async ({ BrowserWindow }, { file, shots }) => {
+        const w = new BrowserWindow({ show: false, width: 1100, height: 900,
+          webPreferences: { nodeIntegration: true, contextIsolation: false } });
+        await w.loadFile(file);
+        await new Promise((r) => setTimeout(r, 1000));
+        await w.webContents.executeJavaScript(`window.setUiLanguage ? 0 : 0`);
+        const text = await w.webContents.executeJavaScript(`document.body.innerText`);
+        const gitFields = await w.webContents.executeJavaScript(`!!document.getElementById('git-name') || !!document.getElementById('git-email')`);
+        const shot1 = (await w.webContents.capturePage()).toPNG();
+        await w.webContents.executeJavaScript(`document.querySelectorAll('.installer-step').forEach((s) => s.classList.remove('active')); document.getElementById('step-configuration').classList.add('active')`);
+        await new Promise((r) => setTimeout(r, 300));
+        const configText = await w.webContents.executeJavaScript(`document.getElementById('step-configuration').innerText`);
+        const shot2 = (await w.webContents.capturePage()).toPNG();
+        w.destroy();
+        return { text, configText, gitFields, shot1: shot1.toString('base64'), shot2: shot2.toString('base64') };
+      }, { file: pathL.join(ROOTL, 'src/installer.html') });
+      fsL.writeFileSync(pathL.join(require('./helpers').DEBUG_DIR, '40-setup-welcome.png'), Buffer.from(setupCopy.shot1, 'base64'));
+      fsL.writeFileSync(pathL.join(require('./helpers').DEBUG_DIR, '41-setup-config.png'), Buffer.from(setupCopy.shot2, 'base64'));
+      const stale = /PHP|Laravel|WordPress|WP-CLI|Composer|Artisan|Boss|LAN/;
+      check('the setup page describes today\'s Zeltro, with no PHP-platform copy', !stale.test(setupCopy.text + setupCopy.configText),
+        (setupCopy.text + setupCopy.configText).match(stale)?.[0] || '');
+      check('…and no Git step: Git lives in Settings', !setupCopy.gitFields && !/Git (name|Configuration)/i.test(setupCopy.configText.split('Settings')[0]));
+      const catalogues = fsL.readdirSync(pathL.join(ROOTL, 'src/i18n')).filter((f) => f.endsWith('.json'));
+      const staleIn = catalogues.filter((f) => {
+        const cat = JSON.parse(fsL.readFileSync(pathL.join(ROOTL, 'src/i18n', f), 'utf8'));
+        return Object.entries(cat).some(([k, v]) => k.startsWith('setup.') && stale.test(String(v)));
+      });
+      check('…in every language', staleIn.length === 0, staleIn.join(', '));
       check('the OS language is matched to a supported one',
         i18nMod.LANGUAGES.some((l) => l.code === firstRun), firstRun);
       check('OS locales map sensibly',
