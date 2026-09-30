@@ -281,6 +281,7 @@
   "flow.updates.behindShort": "{label}（{count} 件遅れ）",
   "flow.updates.checking": "確認しています…",
   "flow.updates.commitsBehind_other": "{count} コミット遅れています",
+  "flow.updates.cliBehind": "アップデートがあります",
   "flow.updates.dirty": "未コミットの変更があります — 更新する前にコミットまたはスタッシュしてください。",
   "flow.updates.noCheckouts": "更新する Zeltro のチェックアウトが見つかりません。",
   "flow.updates.restartInstall": "再起動してインストール",
@@ -888,5 +889,12 @@
   "license.buy.review": "キーを発行する前に、お支払いの簡単な確認が必要です。メールでご連絡するか、canebaycomputers@gmail.com までお問い合わせください。",
   "license.pending.text": "注文 {order}（{business}）の支払いを待っています。支払いが完了すると Zeltro がライセンスを有効にします。",
   "license.pending.check": "キーを確認",
-  "license.pending.notYet": "この注文の支払いはまだありません。"
+  "license.pending.notYet": "この注文の支払いはまだありません。",
+  "sandbox.ready": "最初のアプリ作りは無料です。Zeltro が無料のスタータークレジットを用意したので、すぐに AI で作成できます。キーも登録も不要です。",
+  "sandbox.settingUp": "無料のスタータークレジットを準備しています…",
+  "sandbox.remaining": "無料のスタータークレジットを使用中です（残り {amount}）。自分の AI を使うには、下で AI を選んでください。",
+  "sandbox.inUse": "無料のスタータークレジットを使用中です。自分の AI を使うには、下で AI を選んでください。",
+  "sandbox.usedUp": "無料のスタータークレジットを使い切りました。自分の AI で作成を続けましょう。すでに契約しているプラン、API キー、または Ollama の無料ローカルモデルが使えます。",
+  "sandbox.chooseAi": "AI を選ぶ",
+  "sandbox.label": "無料スタータークレジット"
 }

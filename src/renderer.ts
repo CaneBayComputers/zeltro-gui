@@ -3937,6 +3937,8 @@ async function startWslSetup(): Promise<void> {
         wslPhase = 'done';
         wslMessage = tr('wsl.setup.done');
         await loadProjects();
+        // There's a CLI to claim the starter credit with now.
+        void maybeClaimSandbox();
     } else if (result.reboot) {
         wslPhase = 'reboot';
         wslMessage = tr('wsl.setup.rebootBody');
@@ -4270,6 +4272,53 @@ async function renderAiProfileList(): Promise<void> {
         }).join('');
     }
     showAiProfileList();
+    void renderSandboxStatus();
+}
+
+// --- The free starter credit -------------------------------------------------
+//
+// A fresh install with no AI chosen builds on a small complimentary credit from
+// the license server (`zeltro sandbox`). The app claims it at first launch, in
+// the background, so the credit's agent is installed before the first Create;
+// `zeltro create` would claim it by itself anyway. Choosing any AI takes over.
+
+function chooseAiButton(problem: ProfileProblem): string {
+    return problem.settings
+        ? ` <button class="btn btn-secondary btn-small" data-testid="choose-ai"
+                onclick="closeAllModals(); showSettings('ai')">${tr('sandbox.chooseAi')}</button>`
+        : '';
+}
+
+// This computer's host: `local`, or on Windows the WSL distro ("This PC").
+function thisComputerHost(): string | null {
+    if (dashboardHosts.some((h) => h.id === 'local')) return 'local';
+    if (dashboardHosts.some((h) => h.id === WSL_HOST)) return WSL_HOST;
+    return null;
+}
+
+async function renderSandboxStatus(): Promise<void> {
+    const el = document.getElementById('ai-sandbox-status');
+    const host = thisComputerHost();
+    if (!el) return;
+    if (!host) { el.style.display = 'none'; return; }
+    const caps = await aiCapsFor(host, true);
+    const credit = caps.agent ? null : caps.sandbox;
+    if (!credit || !credit.claimed) { el.style.display = 'none'; return; }
+    el.textContent = credit.usedUp ? tr('sandbox.usedUp')
+        : credit.remainingUsd !== null ? tr('sandbox.remaining', { amount: `$${credit.remainingUsd.toFixed(2)}` })
+        : tr('sandbox.inUse');
+    el.className = `sandbox-status${credit.usedUp ? ' used-up' : ''}`;
+    el.style.display = '';
+}
+
+async function maybeClaimSandbox(): Promise<void> {
+    const host = thisComputerHost();
+    if (!host) return;
+    const caps = await aiCapsFor(host, true);
+    if (caps.agent || !caps.sandbox || caps.sandbox.claimed) return;
+    const claim = await ipcRenderer.invoke('sandbox-claim', host);
+    hostAiCaps.delete(host);
+    if (claim?.ok && claim.isNew) showNotification(tr('sandbox.ready'), 'success', 9000);
 }
 
 function showAiProfileList(): void {
@@ -4741,6 +4790,8 @@ interface ClassifyCandidate {
 interface Classification {
     status: 'success' | 'error';
     message?: string;
+    /** The CLI's error code, e.g. ai_agent_unavailable when the starter credit is spent. */
+    error?: string;
     project_name: string | null;
     recommended: 'app' | 'framework';
     customization_requested: boolean;
@@ -4833,13 +4884,21 @@ async function setCreateProfile(profileId: string): Promise<void> {
 async function checkCreateReady(): Promise<void> {
     const warning = document.getElementById('create-no-agent');
     const classifyBtn = document.getElementById('create-classify-btn') as HTMLButtonElement;
+    // Claiming the starter credit installs its agent, which can take a minute:
+    // say so rather than leaving a dead button.
+    const cached = hostAiCaps.get(createHost);
+    if (createProfileId === HOST_DEFAULT_PROFILE && cached && !cached.agent && cached.sandbox
+            && !cached.sandbox.claimed && !cached.sandbox.usedUp) {
+        if (warning) { warning.textContent = tr('sandbox.settingUp'); warning.style.display = 'block'; }
+        if (classifyBtn) classifyBtn.disabled = true;
+    }
     const problem = await profileProblem(createProfileId, createHost);
 
     if (warning) {
         warning.innerHTML = escapeHtml(problem.message) + (problem.install
             ? ` <button class="btn btn-secondary btn-small" data-testid="create-install"
                     onclick="installForCreate('${escapeHtml(problem.install)}')">${tr('panel.createAi.installThere')}</button>`
-            : '');
+            : '') + chooseAiButton(problem);
         warning.style.display = problem.message ? 'block' : 'none';
     }
     if (classifyBtn) classifyBtn.disabled = !!problem.message;
@@ -4905,6 +4964,12 @@ async function handleClassifyIdea(): Promise<void> {
     if (result.status !== 'success' || result.candidates.length === 0) {
         setCreateStage('idea');
         showFieldError('create-idea', result.message || tr('panel.createAi.classifyFailed'));
+        // Most likely the starter credit just ran out: look again, so the
+        // panel offers choosing an AI instead of a retry that can't work.
+        if (result.error === 'ai_agent_unavailable') {
+            hostAiCaps.delete(createHost);
+            await checkCreateReady();
+        }
         return;
     }
 
@@ -6414,6 +6479,8 @@ interface HostAiCaps {
     gui?: boolean;
     /** Agents whose own hooks report turn-done and needs-input. */
     guiEventAgents?: string[];
+    /** The starter credit, when no agent is chosen and the CLI has one. */
+    sandbox?: { claimed: boolean; inUse: boolean; usedUp: boolean; creditUsd: number | null; remainingUsd: number | null } | null;
 }
 const hostAiCaps = new Map<string, HostAiCaps>();
 
@@ -6428,7 +6495,7 @@ async function aiCapsFor(hostId: string, fresh = false): Promise<HostAiCaps> {
 // Can this profile run on this host? An empty message means yes; anything else
 // is the sentence to show instead of starting a session. `install` names an
 // agent that is only missing, which the chooser can offer to put there.
-interface ProfileProblem { message: string; install?: string; }
+interface ProfileProblem { message: string; install?: string; /** Offer Settings → AI. */ settings?: boolean; }
 
 async function profileProblem(profileId: string, hostId: string): Promise<ProfileProblem> {
     const hostLabel = dashboardHosts.find((h) => h.id === hostId)?.label || hostId;
@@ -6436,7 +6503,17 @@ async function profileProblem(profileId: string, hostId: string): Promise<Profil
 
     if (profileId === HOST_DEFAULT_PROFILE) {
         if (caps.agent) return { message: '' };
-        return { message: hostId === 'local'
+        // No AI chosen: the free starter credit covers it, claimed here if the
+        // first launch didn't already. Any failure falls back to choosing one.
+        const credit = caps.sandbox;
+        if (credit) {
+            if (credit.usedUp) return { message: tr('sandbox.usedUp'), settings: true };
+            if (credit.claimed) return { message: '' };
+            const claim = await ipcRenderer.invoke('sandbox-claim', hostId);
+            hostAiCaps.delete(hostId);
+            if (claim?.ok) return { message: '' };
+        }
+        return { settings: true, message: hostId === 'local'
             ? tr('flow.profiles.noAgentHere')
             : tr('flow.profiles.noAgentOnHost', { host: hostLabel }) };
     }
@@ -6493,7 +6570,8 @@ async function showProfileChooser(projectName: string, host: string): Promise<vo
 
     // What Host default means here depends on the host, so say it.
     const caps = await aiCapsFor(host);
-    renderProfileChooser(caps.agent ? (AI_AGENT_NAMES[caps.agent] || caps.agent) : '');
+    renderProfileChooser(caps.agent ? (AI_AGENT_NAMES[caps.agent] || caps.agent)
+        : caps.sandbox?.claimed && !caps.sandbox.usedUp ? tr('sandbox.label') : '');
     showModal('profile-chooser-modal');
     (document.getElementById('profile-chooser-open') as HTMLButtonElement | null)?.focus();
 }
@@ -6538,7 +6616,7 @@ async function confirmProfileChoice(): Promise<void> {
             warning.innerHTML = escapeHtml(problem.message) + (problem.install
                 ? ` <button class="btn btn-secondary btn-small" data-testid="profile-install"
                         onclick="installFromChooser('${escapeHtml(problem.install)}')">${tr('flow.chooser.installThere')}</button>`
-                : '');
+                : '') + chooseAiButton(problem);
             warning.style.display = 'block';
         }
         return;
@@ -8131,7 +8209,7 @@ function renderUpdates(): void {
 
 interface HostCliStatus {
     hostId: string; kind: 'git' | 'package' | 'unknown';
-    local: string; remote: string; behind: number; dirty: boolean; error?: string;
+    local: string; remote: string; behind: number; behindUnknown?: boolean; dirty: boolean; error?: string;
     updating?: boolean;
 }
 
@@ -8165,7 +8243,7 @@ function renderHostCliRow(h: HostCliStatus): string {
     else if (h.kind === 'package')      { state = tr('flow.updates.cliPackage'); cls = 'ok'; }
     else if (h.behind > 0 && h.dirty)   { state = tr('flow.updates.dirty'); cls = 'bad'; }
     else if (h.behind > 0) {
-        state = tr('flow.updates.commitsBehind', { count: h.behind }); cls = 'bad';
+        state = h.behindUnknown ? tr('flow.updates.cliBehind') : tr('flow.updates.commitsBehind', { count: h.behind }); cls = 'bad';
         action = `<button class="btn btn-primary btn-small" data-testid="update-run-host-cli-${escapeHtml(h.hostId)}"
                           onclick="runHostCliUpdate('${escapeHtml(h.hostId)}')">${tr('common.update')}</button>`;
     } else                              { state = tr('flow.updates.upToDate'); cls = 'ok'; }
@@ -8824,6 +8902,8 @@ function afterTermsAccepted(): void {
         });
     }
     void maybeShowLicenseNag();
+    // Soon, but after the window has settled: it may install an agent.
+    setTimeout(() => { void maybeClaimSandbox(); }, 5000);
     // After the dashboard has its hosts; nothing on screen waits for it.
     setTimeout(() => { void autoUpdateHostClis(); }, 20000);
 }

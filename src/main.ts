@@ -952,10 +952,57 @@ app.on('before-quit', () => { for (const cleanup of [...liveKeyFiles]) void clea
 // session is only given ZELTRO_GUI_SESSION where something will read it.
 const hostGuiActions = new Map<string, boolean>();
 
+// The complimentary starter credit (`zeltro sandbox`). A fresh install with no
+// AI chosen builds on it, so it matters only while a host's agent is empty.
+// null means this host's CLI has no such thing, or its answer can't be read.
+interface SandboxState {
+  claimed: boolean; inUse: boolean; usedUp: boolean;
+  creditUsd: number | null; remainingUsd: number | null;
+}
+
+async function sandboxStatus(hostId: string): Promise<SandboxState | null> {
+  const result = await executorFor(hostId).exec(['sandbox', 'status', '--json-output']);
+  try {
+    const parsed = JSON.parse(result.stdout || '');
+    if (typeof parsed.claimed !== 'boolean') return null;
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    return { claimed: parsed.claimed, inUse: parsed.in_use === true, usedUp: parsed.used_up === true,
+      creditUsd: num(parsed.credit_usd), remainingUsd: num(parsed.remaining_usd) };
+  } catch {
+    return null;
+  }
+}
+
+// One claim per host at a time: the first launch and a Create opened straight
+// away would otherwise both install the credit's agent.
+const sandboxClaims = new Map<string, Promise<{ ok: boolean; error?: string; isNew?: boolean }>>();
+
+function claimSandbox(hostId: string): Promise<{ ok: boolean; error?: string; isNew?: boolean }> {
+  let pending = sandboxClaims.get(hostId);
+  if (!pending) {
+    pending = (async () => {
+      if (hostId === WSL_HOST_ID) await readWindowsHardwareId();
+      const result = await executorFor(hostId).exec(['sandbox', 'claim', '--json-output']);
+      try {
+        const parsed = JSON.parse(result.stdout || '');
+        if (parsed.status === 'success') return { ok: true, isNew: parsed.new === true };
+        return { ok: false, error: String(parsed.error || 'unknown') };
+      } catch {
+        return { ok: false, error: result.code === 0 ? 'unknown' : 'unsupported' };
+      }
+    })().finally(() => sandboxClaims.delete(hostId));
+    sandboxClaims.set(hostId, pending);
+  }
+  return pending;
+}
+
+ipcMain.handle('sandbox-claim', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => claimSandbox(hostId));
+ipcMain.handle('sandbox-claiming', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => sandboxClaims.has(hostId));
+
 ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => {
   const result = await executorFor(hostId).exec(['ai-set', '--json-output']);
   const fallback = { overrides: false, installed: null as string[] | null, agent: '', bus: false,
-    gui: false, guiEventAgents: [] as string[] };
+    gui: false, guiEventAgents: [] as string[], sandbox: null as SandboxState | null };
   if (result.code !== 0) return fallback;
   try {
     const parsed = JSON.parse(result.stdout);
@@ -969,7 +1016,8 @@ ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string 
       gui,
       // The agents whose own hooks report turn-done and needs-input. For the
       // rest, the app watches the terminal instead.
-      guiEventAgents: Array.isArray(parsed.gui_event_agents) ? parsed.gui_event_agents : []
+      guiEventAgents: Array.isArray(parsed.gui_event_agents) ? parsed.gui_event_agents : [],
+      sandbox: parsed.agent ? null : await sandboxStatus(hostId)
     };
   } catch {
     return fallback;
@@ -1668,17 +1716,36 @@ ipcMain.handle('install-app-update', async () => {
 // (/opt/zeltro-cli) updates through the system's package manager instead and
 // is only reported.
 
+// The installers clone the CLI with sudo, so on WSL and most remote hosts its
+// checkout belongs to root. git then refuses to touch it as the user ("dubious
+// ownership"), and couldn't write a fetch into it anyway: the check used to
+// report "fetch failed" there, so those CLIs were never updated automatically.
+// Now it reads with safe.directory for that one checkout, and asks the remote
+// directly when it can't fetch. That can say "behind", but not by how much.
+// (`zeltro update` itself pulls with sudo when it has to.)
 const CLI_STATUS_SCRIPT = [
   'z=$(command -v zeltro || echo /usr/local/bin/zeltro)',
   'd=$(dirname "$(dirname "$(readlink -f "$z")")")',
   'if [ ! -d "$d/.git" ]; then echo KIND=package; exit 0; fi',
   'echo KIND=git',
-  'git -C "$d" fetch --quiet origin 2>/dev/null || echo FETCH=failed',
-  'echo "LOCAL=$(git -C "$d" rev-parse --short HEAD 2>/dev/null)"',
-  'echo "REMOTE=$(git -C "$d" rev-parse --short @{u} 2>/dev/null)"',
-  'echo "BEHIND=$(git -C "$d" rev-list --count HEAD..@{u} 2>/dev/null)"',
-  'echo "DIRTY=$(git -C "$d" status --porcelain --untracked-files=no 2>/dev/null | head -1 | wc -l)"'
-].join('; ');
+  'g() { git -c safe.directory="$d" -C "$d" "$@"; }',
+  'echo "LOCAL=$(g rev-parse --short HEAD 2>/dev/null)"',
+  'echo "DIRTY=$(g status --porcelain --untracked-files=no 2>/dev/null | head -1 | wc -l)"',
+  'if [ -w "$d/.git" ]; then',
+  '  g fetch --quiet origin 2>/dev/null || echo FETCH=failed',
+  '  echo "REMOTE=$(g rev-parse --short @{u} 2>/dev/null)"',
+  '  echo "BEHIND=$(g rev-list --count HEAD..@{u} 2>/dev/null)"',
+  'else',
+  '  u=$(g rev-parse --abbrev-ref --symbolic-full-name @{u} 2>/dev/null)',
+  '  r=$(g ls-remote origin "refs/heads/${u#*/}" 2>/dev/null | cut -f1)',
+  '  if [ -z "$r" ]; then echo FETCH=failed',
+  '  else',
+  '    echo "REMOTE=$(printf %.7s "$r")"',
+  '    if [ "$r" = "$(g rev-parse HEAD 2>/dev/null)" ] || g merge-base --is-ancestor "$r" HEAD 2>/dev/null; then echo BEHIND=0',
+  '    else echo BEHIND=1; echo BEHIND_UNKNOWN=1; fi',
+  '  fi',
+  'fi'
+].join('\n');
 
 interface CliHostStatus {
   hostId: string;
@@ -1686,6 +1753,8 @@ interface CliHostStatus {
   local: string;
   remote: string;
   behind: number;
+  /** Behind, by a count only a fetch could give. */
+  behindUnknown?: boolean;
   dirty: boolean;
   error?: string;
 }
@@ -1699,7 +1768,7 @@ ipcMain.handle('cli-host-status', async (_event: IpcMainInvokeEvent, hostId: str
   if (field('KIND') === 'package') return { ...base, kind: 'package' };
   if (field('FETCH') === 'failed') return { ...base, kind: 'git', local: field('LOCAL'), error: t('sys.update.fetchFailed') };
   return { ...base, kind: 'git', local: field('LOCAL'), remote: field('REMOTE'),
-    behind: Number(field('BEHIND')) || 0, dirty: field('DIRTY') === '1' };
+    behind: Number(field('BEHIND')) || 0, behindUnknown: field('BEHIND_UNKNOWN') === '1', dirty: field('DIRTY') === '1' };
 });
 
 // `zeltro update` without --full: the pull only. --full re-runs the platform
@@ -3335,6 +3404,8 @@ const classifyOnlyHosts = new Set<string>();
 interface Classification {
   status: 'success' | 'error';
   message?: string;
+  /** The CLI's error code, e.g. ai_agent_unavailable when the starter credit is spent. */
+  error?: string;
   project_name: string | null;
   recommended: 'app' | 'framework';
   customization_requested: boolean;
@@ -3404,7 +3475,7 @@ ipcMain.handle('classify-idea', async (event: IpcMainInvokeEvent, idea: string,
   if (result.code !== 0) {
     try {
       const parsed = JSON.parse(result.stdout || '{}');
-      if (parsed.message) return failure(parsed.message);
+      if (parsed.message) return { ...failure(parsed.message), error: typeof parsed.error === 'string' ? parsed.error : undefined };
     } catch (error) {
       // fall through to the generic message
     }
@@ -4220,6 +4291,42 @@ class SshExecutor implements Executor {
 // The distro is a separate machine as far as the environment goes: variables
 // set here do not cross wsl.exe. Everything a command needs is therefore
 // written into the command itself, exactly as over SSH.
+// The PC's SMBIOS UUID, for the starter credit: the CLI in WSL keys the credit
+// to a hash of it. It can read it through powershell.exe itself, but not with
+// WSL interop off, and its fallback (/etc/machine-id) changes with every distro
+// reinstall. It's the number Linux reads too, so a dual-boot PC shares one
+// credit. Only the CLI's hash of it ever leaves the machine.
+let windowsHardwareId = '';
+let windowsHardwareIdRead: Promise<void> | null = null;
+
+function readWindowsHardwareId(): Promise<void> {
+  if (process.platform !== 'win32') return Promise.resolve();
+  if (!windowsHardwareIdRead) {
+    windowsHardwareIdRead = new Promise((resolve) => {
+      const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        '(Get-CimInstance Win32_ComputerSystemProduct).UUID'], { windowsHide: true });
+      let out = '';
+      const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, 15000);
+      child.stdout?.on('data', (d: Buffer) => { out += d.toString(); });
+      const done = () => {
+        clearTimeout(timer);
+        const id = out.trim().toUpperCase();
+        // Some boards report all zeros or all Fs: shared by every such PC, so no use.
+        if (/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/.test(id)
+            && !/^[0-]+$/.test(id) && !/^[F-]+$/.test(id)) windowsHardwareId = id;
+        resolve();
+      };
+      child.on('close', done);
+      child.on('error', done);
+    });
+  }
+  return windowsHardwareIdRead;
+}
+
+function hardwareIdEnv(env: CommandEnv): CommandEnv {
+  return windowsHardwareId && !('ZELTRO_HARDWARE_ID' in env) ? { ZELTRO_HARDWARE_ID: windowsHardwareId, ...env } : env;
+}
+
 class WslExecutor implements Executor {
   readonly label: string;
   readonly host: WslHostRecord;
@@ -4234,7 +4341,7 @@ class WslExecutor implements Executor {
   }
 
   private zeltroCommand(args: string[], env: CommandEnv = {}): string {
-    return `${REMOTE_PATH_PREFIX} NO_COLOR=1 ${remoteEnvPrefix(env)} ${this.zeltroBin()} ${args.map(shq).join(' ')}`;
+    return `${REMOTE_PATH_PREFIX} NO_COLOR=1 ${remoteEnvPrefix(hardwareIdEnv(env))} ${this.zeltroBin()} ${args.map(shq).join(' ')}`;
   }
 
   /** Run a bash script in the distro. `user` defaults to the distro's Zeltro user. */
@@ -4292,7 +4399,7 @@ class WslExecutor implements Executor {
     const pty = require('node-pty');
     const bin = command === 'zeltro' ? this.zeltroBin() : command;
     const script = `cd ${shq(cwd)} 2>/dev/null || cd ~; export TERM=xterm-256color; `
-      + `${REMOTE_PATH_PREFIX} ${remoteEnvPrefix(env)} exec ${bin} ${args.map(shq).join(' ')}`;
+      + `${REMOTE_PATH_PREFIX} ${remoteEnvPrefix(command === 'zeltro' ? hardwareIdEnv(env) : env)} exec ${bin} ${args.map(shq).join(' ')}`;
     const proc = pty.spawn(wslExe(), wslArgs(this.host.distro, this.host.user, script), {
       name: 'xterm-256color', cols, rows, cwd: os.homedir(), env: { ...process.env }
     });
@@ -4742,6 +4849,7 @@ async function claimInBackground(): Promise<void> {
 }
 
 app.whenReady().then(() => {
+  void readWindowsHardwareId();
   setTimeout(() => { void recheckLicense(); }, 15000);
   setInterval(() => { void recheckLicense(); }, 6 * 60 * 60 * 1000);
   setTimeout(() => { void claimInBackground(); }, 20000);

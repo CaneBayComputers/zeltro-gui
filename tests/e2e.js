@@ -2014,6 +2014,77 @@ async function run() {
       check('…with no price shown anywhere in it', ![empty, good, down].some((r) => /\$\s?\d|US\$|99[.,]99/.test(r.text)));
     }
 
+    // The free starter credit (zeltro-cli `sandbox`). With no AI chosen, the app
+    // claims it in the background at first launch and lets Create go ahead on
+    // it; used up, it points to Settings → AI. The CLI's answers are stubbed:
+    // the installed CLI may not have the command, and a real claim is live.
+    {
+      const credit = await win.evaluate(async () => {
+        const ipc = require('electron').ipcRenderer;
+        const realInvoke = ipc.invoke;
+        const realNotify = window.showNotification;
+        const out = {};
+        let sandbox = null;
+        let claimAnswer = { ok: true, isNew: true };
+        let claims = 0;
+        const notes = [];
+        ipc.invoke = async (channel, ...args) => {
+          if (channel === 'get-ai-caps') return { overrides: true, installed: [], agent: '', gui: true, guiEventAgents: [], sandbox };
+          if (channel === 'sandbox-claim') { claims += 1; if (claimAnswer.ok) sandbox = { ...sandbox, claimed: true, inUse: true }; return claimAnswer; }
+          return realInvoke.call(ipc, channel, ...args);
+        };
+        window.showNotification = (m) => { notes.push(m); return document.createElement('div'); };
+        try {
+          const fresh = { claimed: false, inUse: false, usedUp: false, creditUsd: 1, remainingUsd: 1 };
+
+          sandbox = { ...fresh }; hostAiCaps.clear();
+          await maybeClaimSandbox();
+          out.firstRun = { claims, note: notes[0] || '' };
+
+          sandbox = { ...fresh }; hostAiCaps.clear(); claims = 0;
+          out.createClaims = { problem: await profileProblem(HOST_DEFAULT_PROFILE, 'local'), claims };
+
+          sandbox = { ...fresh, claimed: true, inUse: true }; hostAiCaps.clear(); claims = 0;
+          out.claimed = { problem: await profileProblem(HOST_DEFAULT_PROFILE, 'local'), claims };
+
+          sandbox = { ...fresh }; claimAnswer = { ok: false, error: 'sandbox_disabled' }; hostAiCaps.clear();
+          out.disabled = await profileProblem(HOST_DEFAULT_PROFILE, 'local');
+
+          sandbox = { ...fresh, claimed: true, usedUp: true, remainingUsd: 0 }; hostAiCaps.clear();
+          createProfileId = HOST_DEFAULT_PROFILE; createHost = 'local';
+          await checkCreateReady();
+          const warning = document.getElementById('create-no-agent');
+          out.usedUp = { html: warning.innerHTML, shown: warning.style.display !== 'none',
+            disabled: document.getElementById('create-classify-btn').disabled };
+
+          sandbox = { ...fresh, claimed: true, inUse: true, remainingUsd: 0.73 }; hostAiCaps.clear();
+          await renderSandboxStatus();
+          const status = document.getElementById('ai-sandbox-status');
+          out.status = { text: status.textContent, shown: status.style.display !== 'none' };
+        } finally {
+          ipc.invoke = realInvoke;
+          window.showNotification = realNotify;
+          hostAiCaps.clear();
+          document.getElementById('create-no-agent').style.display = 'none';
+          document.getElementById('ai-sandbox-status').style.display = 'none';
+        }
+        return out;
+      });
+      check('with no AI chosen, the first launch claims the starter credit and says the first builds are on us',
+        credit.firstRun.claims === 1 && /on us/i.test(credit.firstRun.note), JSON.stringify(credit.firstRun));
+      check('…Create claims it itself if the first launch hadn\'t, and goes ahead',
+        credit.createClaims.problem.message === '' && credit.createClaims.claims === 1, JSON.stringify(credit.createClaims));
+      check('…a claimed credit needs no AI chosen and no second claim',
+        credit.claimed.problem.message === '' && credit.claimed.claims === 0, JSON.stringify(credit.claimed));
+      check('…a credit that can\'t be had falls back to choosing an AI',
+        !!credit.disabled.message && credit.disabled.settings === true, JSON.stringify(credit.disabled));
+      check('…a spent credit blocks Create with a way to choose your own AI',
+        credit.usedUp.shown && credit.usedUp.disabled && /data-testid="choose-ai"/.test(credit.usedUp.html)
+          && /spent/i.test(credit.usedUp.html), credit.usedUp.html.slice(0, 200));
+      check('Settings → AI shows what is left of the credit', credit.status.shown && credit.status.text.includes('$0.73'),
+        JSON.stringify(credit.status));
+    }
+
     // --- Clone modal (mode selector added during the CLI re-sync) -------
     console.log('\nclone');
     await win.click(t('clone-project'));

@@ -294,6 +294,7 @@
   "flow.updates.checking": "Checking…",
   "flow.updates.commitsBehind_one": "{count} commit behind",
   "flow.updates.commitsBehind_other": "{count} commits behind",
+  "flow.updates.cliBehind": "An update is available",
   "flow.updates.dirty": "Uncommitted changes — commit or stash before updating.",
   "flow.updates.noCheckouts": "No Zeltro checkouts found to update.",
   "flow.updates.restartInstall": "Restart and install",
@@ -904,5 +905,12 @@
   "license.buy.review": "Your payment needs a quick check before the key is issued. We'll email you, or contact canebaycomputers@gmail.com.",
   "license.pending.text": "Waiting for payment on order {order} ({business}). Zeltro activates the license as soon as it's paid.",
   "license.pending.check": "Check for my key",
-  "license.pending.notYet": "No payment on that order yet."
+  "license.pending.notYet": "No payment on that order yet.",
+  "sandbox.ready": "Your first builds are on us. Zeltro set up a free starter credit, so you can create with AI straight away: no key, no sign-up.",
+  "sandbox.settingUp": "Setting up your free starter credit…",
+  "sandbox.remaining": "Using your free starter credit: {amount} left. Choose an AI below to use your own instead.",
+  "sandbox.inUse": "Using your free starter credit. Choose an AI below to use your own instead.",
+  "sandbox.usedUp": "Your free starter credit is spent. Keep building with your own AI: a plan you already pay for, an API key, or a free local model with Ollama.",
+  "sandbox.chooseAi": "Choose your AI",
+  "sandbox.label": "Free starter credit"
 }

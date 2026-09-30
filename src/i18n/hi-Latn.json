@@ -294,6 +294,7 @@
   "flow.updates.checking": "Check ho raha hai…",
   "flow.updates.commitsBehind_one": "{count} commit peeche",
   "flow.updates.commitsBehind_other": "{count} commits peeche",
+  "flow.updates.cliBehind": "Ek update uplabdh hai",
   "flow.updates.dirty": "Uncommitted changes hain — update se pehle commit ya stash karein.",
   "flow.updates.noCheckouts": "Update karne ke liye koi Zeltro checkout nahi mila.",
   "flow.updates.restartInstall": "Restart karke install karein",
@@ -904,5 +905,12 @@
   "license.buy.review": "Key jaari karne se pehle aapke payment ki ek chhoti jaanch zaroori hai. Hum aapko email karenge, ya canebaycomputers@gmail.com par sampark karein.",
   "license.pending.text": "Order {order} ({business}) ke payment ka intezaar. Payment hote hi Zeltro license activate kar deta hai.",
   "license.pending.check": "Meri key dhoondhein",
-  "license.pending.notYet": "Is order par abhi tak koi payment nahin hua."
+  "license.pending.notYet": "Is order par abhi tak koi payment nahin hua.",
+  "sandbox.ready": "Aapke pehle builds hamari taraf se. Zeltro ne ek free starter credit set up kiya hai, taaki aap turant AI se bana sakein: na key, na sign-up.",
+  "sandbox.settingUp": "Aapka free starter credit set up ho raha hai…",
+  "sandbox.remaining": "Aap apna free starter credit use kar rahe hain: {amount} baaki. Apna AI use karne ke liye neeche koi AI chunein.",
+  "sandbox.inUse": "Aap apna free starter credit use kar rahe hain. Apna AI use karne ke liye neeche koi AI chunein.",
+  "sandbox.usedUp": "Aapka free starter credit khatam ho gaya. Apne AI se banate rahein: jis plan ke liye aap pehle se pay karte hain, ek API key, ya Ollama ke saath ek free local model.",
+  "sandbox.chooseAi": "Apna AI chunein",
+  "sandbox.label": "Free starter credit"
 }
