@@ -1082,6 +1082,26 @@
             </div>
         </div>
 
+        <!-- A host's sudo password, for installing Zeltro there. Used once by
+             the main process for a short-lived grant; never stored. -->
+        <div id="sudo-password-modal" class="modal" data-testid="sudo-password-modal">
+            <div class="modal-content" style="max-width: 460px;">
+                <div class="modal-header">
+                    <h3 data-i18n="panel.ssh.passwordTitle">🔐 Administrator password</h3>
+                </div>
+                <div class="modal-body">
+                    <p class="buy-message" id="sudo-password-text"></p>
+                    <div class="form-group">
+                        <input type="password" id="sudo-password-input" data-testid="sudo-password-input" autocomplete="off">
+                    </div>
+                </div>
+                <div class="form-actions">
+                    <button class="btn btn-secondary" id="sudo-password-cancel" data-i18n="common.cancel">Cancel</button>
+                    <button class="btn btn-primary" id="sudo-password-ok" data-testid="sudo-password-ok" data-i18n="common.continue">Continue</button>
+                </div>
+            </div>
+        </div>
+
         <div id="profile-chooser-modal" class="modal" data-testid="profile-chooser">
             <div class="modal-content" style="max-width: 560px;">
                 <div class="modal-header">
