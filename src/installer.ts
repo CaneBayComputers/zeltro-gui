@@ -560,8 +560,6 @@ async function runZeltroConfig(): Promise<void> {
         try {
             const { ipcRenderer } = require('electron');
             
-            const gitName = (document.getElementById('git-name') as HTMLInputElement)?.value || '';
-            const gitEmail = (document.getElementById('git-email') as HTMLInputElement)?.value || '';
             const projectsDir = (document.getElementById('projects-dir') as HTMLInputElement)?.value || '';
             const passwordInput = document.getElementById('sudo-password') as HTMLInputElement | null;
             const password = passwordInput?.value || '';
@@ -603,7 +601,7 @@ async function runZeltroConfig(): Promise<void> {
             
             let result: { ok: boolean; reason?: string; detail?: string };
             try {
-                result = await ipcRenderer.invoke('host-setup', 'local', { password, gitName, gitEmail, projectsDir });
+                result = await ipcRenderer.invoke('host-setup', 'local', { password, projectsDir });
             } finally {
                 clearInterval(progressInterval);
                 ipcRenderer.removeListener('host-setup-data', onData);
@@ -650,64 +648,9 @@ async function loadConfiguration(): Promise<void> {
         if (group) group.style.display = needs ? '' : 'none';
     } catch { /* shown by default */ }
 
-    // Pre-fill Git configuration
-    console.log('🔄 Loading configuration - pre-filling Git settings...');
-    console.log('🔍 Current step:', currentStep);
-    console.log('🔍 DOM ready state:', document.readyState);
-    
-    // Wait a bit for DOM to be fully ready
+    // Git name and email aren't asked for here any more: they live in
+    // Settings → GitHub, with the rest of the Git setup.
     await new Promise(resolve => setTimeout(resolve, 100));
-    
-    // Check if configuration step elements exist
-    const configStep = document.getElementById('step-configuration');
-    console.log('🔍 Configuration step element:', configStep);
-    
-    const gitNameInputCheck = document.getElementById('git-name');
-    const gitEmailInputCheck = document.getElementById('git-email');
-    
-    const projectsDirInputCheck = document.getElementById('projects-dir');
-    
-    console.log('🔍 Git name input found:', !!gitNameInputCheck, gitNameInputCheck);
-    console.log('🔍 Git email input found:', !!gitEmailInputCheck, gitEmailInputCheck);
-    
-    console.log('🔍 Projects dir input found:', !!projectsDirInputCheck, projectsDirInputCheck);
-    
-    try {
-
-        const { ipcRenderer } = require('electron');
-        const gitName: CommandResult = await ipcRenderer.invoke('execute-command', 'git', ['config', '--global', 'user.name']);
-        console.log('Git name result:', gitName);
-        if (gitName.code === 0 && gitName.stdout.trim()) {
-            const gitNameInput = document.getElementById('git-name') as HTMLInputElement;
-            console.log('Git name input element:', gitNameInput);
-            if (gitNameInput) {
-                gitNameInput.value = gitName.stdout.trim();
-                console.log('Pre-filled Git name:', gitName.stdout.trim());
-                console.log('Input value after setting:', gitNameInput.value);
-            } else {
-                console.log('ERROR: git-name input element not found!');
-            }
-        }
-        
-        const gitEmail: CommandResult = await ipcRenderer.invoke('execute-command', 'git', ['config', '--global', 'user.email']);
-        console.log('Git email result:', gitEmail);
-        if (gitEmail.code === 0 && gitEmail.stdout.trim()) {
-            const gitEmailInput = document.getElementById('git-email') as HTMLInputElement;
-            console.log('Git email input element:', gitEmailInput);
-            if (gitEmailInput) {
-                gitEmailInput.value = gitEmail.stdout.trim();
-                console.log('Pre-filled Git email:', gitEmail.stdout.trim());
-                console.log('Email input value after setting:', gitEmailInput.value);
-            } else {
-                console.log('ERROR: git-email input element not found!');
-            }
-        }
-    } catch (error) {
-        console.log('Could not pre-fill Git config:', error);
-    }
-
-    // AWS pre-fill removed: `zeltro configure` no longer accepts AWS
-    // credentials, so there is nothing to pre-fill them into.
 
     // Pre-fill projects directory with default
     console.log('🔄 Setting up default projects directory...');

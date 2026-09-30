@@ -14,7 +14,7 @@
             <div class="header-content">
                 <div class="logo">
                     <h1>Zeltro</h1>
-                    <span class="tagline" data-i18n="setup.tagline">Professional PHP Development Platform</span>
+                    <span class="tagline" data-i18n="setup.tagline">Build with AI on your own machine</span>
                 </div>
             </div>
         </header>
@@ -40,35 +40,35 @@
 
                     <div class="welcome-icon">🚀</div>
                     <h2 data-i18n="setup.welcome.title">Welcome to Zeltro</h2>
-                    <p class="step-description" data-i18n="setup.welcome.description">Zeltro will set up a complete PHP development environment on your machine. This includes Docker, development tools, and everything needed for Laravel and WordPress development.</p>
+                    <p class="step-description" data-i18n="setup.welcome.description">Zeltro sets up what it needs on this computer: Docker, the Zeltro command-line tool and a few shared services. It takes a few minutes, and you only do it once.</p>
 
                     <div class="feature-highlights">
                         <div class="feature">
-                            <span class="feature-icon">🏗️</span>
+                            <span class="feature-icon">🤖</span>
                             <div>
-                                <strong data-i18n="setup.welcome.projectsTitle">Multi-Project Management</strong>
-                                <p data-i18n="setup.welcome.projectsText">Run Laravel, WordPress, and PHP projects simultaneously</p>
+                                <strong data-i18n="setup.welcome.projectsTitle">Create with AI</strong>
+                                <p data-i18n="setup.welcome.projectsText">Describe what you want in plain English. Your AI agent builds it in a real terminal, next to your other projects.</p>
                             </div>
                         </div>
                         <div class="feature">
-                            <span class="feature-icon">🌐</span>
+                            <span class="feature-icon">🔑</span>
                             <div>
-                                <strong data-i18n="setup.welcome.teamTitle">Easy Team Access</strong>
-                                <p data-i18n="setup.welcome.teamText">Share projects via LAN for demos and collaboration</p>
+                                <strong data-i18n="setup.welcome.teamTitle">Bring your own AI</strong>
+                                <p data-i18n="setup.welcome.teamText">Use the subscription or API key you already have and pay the provider directly. No account needed.</p>
                             </div>
                         </div>
                         <div class="feature">
-                            <span class="feature-icon">🛠️</span>
+                            <span class="feature-icon">📦</span>
                             <div>
-                                <strong data-i18n="setup.welcome.toolsTitle">Professional Tools</strong>
-                                <p data-i18n="setup.welcome.toolsText">Containerized Composer, Artisan, WP-CLI, and more</p>
+                                <strong data-i18n="setup.welcome.toolsTitle">200+ ready-made apps</strong>
+                                <p data-i18n="setup.welcome.toolsText">Install open-source apps from the library, or start from a framework and database.</p>
                             </div>
                         </div>
                         <div class="feature">
-                            <span class="feature-icon">⌨️</span>
+                            <span class="feature-icon">🖥️</span>
                             <div>
-                                <strong data-i18n="setup.welcome.cliTitle">Powerful CLI Interface</strong>
-                                <p data-i18n="setup.welcome.cliText">Full command-line access via 'zeltro' command for automation and advanced workflows</p>
+                                <strong data-i18n="setup.welcome.cliTitle">Every project in one place</strong>
+                                <p data-i18n="setup.welcome.cliText">Projects on this computer and on your servers, side by side, with the zeltro command behind every button.</p>
                             </div>
                         </div>
                     </div>
@@ -84,32 +84,12 @@
             <!-- Configuration Step -->
             <div id="step-configuration" class="installer-step">
                 <div class="step-content">
-                    <h2 data-i18n="setup.config.title">Configuration</h2>
-                    <p class="step-description" data-i18n="setup.config.description">Configure Git and your projects directory</p>
+                    <h2 data-i18n="setup.config.title">Almost ready</h2>
+                    <p class="step-description" data-i18n="setup.config.description">Choose where your projects will live.</p>
 
                     <div class="config-sections">
 
 
-                        <div class="config-section">
-                            <h3 data-i18n="setup.config.gitTitle">🔧 Git Configuration</h3>
-                            <div class="form-group">
-                                <label for="git-name" data-i18n="setup.config.gitName">Full Name:</label>
-                                <input type="text" id="git-name" placeholder="Your Name" data-i18n-placeholder="setup.config.gitNamePlaceholder" />
-                            </div>
-                            <div class="form-group">
-                                <label for="git-email" data-i18n="setup.config.gitEmail">Email Address:</label>
-                                <input type="email" id="git-email" placeholder="your.email@example.com" data-i18n-placeholder="setup.config.gitEmailPlaceholder" />
-                            </div>
-                        </div>
-
-                        <!--
-                            AWS and GitHub configuration were removed from
-                            `zeltro configure` as first-run friction. The CLI no
-                            longer accepts --aws-* or --skip-aws (its parser
-                            silently discards unknown flags, so these fields were
-                            being collected and thrown away). Configure AWS with
-                            the `aws` CLI directly if a project needs it.
-                        -->
 
                         <!-- Installing Docker and the Zeltro CLI, and configuring,
                              need sudo; there is no terminal to type into here. -->
@@ -123,10 +103,10 @@
                         </div>
 
                         <div class="config-section">
-                            <h3 data-i18n="setup.config.projectsTitle">📁 Projects Directory</h3>
-                            <p class="section-description" data-i18n="setup.config.projectsDescription">Choose where your development projects will be stored</p>
+                            <h3 data-i18n="setup.config.projectsTitle">📁 Projects folder</h3>
+                            <p class="section-description" data-i18n="setup.config.projectsDescription">Each project gets its own folder in here.</p>
                             <div class="form-group">
-                                <label for="projects-dir" data-i18n="setup.config.projectsDir">Projects Directory:</label>
+                                <label for="projects-dir" data-i18n="setup.config.projectsDir">Folder:</label>
                                 <div class="directory-input">
                                     <input type="text" id="projects-dir" placeholder="~/zeltro-projects" />
                                     <button type="button" class="btn btn-secondary" onclick="browseProjectsDir()" data-i18n="setup.config.browse">Browse</button>
@@ -135,9 +115,11 @@
                         </div>
                     </div>
 
+                    <p class="section-description" data-i18n="setup.config.laterNote">Your AI, Git name and email, and GitHub account are set up in Settings once Zeltro is running.</p>
+
                     <div class="step-actions">
                         <button class="btn btn-secondary" onclick="previousStep()" data-i18n="setup.back">Back</button>
-                        <button class="btn btn-primary" onclick="nextStep()" data-i18n="setup.config.startInstallation">Start Installation</button>
+                        <button class="btn btn-primary" onclick="nextStep()" data-i18n="setup.config.startInstallation">Set up Zeltro</button>
                     </div>
                 </div>
             </div>
@@ -145,8 +127,8 @@
             <!-- Installation Step -->
             <div id="step-installation" class="installer-step">
                 <div class="step-content">
-                    <h2 data-i18n="setup.install.title">Configuring Zeltro</h2>
-                    <p class="step-description" data-i18n="setup.install.description">Setting up your development environment...</p>
+                    <h2 data-i18n="setup.install.title">Setting up Zeltro</h2>
+                    <p class="step-description" data-i18n="setup.install.description">Installing Docker and Zeltro, then starting the shared services. This takes a few minutes.</p>
 
                     <div class="installation-progress">
                         <div class="progress-bar">
@@ -157,10 +139,6 @@
 
                     <pre id="installation-log" class="installation-log" data-testid="installation-log" style="display: none;"></pre>
 
-                    <!-- Debug output goes to console only -->
-                    <div class="debug-info">
-                        <p><small data-i18n="setup.install.debugInfo">💡 Debug information is logged to the console. Open Developer Tools (F12) to view detailed logs.</small></p>
-                    </div>
 
                     <div class="step-actions">
                         <button class="btn btn-secondary" onclick="previousStep()" id="back-btn" data-i18n="setup.back">Back</button>
@@ -173,36 +151,36 @@
             <div id="step-complete" class="installer-step">
                 <div class="step-content">
                     <div class="success-icon">🎉</div>
-                    <h2 data-i18n="setup.complete.title">Configuration Complete!</h2>
-                    <p class="step-description" data-i18n-html="setup.complete.description_html">Zeltro has been successfully configured on your system.<br>You're ready to start creating amazing PHP projects!</p>
+                    <h2 data-i18n="setup.complete.title">Zeltro is ready</h2>
+                    <p class="step-description" data-i18n-html="setup.complete.description_html">Everything is set up on this computer.<br>Time to build something.</p>
 
                     <div class="next-steps">
                         <h3 data-i18n="setup.complete.whatsNext">What's Next?</h3>
                         <div class="next-step-item">
                             <span class="step-number">1</span>
                             <div>
-                                <strong data-i18n="setup.complete.firstProjectTitle">Create Your First Project</strong>
-                                <p data-i18n="setup.complete.firstProjectText">Choose Laravel or WordPress and get coding immediately</p>
+                                <strong data-i18n="setup.complete.firstProjectTitle">Create with AI</strong>
+                                <p data-i18n="setup.complete.firstProjectText">Click New Project, describe what you want, and let your AI agent build it.</p>
                             </div>
                         </div>
                         <div class="next-step-item">
                             <span class="step-number">2</span>
                             <div>
-                                <strong data-i18n="setup.complete.dashboardTitle">Explore the Dashboard</strong>
-                                <p data-i18n="setup.complete.dashboardText">Manage multiple projects, check status, and share with your team</p>
+                                <strong data-i18n="setup.complete.dashboardTitle">Choose your AI</strong>
+                                <p data-i18n="setup.complete.dashboardText">In Settings → AI, use the AI you already have: Claude Code, Codex, Gemini and more.</p>
                             </div>
                         </div>
                         <div class="next-step-item">
                             <span class="step-number">3</span>
                             <div>
-                                <strong data-i18n="setup.complete.demoTitle">Show the Boss Your Work</strong>
-                                <p data-i18n="setup.complete.demoText">Use LAN access to demo projects from any device on your network</p>
+                                <strong data-i18n="setup.complete.demoTitle">Add your Git identity</strong>
+                                <p data-i18n="setup.complete.demoText">Set your Git name, email and GitHub account in Settings → GitHub.</p>
                             </div>
                         </div>
                     </div>
 
                     <div class="step-actions">
-                        <button class="btn btn-primary btn-large" onclick="openDashboard()" data-i18n="setup.complete.openDashboard">Open Zeltro Dashboard</button>
+                        <button class="btn btn-primary btn-large" onclick="openDashboard()" data-i18n="setup.complete.openDashboard">Open Zeltro</button>
                     </div>
                 </div>
             </div>
