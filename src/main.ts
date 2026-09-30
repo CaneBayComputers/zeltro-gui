@@ -4525,7 +4525,10 @@ ipcMain.on('telemetry-event', (_event, name: string, data: Record<string, unknow
 
 // --- License key -----------------------------------------------------------------
 
-interface LicenseStore { key?: string; answer?: SignedAnswer; checkedAt?: number; }
+// A purchase not yet paid: the order number, and the claim code only this app
+// was given (kept encrypted), which is what lets it collect the key.
+interface PendingOrder { order: string; claim: string; business: string; startedAt: number; }
+interface LicenseStore { key?: string; answer?: SignedAnswer; checkedAt?: number; pending?: PendingOrder; }
 
 function licensePath(): string {
   return path.join(app.getPath('userData'), 'license.json');
@@ -4567,7 +4570,25 @@ async function checkLicense(key: string): Promise<{ ok: boolean; reason?: 'offli
   return { ok: true };
 }
 
-ipcMain.handle('license-state', async () => ({ ...currentLicense(), buyUrl: COMMERCIAL_URL, installId: installId() }));
+function pendingOrder(): PendingOrder | null {
+  const p = readLicenseStore().pending;
+  if (!p || typeof p.order !== 'string' || typeof p.claim !== 'string') return null;
+  // Unpaid orders are gone from the server after a week.
+  if (Date.now() - (p.startedAt || 0) > PENDING_DAYS * 864e5) { setPendingOrder(null); return null; }
+  return p;
+}
+
+function setPendingOrder(p: PendingOrder | null): void {
+  const store = readLicenseStore();
+  if (p) store.pending = p; else delete store.pending;
+  writeLicenseStore(Object.keys(store).length ? store : null);
+}
+
+ipcMain.handle('license-state', async () => {
+  const p = pendingOrder();
+  return { ...currentLicense(), buyUrl: COMMERCIAL_URL, installId: installId(),
+    pending: p ? { order: p.order, business: p.business } : null };
+});
 
 ipcMain.handle('license-activate', async (_event, input: string) => {
   const key = normaliseKey(input);
@@ -4584,10 +4605,14 @@ ipcMain.handle('license-activate', async (_event, input: string) => {
 });
 
 // Buying a license. The license server records the order and starts a
-// ValorPay hosted payment page; the app opens it. The key is issued and emailed
-// by the server once ValorPay confirms the payment (its signed webhook), never
-// from here. Only a ValorPay https address is opened: a server answer, or a
+// ValorPay hosted payment page; the app opens it. A new order comes with a
+// claim code that only this app holds: with it, the app asks whether the order
+// is paid and collects the key itself. The server issues a key only once
+// ValorPay confirms the payment, and also emails it to the address typed on the
+// payment page. Only a ValorPay https address is opened: a server answer, or a
 // services override, cannot send the buyer anywhere else.
+const PENDING_DAYS = 7;
+
 function isPaymentPage(value: unknown): value is string {
   try {
     const u = new URL(String(value));
@@ -4595,24 +4620,43 @@ function isPaymentPage(value: unknown): value is string {
   } catch { return false; }
 }
 
-ipcMain.handle('license-checkout', async (_event, input: { business?: string; email?: string; contact?: string }) => {
+function licenseEndpoint(pathname: string): string {
   const base = services().licenseUrl;
-  let endpoint = '';
-  try { endpoint = base ? new URL('/api/v1/checkout', base).toString() : ''; } catch { endpoint = ''; }
+  try { return base ? new URL(pathname, base).toString() : ''; } catch { return ''; }
+}
+
+ipcMain.handle('license-checkout', async (_event, input: { business?: string }) => {
+  const endpoint = licenseEndpoint('/api/v1/checkout');
   if (!endpoint) return { ok: false, reason: 'unconfigured' };
+  const business = String(input?.business || '').trim().slice(0, 120);
+  // An open order that has been paid in the meantime is collected, never sent
+  // back: the server would take that as a second purchase.
+  if (pendingOrder()) {
+    const claimed = await claimLicense();
+    if (claimed.status === 'paid') return { ok: false, reason: 'paid', state: claimed.state };
+  }
+  // An open order is sent back, so asking again returns the same payment page
+  // instead of starting another. The server decides whether it still fits.
+  const open = pendingOrder();
   const body = JSON.stringify({
-    business: String(input?.business || '').trim().slice(0, 120),
-    email: String(input?.email || '').trim().slice(0, 200),
-    contact: String(input?.contact || '').trim().slice(0, 120),
-    install_id: installId(), app_version: appVersion(), platform: process.platform
+    business, install_id: installId(), app_version: appVersion(), platform: process.platform,
+    ...(open ? { order: open.order, claim: decryptSecret(open.claim) } : {})
   });
   const res = await postJson(endpoint, body, { Accept: 'application/json' }, 20000);
   if (res.status === 200) {
     try {
       const answer = JSON.parse(res.body);
-      if (isPaymentPage(answer.url)) {
+      const order = String(answer.order || '');
+      if (isPaymentPage(answer.url) && order) {
+        if (typeof answer.claim === 'string' && answer.claim) {
+          setPendingOrder({ order, claim: encryptSecret(answer.claim), business, startedAt: Date.now() });
+        } else if (!open || open.order !== order) {
+          // A new order without a claim can't be collected here; the key still
+          // arrives by email.
+          setPendingOrder(null);
+        }
         void reportUsage('license_checkout_started', {});
-        return { ok: true, url: answer.url, order: String(answer.order || '') };
+        return { ok: true, url: answer.url, order, autoActivate: Boolean(pendingOrder()) };
       }
     } catch { /* fall through */ }
     return { ok: false, reason: 'unavailable' };
@@ -4622,11 +4666,56 @@ ipcMain.handle('license-checkout', async (_event, input: { business?: string; em
     try { fields = Object.keys(JSON.parse(res.body).errors || {}); } catch { /* none */ }
     return { ok: false, reason: 'invalid', fields };
   }
+  if (res.status === 429) return { ok: false, reason: 'busy' };
   return { ok: false, reason: res.status === 0 ? 'offline' : 'unavailable' };
 });
 
+// Ask whether the open order is paid, and if so activate its key. 'pending'
+// covers everything that may still change (unpaid, offline, rate-limited, a
+// key the license server hasn't confirmed yet); the others end the order here.
+type ClaimStatus = 'none' | 'pending' | 'paid' | 'expired' | 'cancelled' | 'review' | 'unknown';
+let claiming: Promise<{ status: ClaimStatus; state?: LicenseState }> | null = null;
+
+function claimLicense(): Promise<{ status: ClaimStatus; state?: LicenseState }> {
+  if (!claiming) claiming = doClaim().finally(() => { claiming = null; });
+  return claiming;
+}
+
+async function doClaim(): Promise<{ status: ClaimStatus; state?: LicenseState }> {
+  const open = pendingOrder();
+  if (!open) return { status: 'none' };
+  const endpoint = licenseEndpoint('/api/v1/checkout/status');
+  if (!endpoint) return { status: 'pending' };
+  const res = await postJson(endpoint, JSON.stringify({ order: open.order, claim: decryptSecret(open.claim) }),
+    { Accept: 'application/json' }, 20000);
+  if (res.status === 404) { setPendingOrder(null); return { status: 'unknown' }; }
+  if (res.status !== 200) return { status: 'pending' };
+  let answer: any = null;
+  try { answer = JSON.parse(res.body); } catch { return { status: 'pending' }; }
+  const status = String(answer?.status || '');
+  // "review" comes with a key when the business is licensed already (say, a
+  // second payment on a fulfilled order); that key is activated like a paid one.
+  if (status === 'paid' || (status === 'review' && answer?.key)) {
+    const key = normaliseKey(String(answer.key || ''));
+    if (!looksLikeKey(key) || !(await checkLicense(key)).ok) return { status: 'pending' };
+    const state = currentLicense();
+    if (state.kind !== 'licensed') return { status: 'pending' };
+    setPendingOrder(null);
+    void reportUsage('license_activated', { licensed: true, claimed: true });
+    return { status: 'paid', state };
+  }
+  if (status === 'expired' || status === 'cancelled' || status === 'review') {
+    setPendingOrder(null);
+    return { status };
+  }
+  return { status: 'pending' };
+}
+
+ipcMain.handle('license-claim', async () => claimLicense());
+
 ipcMain.handle('license-remove', async () => {
-  writeLicenseStore(null);
+  const p = readLicenseStore().pending;
+  writeLicenseStore(p ? { pending: p } : null);
   return currentLicense();
 });
 
@@ -4639,9 +4728,21 @@ async function recheckLicense(): Promise<void> {
   await checkLicense(key);
 }
 
+// An order paid while the app was closed, or with the buy window shut, is
+// collected in the background: soon after launch, then every few minutes.
+async function claimInBackground(): Promise<void> {
+  if (!pendingOrder()) return;
+  const result = await claimLicense();
+  if (result.status !== 'pending' && result.status !== 'none' && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('license-claimed', result);
+  }
+}
+
 app.whenReady().then(() => {
   setTimeout(() => { void recheckLicense(); }, 15000);
   setInterval(() => { void recheckLicense(); }, 6 * 60 * 60 * 1000);
+  setTimeout(() => { void claimInBackground(); }, 20000);
+  setInterval(() => { void claimInBackground(); }, 3 * 60 * 1000);
 });
 
 // Run a zeltro command on a named host. `local` is the local install.

@@ -3420,3 +3420,10 @@ body { overflow: hidden; }
 .buy-message { color: var(--text-primary); line-height: 1.55; margin: 0 0 0.9rem; }
 #buy-license-modal .buy-whatis { display: inline-block; margin-top: 0.6rem; }
 .buy-whatis { font-size: 0.9rem; color: var(--neon-cyan); text-decoration: underline; }
+.buy-note { color: var(--neon-pink); }
+.buy-waiting { color: var(--text-secondary); font-size: 0.92rem; margin: 0 0 0.9rem; display: flex; align-items: center; gap: 0.5rem; }
+.spinner-inline { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent;
+    border-radius: 50%; display: inline-block; animation: spin 0.8s linear infinite; }
+.license-pending { margin: 0 0 1rem; padding: 0.7rem 0.9rem; border: 1px solid var(--border-subtle);
+    border-radius: 8px; }
+.license-pending p { margin: 0 0 0.6rem; font-size: 0.92rem; color: var(--text-primary); }

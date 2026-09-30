@@ -2037,11 +2037,14 @@ function openUrl(url: string): void {
 }
 
 // Buying a license starts here. The license server records the order and
-// returns a ValorPay payment page, which opens in the browser; the key is
-// emailed once the payment is confirmed. zeltro.ai/buy is the manual path
-// when the server can't start one.
+// returns a ValorPay payment page, which opens in the browser. While this window
+// is open the app asks every few seconds whether the order is paid, and
+// activates the key itself when it is; the main process keeps asking in the
+// background after that. zeltro.ai/buy is the manual path when the server
+// can't start one.
 const BUY_URL = 'https://zeltro.ai/buy';
 let buyPaymentUrl = '';
+let buyPollTimer: ReturnType<typeof setInterval> | null = null;
 
 function setBuyView(view: 'form' | 'opened' | 'fallback'): void {
     const show = (id: string, on: boolean) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
@@ -2052,50 +2055,107 @@ function setBuyView(view: 'form' | 'opened' | 'fallback'): void {
     show('buy-enter-key', view === 'opened');
     const cancel = document.getElementById('buy-cancel');
     if (cancel) cancel.textContent = view === 'form' ? tr('common.cancel') : tr('common.close');
+    if (view !== 'opened') stopBuyPolling();
+}
+
+function setBuyNote(text: string): void {
+    const note = document.getElementById('buy-note');
+    if (!note) return;
+    note.textContent = text;
+    note.style.display = text ? '' : 'none';
 }
 
 function showBuyLicense(): void {
     closeAllModals();
     clearFieldErrors();
     buyPaymentUrl = '';
+    setBuyNote('');
     setBuyView('form');
+    const business = document.getElementById('buy-business') as HTMLInputElement | null;
+    if (business && !business.value && licenseInfo?.pending?.business) business.value = licenseInfo.pending.business;
     showModal('buy-license-modal');
-    setTimeout(() => (document.getElementById('buy-business') as HTMLInputElement | null)?.focus(), 50);
+    setTimeout(() => business?.focus(), 50);
 }
 
 async function continueToPayment(): Promise<void> {
     clearFieldErrors();
-    const value = (id: string) => ((document.getElementById(id) as HTMLInputElement | null)?.value || '').trim();
-    const business = value('buy-business');
-    const email = value('buy-email');
-    const contact = value('buy-contact');
-    let bad = false;
-    if (!business) { showFieldError('buy-business', tr('license.buy.businessRequired')); bad = true; }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showFieldError('buy-email', tr('license.buy.emailInvalid')); bad = true; }
-    if (bad) return;
+    setBuyNote('');
+    const business = ((document.getElementById('buy-business') as HTMLInputElement | null)?.value || '').trim();
+    if (!business) { showFieldError('buy-business', tr('license.buy.businessRequired')); return; }
 
     const button = document.getElementById('buy-continue') as HTMLButtonElement | null;
     if (button) { button.disabled = true; button.textContent = tr('license.buy.starting'); }
     let result: any = null;
-    try { result = await ipcRenderer.invoke('license-checkout', { business, email, contact }); } catch { result = null; }
+    try { result = await ipcRenderer.invoke('license-checkout', { business }); } catch { result = null; }
     if (button) { button.disabled = false; button.textContent = tr('license.buy.continue'); }
 
     if (result?.ok && result.url) {
         buyPaymentUrl = result.url;
         const text = document.getElementById('buy-opened-text');
-        if (text) text.textContent = tr('license.buy.opened', { email });
+        if (text) text.textContent = tr(result.autoActivate ? 'license.buy.opened' : 'license.buy.openedByEmail');
+        const waiting = document.getElementById('buy-waiting');
+        if (waiting) waiting.style.display = result.autoActivate ? '' : 'none';
         setBuyView('opened');
         openUrl(result.url);
+        if (result.autoActivate) startBuyPolling();
+        void refreshLicense();
         return;
     }
-    if (result?.reason === 'invalid' && Array.isArray(result.fields) && result.fields.length) {
-        if (result.fields.includes('business')) showFieldError('buy-business', tr('license.buy.businessRequired'));
-        if (result.fields.includes('email')) showFieldError('buy-email', tr('license.buy.emailInvalid'));
-        if (!result.fields.some((f: string) => f === 'business' || f === 'email')) setBuyView('fallback');
+    if (result?.reason === 'paid') { handleClaimResult({ status: 'paid', state: result.state }); return; }
+    if (result?.reason === 'busy') { setBuyNote(tr('license.buy.busy')); return; }
+    if (result?.reason === 'invalid' && Array.isArray(result.fields) && result.fields.includes('business')) {
+        showFieldError('buy-business', tr('license.buy.businessRequired'));
         return;
     }
     setBuyView('fallback');
 }
+
+function buyModalOpen(): boolean {
+    return Boolean(document.getElementById('buy-license-modal')?.classList.contains('show'));
+}
+
+function startBuyPolling(): void {
+    stopBuyPolling();
+    buyPollTimer = setInterval(async () => {
+        if (!buyModalOpen()) { stopBuyPolling(); return; }
+        let result: any = null;
+        try { result = await ipcRenderer.invoke('license-claim'); } catch { return; }
+        if (result && result.status !== 'pending') handleClaimResult(result);
+    }, 5000);
+}
+
+function stopBuyPolling(): void {
+    if (buyPollTimer) clearInterval(buyPollTimer);
+    buyPollTimer = null;
+}
+
+// What became of an open order, whether found by the buy window's polling, the
+// Settings button, or the main process in the background.
+function handleClaimResult(result: { status: string; state?: { licensee?: string } }): void {
+    if (result.status === 'paid') {
+        stopBuyPolling();
+        if (buyModalOpen()) closeModal();
+        showSuccess(tr('license.activated', { licensee: result.state?.licensee || '' }));
+    } else if (result.status === 'expired' || result.status === 'cancelled' || result.status === 'unknown') {
+        if (buyModalOpen()) { setBuyView('form'); setBuyNote(tr('license.buy.expired')); }
+    } else if (result.status === 'review') {
+        stopBuyPolling();
+        showError(tr('license.buy.review'));
+    }
+    void refreshLicense();
+}
+
+async function checkForKey(): Promise<void> {
+    let result: any = null;
+    try { result = await ipcRenderer.invoke('license-claim'); } catch { result = null; }
+    if (!result || result.status === 'pending') showNotification(tr('license.pending.notYet'), 'info', 3000);
+    else if (result.status === 'expired' || result.status === 'cancelled' || result.status === 'unknown') {
+        showNotification(tr('license.buy.expired'), 'info', 4000);
+        void refreshLicense();
+    } else handleClaimResult(result);
+}
+
+ipcRenderer.on('license-claimed', (_event: any, result: { status: string; state?: { licensee?: string } }) => handleClaimResult(result));
 
 async function showCreateProject(): Promise<void> {
     showModal('new-project-modal');
@@ -8729,6 +8789,7 @@ interface LicenseInfo {
     licensee?: string;
     hint?: string;
     installId: string;
+    pending?: { order: string; business: string } | null;
 }
 
 let licenseInfo: LicenseInfo | null = null;
@@ -8764,6 +8825,13 @@ function renderLicense(): void {
     if (remove) remove.style.display = info && info.kind !== 'none' ? '' : 'none';
     const id = document.getElementById('license-install-id');
     if (id && info) id.textContent = info.installId;
+    const pending = document.getElementById('license-pending');
+    const showPending = Boolean(info?.pending && info.kind !== 'licensed');
+    if (pending) pending.style.display = showPending ? '' : 'none';
+    const pendingText = document.getElementById('license-pending-text');
+    if (pendingText && showPending && info?.pending) {
+        pendingText.textContent = tr('license.pending.text', { order: info.pending.order, business: info.pending.business });
+    }
 }
 
 async function activateLicense(): Promise<void> {
