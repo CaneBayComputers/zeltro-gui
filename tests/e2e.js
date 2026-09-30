@@ -93,7 +93,8 @@ async function run() {
   const LICENSE_PUB = Buffer.from(licenseKeys.publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64');
   const VALID_KEY = `zeltro-gui-key-${'A'.repeat(28)}Te5t`;
   const DISABLED_KEY = `zeltro-gui-key-${'D'.repeat(32)}`;
-  const received = { usage: [], errors: [], license: [], checkout: [] };
+  const received = { usage: [], errors: [], license: [], checkout: [], claims: [] };
+  const fakeOrders = {};
   const fakeServer = require('http').createServer((req, res) => {
     let body = '';
     req.on('data', (d) => { body += d; });
@@ -108,15 +109,34 @@ async function run() {
           issued_at: now.toISOString(), expires_at: new Date(now.getTime() + 30 * 864e5).toISOString() });
         res.end(JSON.stringify({ payload, signature: cryptoT.sign(null, Buffer.from(payload), licenseKeys.privateKey).toString('base64') }));
       } else if (req.url === '/api/v1/checkout') {
-        // The license server's checkout: records an order, answers with the
-        // ValorPay page. "Down Co" fails like an outage; "Evil Co" answers with
-        // a page that is not ValorPay's, which the app must refuse to open.
+        // The license server's checkout: records an order with a claim code and
+        // answers with the ValorPay page. An open order sent back with its claim
+        // (same business) is returned as is, without a new claim. "Down Co"
+        // fails like an outage, "Busy Co" hits the rate limit, and "Evil Co"
+        // answers with a page that is not ValorPay's, which the app must refuse.
         const j = JSON.parse(body || '{}');
         received.checkout.push(j);
         res.setHeader('Content-Type', 'application/json');
+        const url = 'https://securelink-staging.valorpaytech.com/?hostedpage=abc';
+        const open = j.order && fakeOrders[j.order];
         if (j.business === 'Down Co') { res.statusCode = 503; res.end('{"error":"payments unavailable"}'); }
-        else if (j.business === 'Evil Co') res.end(JSON.stringify({ order: 'ZL-EVIL', url: 'https://evil.example/pay' }));
-        else res.end(JSON.stringify({ order: 'ZL-TEST-1', url: 'https://securelink-staging.valorpaytech.com/?hostedpage=abc' }));
+        else if (j.business === 'Busy Co') { res.statusCode = 429; res.end('{"reason":"busy","retry_after":60}'); }
+        else if (j.business === 'Evil Co') res.end(JSON.stringify({ order: 'ZL-EVIL', url: 'https://evil.example/pay', claim: 'c-evil' }));
+        else if (open && open.claim === j.claim && open.business === j.business && open.status === 'pending') {
+          res.end(JSON.stringify({ order: j.order, url }));
+        } else {
+          const order = `ZL-TEST-${Object.keys(fakeOrders).length + 1}`;
+          const claim = cryptoT.randomBytes(32).toString('base64url');
+          fakeOrders[order] = { claim, business: j.business, status: 'pending' };
+          res.end(JSON.stringify({ order, url, claim }));
+        }
+      } else if (req.url === '/api/v1/checkout/status') {
+        const j = JSON.parse(body || '{}');
+        received.claims.push(j);
+        res.setHeader('Content-Type', 'application/json');
+        const o = fakeOrders[j.order];
+        if (!o || o.claim !== j.claim) { res.statusCode = 404; res.end('{"status":"unknown"}'); }
+        else res.end(JSON.stringify(o.status === 'paid' ? { status: 'paid', key: VALID_KEY, business: o.business } : { status: o.status }));
       } else if (req.url === '/api/send') {
         received.usage.push({ ua: req.headers['user-agent'], body: JSON.parse(body || '{}') });
         res.end('{}');
@@ -1865,12 +1885,13 @@ async function run() {
     await win.click('#create-ai-modal .modal-close');
     await win.waitForTimeout(200);
 
-    // Buying starts in the app (Shawn, 2026-09-29). The buyer gives a business
-    // name and email; the license server records the order and answers with a
-    // ValorPay payment page, which the app opens. The key is emailed after the
-    // payment, never issued here. No price in the app.
+    // Buying starts in the app (Shawn, 2026-09-29/30). The buyer gives only a
+    // business name; the license server records the order, answers with a
+    // ValorPay payment page and a claim code, and the app opens the page. The
+    // app then collects and activates the key itself once the order is paid.
+    // No email in the app, and no price.
     {
-      const run = (fill) => win.evaluate(async (f) => {
+      const run = (fill, keepOpen = false) => win.evaluate(async ({ f, keep }) => {
         const opened = [];
         const real = window.openUrl;
         window.openUrl = (u) => opened.push(u);
@@ -1883,33 +1904,112 @@ async function run() {
           const modal = document.getElementById('buy-license-modal');
           const vis = (id) => getComputedStyle(document.getElementById(id)).display !== 'none';
           return { opened, form: vis('buy-form'), done: vis('buy-opened'), fallback: vis('buy-fallback'),
+            waiting: vis('buy-waiting'), note: vis('buy-note') ? document.getElementById('buy-note').textContent : '',
             doneText: document.getElementById('buy-opened-text').textContent, text: modal.innerText,
+            fields: [...modal.querySelectorAll('input')].map((i) => i.id),
             businessError: document.getElementById('buy-business-error').textContent,
-            emailError: document.getElementById('buy-email-error').textContent,
             buttons: [...document.querySelectorAll('button[data-i18n="license.panel.buy"]')].map((b) => b.getAttribute('onclick')) };
-        } finally { window.openUrl = real; closeAllModals(); }
-      }, fill);
+        } finally { window.openUrl = real; if (!keep) closeAllModals(); }
+      }, { f: fill, keep: keepOpen });
+      const state = () => win.evaluate(() => require('electron').ipcRenderer.invoke('license-state'));
 
       const before = received.checkout.length;
-      const empty = await run({ 'buy-business': '', 'buy-email': 'not-an-email' });
-      check('Buy a license asks for a business name and a valid email before anything is sent',
-        empty.form && empty.businessError && empty.emailError && received.checkout.length === before, JSON.stringify(empty).slice(0, 200));
+      const empty = await run({ 'buy-business': '' });
+      check('Buy a license asks only for a business name, and needs one before anything is sent',
+        empty.form && empty.businessError && received.checkout.length === before && empty.fields.join() === 'buy-business',
+        JSON.stringify({ fields: empty.fields, err: empty.businessError }));
       check('…every Buy button opens it', empty.buttons.length >= 6 && empty.buttons.every((o) => o === 'showBuyLicense()'), empty.buttons.join(' | '));
 
-      const good = await run({ 'buy-business': 'Acme Test Co', 'buy-email': 'buyer@acme.test', 'buy-contact': 'Pat' });
+      const good = await run({ 'buy-business': 'Acme Test Co' });
       const sent = received.checkout[received.checkout.length - 1] || {};
-      check('…sends the buyer\'s details, with this install, to the license server\'s checkout',
-        sent.business === 'Acme Test Co' && sent.email === 'buyer@acme.test' && sent.contact === 'Pat'
-          && /^[0-9a-f-]{36}$/.test(sent.install_id || '') && Boolean(sent.app_version), JSON.stringify(sent));
-      check('…and opens the payment page it answers with, saying where the key will go',
-        good.opened.length === 1 && /valorpaytech\.com/.test(good.opened[0]) && good.done && good.doneText.includes('buyer@acme.test'),
-        JSON.stringify({ opened: good.opened, done: good.done }));
+      check('…sends the business name, with this install, to the license server\'s checkout',
+        sent.business === 'Acme Test Co' && /^[0-9a-f-]{36}$/.test(sent.install_id || '') && Boolean(sent.app_version)
+          && !('email' in sent) && !('claim' in sent), JSON.stringify(sent));
+      check('…opens the payment page it answers with, and waits for the payment',
+        good.opened.length === 1 && /valorpaytech\.com/.test(good.opened[0]) && good.done && good.waiting,
+        JSON.stringify({ opened: good.opened, done: good.done, waiting: good.waiting }));
+      const firstOrder = (await state()).pending?.order;
+      const stored = require('fs').readFileSync(require('path').join(require('./helpers').testUserDataDir(), 'license.json'), 'utf8');
+      check('…remembers the order, with its claim code kept encrypted',
+        /^ZL-TEST-/.test(firstOrder || '') && !stored.includes(fakeOrders[firstOrder]?.claim || 'none'), stored.slice(0, 200));
 
-      const down = await run({ 'buy-business': 'Down Co', 'buy-email': 'x@down.test' });
+      const ordersBefore = Object.keys(fakeOrders).length;
+      await run({ 'buy-business': 'Acme Test Co' });
+      const again = received.checkout[received.checkout.length - 1] || {};
+      check('…and asking again sends that order back, so no second order is made',
+        again.order === firstOrder && again.claim === fakeOrders[firstOrder].claim && Object.keys(fakeOrders).length === ordersBefore,
+        JSON.stringify({ order: again.order, n: Object.keys(fakeOrders).length }));
+
+      await win.evaluate(() => refreshLicense());
+      await win.evaluate(() => window.showSettings('license'));
+      await win.waitForTimeout(400);
+      const pendingRow = await win.evaluate(() => ({
+        shown: getComputedStyle(document.getElementById('license-pending')).display !== 'none',
+        text: document.getElementById('license-pending-text').textContent }));
+      check('Settings → License shows the order waiting for payment, with a way to check',
+        pendingRow.shown && pendingRow.text.includes(firstOrder) && pendingRow.text.includes('Acme Test Co'), JSON.stringify(pendingRow));
+      await win.evaluate(() => closeAllModals());
+
+      // Paid while the buy window is open: the app collects the key itself.
+      await run({ 'buy-business': 'Acme Test Co' }, true);
+      const claimsBefore = received.claims.length;
+      fakeOrders[firstOrder].status = 'paid';
+      let activated = false;
+      try {
+        await win.waitForFunction(() => licenseInfo?.kind === 'licensed' && !document.getElementById('buy-license-modal').classList.contains('show'),
+          null, { polling: 250, timeout: 15000 });
+        activated = true;
+      } catch { /* reported below */ }
+      const after = await state();
+      const claimSent = received.claims[received.claims.length - 1] || {};
+      check('once the order is paid, the app activates the key itself and closes the buy window',
+        activated && after.kind === 'licensed' && after.licensee === 'Acme Test Co' && !after.pending,
+        JSON.stringify({ activated, kind: after.kind, pending: after.pending }));
+      check('…asking with only the order number and its claim code',
+        received.claims.length > claimsBefore && Object.keys(claimSent).sort().join() === 'claim,order', JSON.stringify(Object.keys(claimSent)));
+      await win.evaluate(() => require('electron').ipcRenderer.invoke('license-remove'));
+      await win.evaluate(() => refreshLicense());
+      received.license.length = 0;
+
+      // Paid while the buy window was closed: pressing Buy again collects the
+      // key instead of starting a second purchase.
+      await run({ 'buy-business': 'Beta Co' });
+      const beta = (await state()).pending?.order;
+      fakeOrders[beta].status = 'paid';
+      const ordersBeforeBeta = Object.keys(fakeOrders).length;
+      const checkoutsBeforeBeta = received.checkout.length;
+      await run({ 'buy-business': 'Beta Co' });
+      const afterBeta = await state();
+      check('an order paid in the meantime is collected when Buy is pressed again, not bought twice',
+        afterBeta.kind === 'licensed' && !afterBeta.pending && Object.keys(fakeOrders).length === ordersBeforeBeta
+          && received.checkout.length === checkoutsBeforeBeta, JSON.stringify({ kind: afterBeta.kind, pending: afterBeta.pending }));
+      await win.evaluate(() => require('electron').ipcRenderer.invoke('license-remove'));
+      await win.evaluate(() => refreshLicense());
+      received.license.length = 0;
+
+      // An order that expired, or that the server no longer knows, is dropped.
+      await run({ 'buy-business': 'Gamma Co' });
+      const gamma = (await state()).pending?.order;
+      fakeOrders[gamma].status = 'expired';
+      const expired = await win.evaluate(() => require('electron').ipcRenderer.invoke('license-claim'));
+      check('an expired order is dropped, so the next Buy starts a fresh one',
+        expired.status === 'expired' && !(await state()).pending, JSON.stringify(expired));
+      await run({ 'buy-business': 'Delta Co' });
+      const delta = (await state()).pending?.order;
+      fakeOrders[delta].claim = 'someone-else';
+      const wrong = await win.evaluate(() => require('electron').ipcRenderer.invoke('license-claim'));
+      check('…and so is one whose claim code the server doesn\'t accept', wrong.status === 'unknown' && !(await state()).pending, JSON.stringify(wrong));
+
+      const busy = await run({ 'buy-business': 'Busy Co' });
+      check('…too many requests says to try again shortly, and opens nothing', busy.form && busy.note && busy.opened.length === 0,
+        JSON.stringify({ note: busy.note, opened: busy.opened }));
+
+      const down = await run({ 'buy-business': 'Down Co' });
       check('…falls back to the manual payment page when the server can\'t start one', down.fallback && down.opened.length === 0, JSON.stringify(down).slice(0, 160));
 
-      const evil = await run({ 'buy-business': 'Evil Co', 'buy-email': 'x@evil.test' });
-      check('…and never opens a payment page that is not ValorPay\'s', evil.opened.length === 0 && evil.fallback, JSON.stringify(evil.opened));
+      const evil = await run({ 'buy-business': 'Evil Co' });
+      check('…and never opens a payment page that is not ValorPay\'s', evil.opened.length === 0 && evil.fallback && !(await state()).pending,
+        JSON.stringify(evil.opened));
 
       check('…with no price shown anywhere in it', ![empty, good, down].some((r) => /\$\s?\d|US\$|99[.,]99/.test(r.text)));
     }

@@ -650,6 +650,11 @@
                         <button class="btn btn-secondary btn-small" data-testid="license-buy-settings"
                                 onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
                     </div>
+                    <div id="license-pending" class="license-pending" data-testid="license-pending" style="display: none;">
+                        <p id="license-pending-text"></p>
+                        <button class="btn btn-secondary btn-small" data-testid="license-check-key"
+                                onclick="checkForKey()" data-i18n="license.pending.check">Check for my key</button>
+                    </div>
                     <div class="license-meta">
                         <span data-i18n="license.settings.installId">Install ID</span>
                         <code id="license-install-id" data-testid="license-install-id" data-no-i18n></code>
@@ -1024,11 +1029,13 @@
             </div>
         </div>
 
-        <!-- Buying a license happens here (Shawn, 2026-09-29). The app sends the
-             buyer's details to the license server, which records the order and
-             starts a ValorPay payment page; the key is emailed once ValorPay
-             confirms the payment. The price is on the payment page, not here.
-             If the server can't start it, zeltro.ai/buy is the manual path. -->
+        <!-- Buying a license happens here (Shawn, 2026-09-29/30). The app asks
+             for the business name only; the license server records the order
+             and starts a ValorPay payment page, and hands this app a claim code.
+             Once ValorPay confirms the payment the app collects and activates
+             the key itself; it is also emailed to the address typed on the
+             payment page. The price is on the payment page, not here. If the
+             server can't start it, zeltro.ai/buy is the manual path. -->
         <div id="buy-license-modal" class="modal" data-testid="buy-license-modal">
             <div class="modal-content" style="max-width: 560px;">
                 <div class="modal-header">
@@ -1037,25 +1044,18 @@
                 </div>
                 <div class="modal-body">
                     <div id="buy-form" data-testid="buy-form">
-                        <p class="stage-intro" data-i18n="license.buy.intro">Your license is issued in your business's name and emailed to you as soon as the payment goes through. The price is shown on the payment page.</p>
+                        <p class="stage-intro" data-i18n="license.buy.intro">Your license is issued in your business's name. Pay in your browser, and Zeltro activates itself as soon as the payment goes through. The price is shown on the payment page.</p>
                         <div class="form-group">
                             <label for="buy-business" data-i18n="license.buy.businessLabel">Business name</label>
                             <input type="text" id="buy-business" data-testid="buy-business" maxlength="120" autocomplete="organization">
                             <div class="field-error" id="buy-business-error"></div>
                         </div>
-                        <div class="form-group">
-                            <label for="buy-email" data-i18n="license.buy.emailLabel">Email for the license key</label>
-                            <input type="email" id="buy-email" data-testid="buy-email" maxlength="200" autocomplete="email">
-                            <div class="field-error" id="buy-email-error"></div>
-                        </div>
-                        <div class="form-group">
-                            <label for="buy-contact" data-i18n="license.buy.contactLabel">Your name (optional)</label>
-                            <input type="text" id="buy-contact" data-testid="buy-contact" maxlength="120" autocomplete="name">
-                        </div>
+                        <p class="buy-message buy-note" id="buy-note" data-testid="buy-note" style="display: none;"></p>
                         <p class="form-help" data-i18n="license.buy.invoice">Need an invoice? Email canebaycomputers@gmail.com.</p>
                     </div>
                     <div id="buy-opened" data-testid="buy-opened" style="display: none;">
                         <p class="buy-message" id="buy-opened-text"></p>
+                        <p class="buy-waiting" id="buy-waiting" data-testid="buy-waiting"><span class="spinner-inline"></span> <span data-i18n="license.buy.waiting">Waiting for the payment…</span></p>
                         <button class="btn btn-secondary btn-small" data-testid="buy-open-again"
                                 onclick="openUrl(buyPaymentUrl)" data-i18n="license.buy.openAgain">Open the payment page again</button>
                     </div>
