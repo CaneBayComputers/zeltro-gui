@@ -3937,6 +3937,8 @@ async function startWslSetup(): Promise<void> {
         wslPhase = 'done';
         wslMessage = tr('wsl.setup.done');
         await loadProjects();
+        // There's a CLI to claim the starter credit with now.
+        void maybeClaimSandbox();
     } else if (result.reboot) {
         wslPhase = 'reboot';
         wslMessage = tr('wsl.setup.rebootBody');
@@ -4287,10 +4289,19 @@ function chooseAiButton(problem: ProfileProblem): string {
         : '';
 }
 
+// This computer's host: `local`, or on Windows the WSL distro ("This PC").
+function thisComputerHost(): string | null {
+    if (dashboardHosts.some((h) => h.id === 'local')) return 'local';
+    if (dashboardHosts.some((h) => h.id === WSL_HOST)) return WSL_HOST;
+    return null;
+}
+
 async function renderSandboxStatus(): Promise<void> {
     const el = document.getElementById('ai-sandbox-status');
+    const host = thisComputerHost();
     if (!el) return;
-    const caps = await aiCapsFor('local', true);
+    if (!host) { el.style.display = 'none'; return; }
+    const caps = await aiCapsFor(host, true);
     const credit = caps.agent ? null : caps.sandbox;
     if (!credit || !credit.claimed) { el.style.display = 'none'; return; }
     el.textContent = credit.usedUp ? tr('sandbox.usedUp')
@@ -4301,10 +4312,12 @@ async function renderSandboxStatus(): Promise<void> {
 }
 
 async function maybeClaimSandbox(): Promise<void> {
-    const caps = await aiCapsFor('local', true);
+    const host = thisComputerHost();
+    if (!host) return;
+    const caps = await aiCapsFor(host, true);
     if (caps.agent || !caps.sandbox || caps.sandbox.claimed) return;
-    const claim = await ipcRenderer.invoke('sandbox-claim', 'local');
-    hostAiCaps.delete('local');
+    const claim = await ipcRenderer.invoke('sandbox-claim', host);
+    hostAiCaps.delete(host);
     if (claim?.ok && claim.isNew) showNotification(tr('sandbox.ready'), 'success', 9000);
 }
 
