@@ -920,5 +920,12 @@
   "license.buy.review": "Seu pagamento precisa de uma verificação rápida antes de a chave ser emitida. Vamos te escrever, ou fale com canebaycomputers@gmail.com.",
   "license.pending.text": "Aguardando o pagamento do pedido {order} ({business}). O Zeltro ativa a licença assim que ele for pago.",
   "license.pending.check": "Procurar minha chave",
-  "license.pending.notYet": "Ainda não há pagamento nesse pedido."
+  "license.pending.notYet": "Ainda não há pagamento nesse pedido.",
+  "sandbox.ready": "Seus primeiros projetos são por nossa conta. O Zeltro ativou um crédito inicial gratuito para você criar com IA agora mesmo: sem chave, sem cadastro.",
+  "sandbox.settingUp": "Ativando seu crédito inicial gratuito…",
+  "sandbox.remaining": "Usando seu crédito inicial gratuito: restam {amount}. Escolha uma IA abaixo para usar a sua.",
+  "sandbox.inUse": "Usando seu crédito inicial gratuito. Escolha uma IA abaixo para usar a sua.",
+  "sandbox.usedUp": "Seu crédito inicial gratuito acabou. Continue criando com sua própria IA: um plano que você já paga, uma chave de API ou um modelo local gratuito com o Ollama.",
+  "sandbox.chooseAi": "Escolha sua IA",
+  "sandbox.label": "Crédito inicial gratuito"
 }

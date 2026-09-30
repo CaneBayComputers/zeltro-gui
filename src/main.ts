@@ -952,10 +952,56 @@ app.on('before-quit', () => { for (const cleanup of [...liveKeyFiles]) void clea
 // session is only given ZELTRO_GUI_SESSION where something will read it.
 const hostGuiActions = new Map<string, boolean>();
 
+// The complimentary starter credit (`zeltro sandbox`). A fresh install with no
+// AI chosen builds on it, so it matters only while a host's agent is empty.
+// null means this host's CLI has no such thing, or its answer can't be read.
+interface SandboxState {
+  claimed: boolean; inUse: boolean; usedUp: boolean;
+  creditUsd: number | null; remainingUsd: number | null;
+}
+
+async function sandboxStatus(hostId: string): Promise<SandboxState | null> {
+  const result = await executorFor(hostId).exec(['sandbox', 'status', '--json-output']);
+  try {
+    const parsed = JSON.parse(result.stdout || '');
+    if (typeof parsed.claimed !== 'boolean') return null;
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    return { claimed: parsed.claimed, inUse: parsed.in_use === true, usedUp: parsed.used_up === true,
+      creditUsd: num(parsed.credit_usd), remainingUsd: num(parsed.remaining_usd) };
+  } catch {
+    return null;
+  }
+}
+
+// One claim per host at a time: the first launch and a Create opened straight
+// away would otherwise both install the credit's agent.
+const sandboxClaims = new Map<string, Promise<{ ok: boolean; error?: string; isNew?: boolean }>>();
+
+function claimSandbox(hostId: string): Promise<{ ok: boolean; error?: string; isNew?: boolean }> {
+  let pending = sandboxClaims.get(hostId);
+  if (!pending) {
+    pending = (async () => {
+      const result = await executorFor(hostId).exec(['sandbox', 'claim', '--json-output']);
+      try {
+        const parsed = JSON.parse(result.stdout || '');
+        if (parsed.status === 'success') return { ok: true, isNew: parsed.new === true };
+        return { ok: false, error: String(parsed.error || 'unknown') };
+      } catch {
+        return { ok: false, error: result.code === 0 ? 'unknown' : 'unsupported' };
+      }
+    })().finally(() => sandboxClaims.delete(hostId));
+    sandboxClaims.set(hostId, pending);
+  }
+  return pending;
+}
+
+ipcMain.handle('sandbox-claim', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => claimSandbox(hostId));
+ipcMain.handle('sandbox-claiming', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => sandboxClaims.has(hostId));
+
 ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => {
   const result = await executorFor(hostId).exec(['ai-set', '--json-output']);
   const fallback = { overrides: false, installed: null as string[] | null, agent: '', bus: false,
-    gui: false, guiEventAgents: [] as string[] };
+    gui: false, guiEventAgents: [] as string[], sandbox: null as SandboxState | null };
   if (result.code !== 0) return fallback;
   try {
     const parsed = JSON.parse(result.stdout);
@@ -969,7 +1015,8 @@ ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string 
       gui,
       // The agents whose own hooks report turn-done and needs-input. For the
       // rest, the app watches the terminal instead.
-      guiEventAgents: Array.isArray(parsed.gui_event_agents) ? parsed.gui_event_agents : []
+      guiEventAgents: Array.isArray(parsed.gui_event_agents) ? parsed.gui_event_agents : [],
+      sandbox: parsed.agent ? null : await sandboxStatus(hostId)
     };
   } catch {
     return fallback;
@@ -3335,6 +3382,8 @@ const classifyOnlyHosts = new Set<string>();
 interface Classification {
   status: 'success' | 'error';
   message?: string;
+  /** The CLI's error code, e.g. ai_agent_unavailable when the starter credit is spent. */
+  error?: string;
   project_name: string | null;
   recommended: 'app' | 'framework';
   customization_requested: boolean;
@@ -3404,7 +3453,7 @@ ipcMain.handle('classify-idea', async (event: IpcMainInvokeEvent, idea: string,
   if (result.code !== 0) {
     try {
       const parsed = JSON.parse(result.stdout || '{}');
-      if (parsed.message) return failure(parsed.message);
+      if (parsed.message) return { ...failure(parsed.message), error: typeof parsed.error === 'string' ? parsed.error : undefined };
     } catch (error) {
       // fall through to the generic message
     }

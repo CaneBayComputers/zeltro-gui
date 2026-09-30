@@ -888,5 +888,12 @@
   "license.buy.review": "签发密钥前需要对您的付款进行快速核查。我们会发邮件联系您，您也可以联系 canebaycomputers@gmail.com。",
   "license.pending.text": "正在等待订单 {order}（{business}）的付款。付款完成后，Zeltro 会立即激活许可证。",
   "license.pending.check": "查找我的密钥",
-  "license.pending.notYet": "该订单尚未付款。"
+  "license.pending.notYet": "该订单尚未付款。",
+  "sandbox.ready": "您的前几次构建由我们买单。Zeltro 已为您开通免费的入门额度，无需密钥、无需注册，即可立即用 AI 创建。",
+  "sandbox.settingUp": "正在开通您的免费入门额度…",
+  "sandbox.remaining": "正在使用免费入门额度：剩余 {amount}。如需使用自己的 AI，请在下方选择。",
+  "sandbox.inUse": "正在使用免费入门额度。如需使用自己的 AI，请在下方选择。",
+  "sandbox.usedUp": "您的免费入门额度已用完。请使用自己的 AI 继续构建：您已订阅的方案、API 密钥，或通过 Ollama 使用免费的本地模型。",
+  "sandbox.chooseAi": "选择 AI",
+  "sandbox.label": "免费入门额度"
 }

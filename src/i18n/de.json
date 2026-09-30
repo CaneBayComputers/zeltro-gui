@@ -904,5 +904,12 @@
   "license.buy.review": "Ihre Zahlung muss kurz geprüft werden, bevor der Schlüssel ausgestellt wird. Wir melden uns per E-Mail, oder schreiben Sie an canebaycomputers@gmail.com.",
   "license.pending.text": "Warte auf die Zahlung für Bestellung {order} ({business}). Zeltro aktiviert die Lizenz, sobald sie bezahlt ist.",
   "license.pending.check": "Nach meinem Schlüssel suchen",
-  "license.pending.notYet": "Für diese Bestellung ist noch keine Zahlung eingegangen."
+  "license.pending.notYet": "Für diese Bestellung ist noch keine Zahlung eingegangen.",
+  "sandbox.ready": "Ihre ersten Projekte gehen auf uns. Zeltro hat ein kostenloses Startguthaben eingerichtet, damit Sie sofort mit KI loslegen können: ohne Schlüssel, ohne Anmeldung.",
+  "sandbox.settingUp": "Ihr kostenloses Startguthaben wird eingerichtet…",
+  "sandbox.remaining": "Sie nutzen Ihr kostenloses Startguthaben: noch {amount}. Wählen Sie unten eine KI, um Ihre eigene zu verwenden.",
+  "sandbox.inUse": "Sie nutzen Ihr kostenloses Startguthaben. Wählen Sie unten eine KI, um Ihre eigene zu verwenden.",
+  "sandbox.usedUp": "Ihr kostenloses Startguthaben ist aufgebraucht. Bauen Sie mit Ihrer eigenen KI weiter: einem Abo, das Sie schon haben, einem API-Schlüssel oder einem kostenlosen lokalen Modell mit Ollama.",
+  "sandbox.chooseAi": "KI auswählen",
+  "sandbox.label": "Kostenloses Startguthaben"
 }
