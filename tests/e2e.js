@@ -2817,6 +2817,43 @@ async function run() {
     check('qwen offered exactly when the installed CLI supports it',
       qwenUsable === caps.qwen, `cli.qwen=${caps.qwen} offered=${qwenUsable}`);
 
+    // OpenCode and Hermes Agent likewise, and they take a model only when an
+    // endpoint is set: against a provider they have defaults, a bare server has
+    // none. Neither save below reaches ai-set, which would install the agent.
+    for (const agent of ['opencode', 'hermes']) {
+      const usable = await win.evaluate((a) => {
+        const o = document.querySelector(`#ai-agent option[value="${a}"]`);
+        return !!o && !o.hidden && !o.disabled;
+      }, agent);
+      check(`${agent} offered exactly when the installed CLI supports it`, usable === caps[agent], `cli=${caps[agent]} offered=${usable}`);
+    }
+    if (caps.hermes) {
+      await win.evaluate(() => { document.getElementById('ai-api-base').value = ''; document.getElementById('ai-model').value = ''; });
+      await win.selectOption('#ai-agent', 'hermes');
+      await win.waitForTimeout(300);
+      const noBase = await win.evaluate(() => ({
+        req: document.getElementById('ai-model-req').textContent,
+        format: document.getElementById('ai-model-format').textContent,
+        prereq: getComputedStyle(document.getElementById('ai-node-warning')).display !== 'none'
+          ? document.getElementById('ai-node-warning').textContent : '' }));
+      check('Hermes Agent: model optional against a provider, with the provider/model format shown',
+        /optional/i.test(noBase.req) && /provider\/model/.test(noBase.format), JSON.stringify(noBase));
+      check('…and says its installer needs curl and git', /curl/.test(noBase.prereq) && /git/.test(noBase.prereq), noBase.prereq);
+      await win.evaluate(() => revealApiBase && revealApiBase());
+      await win.fill(t('ai-api-base'), 'http://localhost:11434/v1');
+      await win.waitForTimeout(200);
+      const withBase = await win.evaluate(() => ({
+        req: document.getElementById('ai-model-req').textContent,
+        format: document.getElementById('ai-model-format').textContent }));
+      check('…but required once an endpoint is set, naming the server\'s model format',
+        /required/i.test(withBase.req) && /qwen3-coder:30b/.test(withBase.format), JSON.stringify(withBase));
+      await win.click(t('ai-settings-save'));
+      await win.waitForTimeout(600);
+      check('…and saving with an endpoint but no model is rejected before shelling out',
+        ((await win.textContent('#ai-model-error')) || '').length > 0);
+      await win.evaluate(() => { document.getElementById('ai-api-base').value = ''; apiBaseRevealed = false; });
+    }
+
     // The Preset dropdown is gone — it reassigned the agent behind the user's
     // back and its "Custom" entry did nothing at all.
     check('the preset dropdown is gone', await win.locator('#ai-preset').count() === 0);

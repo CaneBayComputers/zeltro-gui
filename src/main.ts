@@ -759,7 +759,7 @@ function sendUiZoom(direction: -1 | 0 | 1): void {
 }
 
 const HOST_DEFAULT_PROFILE = 'host-default';
-const AI_AGENTS = ['claude', 'codex', 'gemini', 'qwen', 'aider'];
+const AI_AGENTS = ['claude', 'codex', 'gemini', 'qwen', 'aider', 'opencode', 'hermes'];
 
 interface StoredAiProfile {
   id: string;
@@ -2400,9 +2400,10 @@ ipcMain.handle('get-framework-catalog', async (
 // so a current install has no qwen and stores `--api-base none` as a literal
 // string. Offering qwen there produces an agent the CLI rejects. Rather than
 // couple the GUI's release to the CLI's, ask the CLI what it can do.
-let cliCapabilities: { qwen: boolean; clearableEndpoint: boolean; unattended: boolean } | null = null;
+let cliCapabilities: { qwen: boolean; opencode: boolean; hermes: boolean; clearableEndpoint: boolean; unattended: boolean } | null = null;
 
-ipcMain.handle('get-cli-capabilities', async (): Promise<{ qwen: boolean; clearableEndpoint: boolean; unattended: boolean }> => {
+ipcMain.handle('get-cli-capabilities', async (): Promise<{
+  qwen: boolean; opencode: boolean; hermes: boolean; clearableEndpoint: boolean; unattended: boolean }> => {
   if (cliCapabilities) return cliCapabilities;
 
   const help = await runZeltro(['ai-set', '--help']);
@@ -2410,6 +2411,8 @@ ipcMain.handle('get-cli-capabilities', async (): Promise<{ qwen: boolean; cleara
 
   cliCapabilities = {
     qwen: /\bqwen\b/.test(text),
+    opencode: /\bopencode\b/.test(text),
+    hermes: /\bhermes\b/.test(text),
     // Same commit added both, so qwen is a reliable proxy for "endpoint clearing
     // works" — on older CLIs `none` is stored verbatim.
     clearableEndpoint: /\bqwen\b/.test(text),

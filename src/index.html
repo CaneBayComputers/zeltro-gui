@@ -706,6 +706,8 @@
                             <option value="gemini">Gemini</option>
                             <option value="qwen">Qwen Code</option>
                             <option value="aider">Aider</option>
+                            <option value="opencode">OpenCode</option>
+                            <option value="hermes">Hermes Agent</option>
                         </select>
                         <span class="form-help" id="ai-agent-status"></span>
                         <div class="agent-warning" id="ai-node-warning" style="display: none;"></div>
@@ -718,6 +720,7 @@
                         <!-- Populated from Ollama's /api/tags when reachable, so the
                              user picks a model they have actually pulled. -->
                         <datalist id="ai-model-options"></datalist>
+                        <span class="form-help" id="ai-model-format" data-testid="ai-model-format" style="display: none;"></span>
                         <span class="form-help" id="ai-model-hint"></span>
                         <div class="field-error" id="ai-model-error"></div>
                     </div>
@@ -743,7 +746,8 @@
 
                     <div class="form-group" id="ai-api-base-group" style="display: none;">
                         <label for="ai-api-base"><span data-i18n="page.settings.ai.apiEndpoint">API Endpoint</span> <span class="form-help" id="ai-base-req"></span></label>
-                        <input type="text" id="ai-api-base" data-testid="ai-api-base" placeholder="https://api.example.com/v1">
+                        <input type="text" id="ai-api-base" data-testid="ai-api-base" placeholder="https://api.example.com/v1"
+                               oninput="refreshModelRequirement()">
                         <!-- Known-good URLs for the selected agent. These fill the
                              field they sit under and nothing else — the old Preset
                              dropdown also reassigned your agent. -->
