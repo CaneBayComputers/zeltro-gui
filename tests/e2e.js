@@ -4600,6 +4600,23 @@ async function run() {
           && /gpgcheck=1/.test(post) && /BEGIN PGP PUBLIC KEY BLOCK/.test(post));
     }
 
+    // The Linux launcher icon is the app's icon. packaging/icons was left on
+    // the old product's logo through beta.15, so a panel showed it for Zeltro.
+    {
+      const same = await app.evaluate(async ({ nativeImage }, files) => {
+        const app512 = nativeImage.createFromPath(files.app);
+        const linux512 = nativeImage.createFromPath(files.linux);
+        const a = app512.toBitmap(); const b = linux512.toBitmap();
+        let diff = 0;
+        for (let i = 0; i < a.length; i++) diff = Math.max(diff, Math.abs(a[i] - b[i]));
+        return { size: linux512.getSize(), sameLength: a.length === b.length, diff };
+      }, { app: pathMod.join(ROOT, 'assets/icon.png'), linux: pathMod.join(ROOT, 'packaging/icons/512x512.png') })
+        .catch((e) => ({ error: String(e) }));
+      check('the Linux launcher icon is the app\'s own icon', same.sameLength && same.diff <= 2, JSON.stringify(same));
+      const post = fsMod.readFileSync(pathMod.join(ROOT, 'packaging/after-install.sh'), 'utf8');
+      check('…and the post-install refreshes the icon cache, so it shows at once', /gtk-update-icon-cache/.test(post));
+    }
+
     // The package no longer installs the CLI itself: the CLI's installer runs
     // apt/dnf, whose lock the package manager holds, so it failed on Ubuntu and
     // hung on Fedora. The app installs the CLI and Docker on first run instead.

@@ -117,7 +117,7 @@
       "maintainer": "Cane Bay Computers <canebaycomputers@gmail.com>",
       "vendor": "Cane Bay Computers",
       "synopsis": "Desktop front end for Zeltro CLI",
-      "description": "Zeltro GUI is the desktop front end for Zeltro CLI. Create projects with AI, install from the app library, and manage Docker-backed local development without the terminal. Requires Zeltro CLI, which the post-install step installs if it is missing.",
+      "description": "Zeltro GUI is the desktop front end for Zeltro CLI. Create projects with AI, install from the app library, and manage Docker-backed local development without the terminal. On first run it installs Zeltro CLI and Docker if they are missing.",
       "desktop": {
         "Name": "Zeltro",
         "StartupWMClass": "Zeltro"
