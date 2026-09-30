@@ -2800,7 +2800,8 @@ async function showAboutVersions(): Promise<void> {
 // AI agent settings (`zeltro ai-set`)
 //
 // Saving can INSTALL the agent — ai_set.sh's ensure_ai_agent_installed runs
-// `npm install -g` for codex/gemini and curl installers for claude/aider — so
+// `npm install -g` for codex/gemini/opencode and curl installers for
+// claude/aider/hermes — so
 // this streams rather than spinning silently.
 // ---------------------------------------------------------------------------
 
@@ -3483,6 +3484,13 @@ const AI_AGENT_RULES: Record<string, {
     // Which known-good endpoints make sense for this agent's wire format.
     endpoints?: string[];
     minNode?: number;
+    // Model optional against the vendor, but needed once an endpoint is set:
+    // a bare server has no default model to fall back on.
+    modelRequiredWithBase?: boolean;
+    /** Shown under the model field: provider/model, or the server's own name. */
+    modelFormat?: boolean;
+    /** An i18n key for what the installer needs that Node doesn't cover. */
+    prereqKey?: string;
 }> = {
     claude: { modelRequired: false, keyRequired: false, apiBase: true, apiBaseAdvanced: true,
               apiBaseNoteKey: 'panel.aiEditor.noteAnthropicCompatible' },
@@ -3494,8 +3502,38 @@ const AI_AGENT_RULES: Record<string, {
               apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible',
               endpoints: ['ollama', 'lmstudio', 'openrouter'], minNode: 22 },
     aider:  { modelRequired: true,  keyRequired: true,  apiBase: true,
-              apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible', endpoints: ['ollama', 'lmstudio', 'openrouter'] }
+              apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible', endpoints: ['ollama', 'lmstudio', 'openrouter'] },
+    // Both sign in on their own (`opencode auth login`, `hermes auth`) or take
+    // a key, and address models as provider/model when no endpoint is set.
+    opencode: { modelRequired: false, modelRequiredWithBase: true, keyRequired: false, apiBase: true, apiBaseAdvanced: true,
+              apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible', endpoints: ['ollama', 'lmstudio', 'openrouter'],
+              modelFormat: true, minNode: 18 },
+    hermes: { modelRequired: false, modelRequiredWithBase: true, keyRequired: false, apiBase: true, apiBaseAdvanced: true,
+              apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible', endpoints: ['ollama', 'lmstudio', 'openrouter'],
+              modelFormat: true, prereqKey: 'panel.aiEditor.prereqHermes' }
 };
+
+function modelNeeded(agent: string, apiBase: string): boolean {
+    const rules = AI_AGENT_RULES[agent];
+    return Boolean(rules?.modelRequired || (rules?.modelRequiredWithBase && apiBase.trim()));
+}
+
+// The parts of the model field that depend on the endpoint as well as the
+// agent, so typing an endpoint updates them without a model lookup per key.
+function refreshModelRequirement(): void {
+    const agent = (document.getElementById('ai-agent') as HTMLSelectElement)?.value || '';
+    const apiBase = (document.getElementById('ai-api-base') as HTMLInputElement)?.value || '';
+    const rules = AI_AGENT_RULES[agent];
+    const modelReq = document.getElementById('ai-model-req');
+    if (modelReq) modelReq.textContent = modelNeeded(agent, apiBase) ? tr('common.required') : tr('common.optional');
+    const format = document.getElementById('ai-model-format');
+    if (format) {
+        format.textContent = rules?.modelFormat
+            ? tr(apiBase.trim() ? 'panel.aiEditor.modelFormatEndpoint' : 'panel.aiEditor.modelFormatProvider')
+            : '';
+        format.style.display = rules?.modelFormat ? '' : 'none';
+    }
+}
 
 // Endpoints worth not having to remember. These fill the URL field and, where
 // the service wants a placeholder token rather than a real key, the key field.
@@ -3544,8 +3582,8 @@ function debugAiState(state: any): void {
 }
 
 // Cached per session; the installed CLI does not change underneath us.
-let cliCaps: { qwen: boolean; clearableEndpoint: boolean; unattended: boolean } =
-    { qwen: true, clearableEndpoint: true, unattended: false };
+let cliCaps: { qwen: boolean; opencode: boolean; hermes: boolean; clearableEndpoint: boolean; unattended: boolean } =
+    { qwen: true, opencode: true, hermes: true, clearableEndpoint: true, unattended: false };
 
 // Settings is now the single entry point; the AI form is one tab inside it.
 // `showAiSettings()` is kept as an alias rather than removed — it is referenced
@@ -4322,7 +4360,7 @@ async function saveAiEditor(): Promise<void> {
 
     if (!name) { showFieldError('ai-profile-name', tr('panel.aiEditor.nameRequired')); return; }
     if (!agent) { showFieldError('ai-agent', tr('panel.aiEditor.agentRequired')); return; }
-    if (rules?.modelRequired && !model) { showFieldError('ai-model', tr('panel.aiEditor.modelRequired', { agent })); return; }
+    if (modelNeeded(agent, apiBase) && !model) { showFieldError('ai-model', tr('panel.aiEditor.modelRequired', { agent })); return; }
 
     const result = await ipcRenderer.invoke('save-ai-profile', {
         id: editingProfileId || undefined, name, agent, model,
@@ -4361,11 +4399,14 @@ async function loadAiSettingsForm(): Promise<void> {
     // Hide agents this CLI cannot actually run. The cheap-models support is on
     // zeltro-cli `dev` and not its `master`, so a current install has no qwen —
     // offering it would produce "Unsupported AI agent" at the point of use.
+    // OpenCode and Hermes Agent arrived later still, so they are gated the same way.
     cliCaps = await ipcRenderer.invoke('get-cli-capabilities');
-    const qwenOption = document.querySelector('#ai-agent option[value="qwen"]') as HTMLOptionElement;
-    if (qwenOption) {
-        qwenOption.hidden = !cliCaps.qwen;
-        qwenOption.disabled = !cliCaps.qwen;
+    for (const agent of ['qwen', 'opencode', 'hermes'] as const) {
+        const option = document.querySelector(`#ai-agent option[value="${agent}"]`) as HTMLOptionElement | null;
+        if (option) {
+            option.hidden = !cliCaps[agent];
+            option.disabled = !cliCaps[agent];
+        }
     }
     const output = document.getElementById('ai-settings-output');
     const wrap = document.getElementById('ai-settings-output-wrap');
@@ -4500,8 +4541,7 @@ async function onAiAgentChange(): Promise<void> {
 
     renderEndpointPresets(agent);
 
-    const modelReq = document.getElementById('ai-model-req');
-    if (modelReq) modelReq.textContent = rules?.modelRequired ? tr('common.required') : tr('common.optional');
+    refreshModelRequirement();
 
     const keyReq = document.getElementById('ai-key-req');
     if (keyReq) keyReq.textContent = rules?.keyRequired ? tr('common.required') : tr('common.optional');
@@ -4519,6 +4559,10 @@ async function onAiAgentChange(): Promise<void> {
     const nodeWarning = document.getElementById('ai-node-warning');
     if (nodeWarning) {
         nodeWarning.style.display = 'none';
+        if (rules?.prereqKey) {
+            nodeWarning.textContent = tr(rules.prereqKey);
+            nodeWarning.style.display = 'block';
+        }
         if (rules?.minNode) {
             const major = await ipcRenderer.invoke('get-node-major');
             if (major > 0 && major < rules.minNode) {
@@ -4603,7 +4647,7 @@ async function saveAiSettings(): Promise<void> {
     const apiBase = (document.getElementById('ai-api-base') as HTMLInputElement)?.value?.trim() || '';
     const rules = AI_AGENT_RULES[agent];
 
-    if (agent && rules?.modelRequired && !model) {
+    if (agent && modelNeeded(agent, apiBase) && !model) {
         showFieldError('ai-model', tr('panel.aiEditor.modelRequired', { agent }));
         return;
     }
@@ -6353,7 +6397,8 @@ function aiProfileDetail(p: AiProfile, hostAgent?: string): string {
 }
 
 const AI_AGENT_NAMES: Record<string, string> = {
-    claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', qwen: 'Qwen Code', aider: 'Aider'
+    claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', qwen: 'Qwen Code', aider: 'Aider',
+    opencode: 'OpenCode', hermes: 'Hermes Agent'
 };
 
 // What a host's CLI can do with profiles, asked once per host and cached.
@@ -6518,7 +6563,8 @@ async function installFromChooser(agent: string): Promise<void> {
 //
 // `zeltro resume <project>` starts the project, prints its status and URL, then
 // reopens the agent with its previous conversation (claude --continue,
-// codex resume --last, gemini --resume latest, aider --restore-chat-history).
+// codex resume --last, gemini --resume latest, aider --restore-chat-history,
+// opencode --continue, hermes chat --continue).
 async function modifyWithAI(projectName: string): Promise<void> {
     // A remote project's agent runs on that host, so everything here is asked
     // of that host: which agent, where its projects live, and which machine
@@ -8683,8 +8729,8 @@ ipcRenderer.on('gui-request', (_event: any, payload: { hostId: string; request: 
 // --- When an agent's own hooks cannot say "turn done" -------------------------
 //
 // Claude Code, Codex and Aider report it themselves through `zeltro gui event`
-// (the CLI wires their hooks; the host's probe says which). Gemini and Qwen
-// cannot, so for them the app watches: a turn starts when Enter goes in, and is
+// (the CLI wires their hooks; the host's probe says which). Gemini, Qwen,
+// OpenCode and Hermes don't (yet), so for them the app watches: a turn starts when Enter goes in, and is
 // over once the terminal has been quiet for a while. It costs no tokens either
 // way.
 
