@@ -79,6 +79,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux-packages
+          # Only for handing the files to the release jobs below, minutes later;
+          # the releases in zeltro-releases are where they're kept. At the default
+          # 90 days these filled the org's 2 GB Actions storage (Oct 2026).
+          retention-days: 1
           path: |
             release/*.deb
             release/*.rpm
@@ -138,6 +142,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}
+          # Only for handing the files to the release jobs below, minutes later;
+          # the releases in zeltro-releases are where they're kept. At the default
+          # 90 days these filled the org's 2 GB Actions storage (Oct 2026).
+          retention-days: 1
           path: release/*.zip
 
   windows:
@@ -203,6 +211,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-packages
+          # Only for handing the files to the release jobs below, minutes later;
+          # the releases in zeltro-releases are where they're kept. At the default
+          # 90 days these filled the org's 2 GB Actions storage (Oct 2026).
+          retention-days: 1
           path: |
             release/*.exe
             release/*.exe.blockmap
@@ -341,3 +353,22 @@ jobs:
           grep -E 'version|arm:|intel:' Casks/zeltro.rb
           git -c user.name='Zeltro release' -c user.email='canebaycomputers@gmail.com' commit -qam "zeltro ${version}"
           git push -q
+
+  # Artifacts count against the org's Actions storage until they expire, so a
+  # release run deletes its own as soon as the release jobs have taken them.
+  # A build that isn't a release keeps them, for a day, to download and test.
+  cleanup:
+    needs: [attach, repos, homebrew]
+    if: always() && (github.event_name == 'release' || inputs.attach_to_tag != '')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Delete this run's artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" \
+            --paginate -q '.artifacts[].id' | while read -r id; do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"
+          done

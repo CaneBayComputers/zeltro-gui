@@ -4781,6 +4781,11 @@ async function run() {
         && /"pack": "npm run build-ts && npm run protect && electron-builder --dir"/.test(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8')));
       check('releases are published to the public zeltro-releases repo',
         /repository: CaneBayComputers\/zeltro-releases/.test(wf) && /secrets\.RELEASES_TOKEN/.test(wf));
+      // Artifacts only carry the files from the build jobs to the release jobs.
+      // Kept 90 days, they filled the org's 2 GB of Actions storage (Oct 2026).
+      check('build artifacts are kept a day, and a release run deletes its own',
+        (wf.match(/- uses: actions\/upload-artifact@v4\n\s+with:\n\s+name: [^\n]+\n(?:\s+#[^\n]*\n)*\s+retention-days: 1/g) || []).length === 3
+        && /cleanup:[\s\S]*needs: \[attach, repos, homebrew\][\s\S]*actions: write[\s\S]*-X DELETE/.test(wf));
       check('no source goes into any platform\'s package',
         ['files', 'linux', 'win'].every((k) => (k === 'files' ? pkg.build.files : pkg.build[k].files).includes('!src/**/*.ts')));
       // A clean Windows machine has no Visual C++ runtime, and onnxruntime
