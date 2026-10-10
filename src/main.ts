@@ -1001,7 +1001,9 @@ ipcMain.handle('sandbox-claiming', async (_event: IpcMainInvokeEvent, hostId: st
 
 ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => {
   const result = await executorFor(hostId).exec(['ai-set', '--json-output']);
-  const fallback = { overrides: false, installed: null as string[] | null, agent: '', bus: false,
+  // reachable: the host's CLI answered at all. Without it, "too old" would be
+  // the wrong thing to tell anyone: there may be no Zeltro there.
+  const fallback = { reachable: false, overrides: false, installed: null as string[] | null, agent: '', bus: false,
     gui: false, guiEventAgents: [] as string[], sandbox: null as SandboxState | null };
   if (result.code !== 0) return fallback;
   try {
@@ -1009,6 +1011,7 @@ ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string 
     const gui = Number(parsed.gui_actions) >= 1;
     hostGuiActions.set(hostId, gui);
     return {
+      reachable: true,
       overrides: parsed.session_overrides === true,
       installed: Array.isArray(parsed.installed_agents) ? parsed.installed_agents : null,
       agent: parsed.agent || '',

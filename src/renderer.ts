@@ -4969,6 +4969,25 @@ async function setCreateProfile(profileId: string): Promise<void> {
 async function checkCreateReady(): Promise<void> {
     const warning = document.getElementById('create-no-agent');
     const classifyBtn = document.getElementById('create-classify-btn') as HTMLButtonElement;
+    // No host at all (a Windows PC before WSL setup, or a machine without
+    // Zeltro and no remotes): the way forward is setting one up, as on the
+    // New Project screen.
+    if (dashboardHosts.length === 0) {
+        if (warning) {
+            warning.innerHTML = `${escapeHtml(tr('dash.newProject.noHosts'))} ${escapeHtml(platformCaps?.wslSupported
+                ? tr('wsl.empty.body') : platformCaps?.remoteOnly ? tr('dash.newProject.noHostsWindows') : tr('dash.newProject.noHostsOther'))}
+                <div class="create-setup-actions">
+                ${platformCaps?.wslSupported
+                    ? `<button class="btn btn-primary btn-small" data-testid="create-setup-wsl"
+                               onclick="closeModal(); showWslSetup()">${tr('wsl.card.setUp')}</button>` : ''}
+                <button class="btn btn-secondary btn-small" data-testid="create-open-hosts"
+                        onclick="closeModal(); showSettings('hosts')">${tr('dash.newProject.openHostSettings')}</button>
+                </div>`;
+            warning.style.display = 'block';
+        }
+        if (classifyBtn) classifyBtn.disabled = true;
+        return;
+    }
     // Claiming the starter credit installs its agent, which can take a minute:
     // say so rather than leaving a dead button.
     const cached = hostAiCaps.get(createHost);
@@ -6559,6 +6578,8 @@ const AI_AGENT_NAMES: Record<string, string> = {
 // when asked to classify. So a profile is only ever sent to a host whose CLI
 // says it understands one.
 interface HostAiCaps {
+    /** The host's CLI answered. False: not installed, not set up, or unreachable. */
+    reachable?: boolean;
     overrides: boolean; installed: string[] | null; agent: string;
     /** The CLI knows `zeltro gui`. */
     gui?: boolean;
@@ -6585,6 +6606,12 @@ interface ProfileProblem { message: string; install?: string; /** Offer Settings
 async function profileProblem(profileId: string, hostId: string): Promise<ProfileProblem> {
     const hostLabel = dashboardHosts.find((h) => h.id === hostId)?.label || hostId;
     const caps = await aiCapsFor(hostId);
+    // Nothing answered: say that, not "too old". (A Windows PC whose WSL was
+    // never set up got "the Zeltro CLI on local is too old".)
+    if (caps.reachable === false) {
+        hostAiCaps.delete(hostId);
+        return { message: tr('flow.profiles.unreachable', { host: hostLabel }) };
+    }
 
     if (profileId === HOST_DEFAULT_PROFILE) {
         if (caps.agent) return { message: '' };

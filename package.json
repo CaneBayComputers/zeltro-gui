@@ -2,6 +2,7 @@
   "name": "zeltro-gui",
   "version": "1.0.0-beta.1",
   "description": "Professional GUI for Zeltro PHP Development Platform",
+  "homepage": "https://zeltro.ai",
   "main": "dist/main.js",
   "scripts": {
     "build-ts": "tsc",

@@ -247,6 +247,7 @@
   "flow.profiles.hostDefaultDetailUnknown": "Project ke host par `zeltro ai-set` jo bhi batata hai.",
   "flow.profiles.noAgentHere": "Yahan koi AI agent configure nahi hai. Settings → AI profiles mein ek set karein, ya koi profile chunein.",
   "flow.profiles.noAgentOnHost": "{host} par koi AI agent configure nahi hai. Us host ke liye Settings → AI profiles mein ek set karein, ya koi profile chunein.",
+  "flow.profiles.unreachable": "{host} par Zeltro jawab nahin de raha: shayad wahan abhi install ya set up nahin hai, ya machine band hai. Settings → Remotes mein dekhein.",
   "flow.profiles.ownKey": "apni key",
   "flow.profiles.via": "{host} ke zariye",
   "flow.remove.error": "Project remove karte waqt error: {error}",

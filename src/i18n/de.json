@@ -247,6 +247,7 @@
   "flow.profiles.hostDefaultDetailUnknown": "Was auch immer `zeltro ai-set` auf dem Host des Projekts sagt.",
   "flow.profiles.noAgentHere": "Hier ist kein KI-Agent konfiguriert. Richte einen unter Einstellungen → KI-Profile ein oder wähle ein Profil.",
   "flow.profiles.noAgentOnHost": "Auf {host} ist kein KI-Agent konfiguriert. Richte einen unter Einstellungen → KI-Profile für diesen Host ein oder wähle ein Profil.",
+  "flow.profiles.unreachable": "Zeltro antwortet auf {host} nicht: Es ist dort vielleicht noch nicht installiert oder eingerichtet, oder der Rechner ist aus. Prüfen Sie es unter Einstellungen → Remotes.",
   "flow.profiles.ownKey": "eigener Schlüssel",
   "flow.profiles.via": "über {host}",
   "flow.remove.error": "Fehler beim Entfernen des Projekts: {error}",

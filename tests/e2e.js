@@ -2085,6 +2085,46 @@ async function run() {
         JSON.stringify(credit.status));
     }
 
+    // Create with AI on a PC with nowhere to run Zeltro (Windows before WSL
+    // setup) offered "the Zeltro CLI on local is too old". It now says what's
+    // missing, with the way to set it up; and a host whose CLI doesn't answer
+    // is called unreachable, not old.
+    {
+      const r = await win.evaluate(async () => {
+        const ipc = require('electron').ipcRenderer;
+        const realInvoke = ipc.invoke;
+        const savedHosts = dashboardHosts.slice();
+        const savedCaps = platformCaps;
+        const out = {};
+        try {
+          dashboardHosts.splice(0, dashboardHosts.length);
+          platformCaps = { ...(savedCaps || {}), platform: 'win32', localZeltro: false, remoteOnly: true, wslSupported: true, wsl: false };
+          createProfileId = HOST_DEFAULT_PROFILE; createHost = 'local';
+          await checkCreateReady();
+          const w = document.getElementById('create-no-agent');
+          out.none = { html: w.innerHTML, disabled: document.getElementById('create-classify-btn').disabled };
+
+          dashboardHosts.splice(0, dashboardHosts.length, ...savedHosts);
+          ipc.invoke = async (ch, ...a) => ch === 'get-ai-caps'
+            ? { reachable: false, overrides: false, installed: null, agent: '', gui: false, guiEventAgents: [], sandbox: null }
+            : realInvoke.call(ipc, ch, ...a);
+          hostAiCaps.clear();
+          out.down = await profileProblem('some-profile', savedHosts[0]?.id || 'local');
+        } finally {
+          ipc.invoke = realInvoke;
+          dashboardHosts.splice(0, dashboardHosts.length, ...savedHosts);
+          platformCaps = savedCaps;
+          hostAiCaps.clear();
+          document.getElementById('create-no-agent').style.display = 'none';
+        }
+        return out;
+      });
+      check('Create with AI with no host to run on offers to set Zeltro up, not "CLI too old"',
+        /data-testid="create-setup-wsl"/.test(r.none.html) && !/too old/i.test(r.none.html) && r.none.disabled, r.none.html.slice(0, 160));
+      check('…and a host whose CLI doesn\'t answer is called unreachable, not old',
+        /isn't answering/.test(r.down.message) && !/too old/i.test(r.down.message), r.down.message);
+    }
+
     // A reachable SSH host without Zeltro offers to install it, and the sudo
     // password is asked for in the app, returned once, and not kept.
     {
@@ -4768,26 +4808,35 @@ async function run() {
       }
       check('the taskbar matches the installed shortcuts', /setAppUserModelId\('com\.canebaycomputers\.zeltro'\)/.test(mainW));
 
-      const wf = fsMod.readFileSync(pathMod.join(ROOT, '.github/workflows/build-packages.yml'), 'utf8');
-      check('releases build the Windows installer on a Windows runner',
-        /windows:\s*\n\s*runs-on: windows-latest/.test(wf) && /--win nsis/.test(wf));
+      // Releases are built on our own machines by scripts/release.sh (Linux
+      // here, macOS and Windows over ssh) and published from here: no CI.
+      const rel = fsMod.readFileSync(pathMod.join(ROOT, 'scripts/release.sh'), 'utf8');
+      const relMac = fsMod.readFileSync(pathMod.join(ROOT, 'scripts/release-mac.sh'), 'utf8');
+      const relWin = fsMod.readFileSync(pathMod.join(ROOT, 'scripts/release-windows.ps1'), 'utf8');
+      check('releases are built locally, with no GitHub Actions workflow',
+        !fsMod.existsSync(pathMod.join(ROOT, '.github/workflows/build-packages.yml')) && /build_linux/.test(rel) && /build_mac/.test(rel) && /build_windows/.test(rel));
+      check('the Windows installer is built on Windows, as NSIS', /--win nsis --x64/.test(relWin));
+      check('macOS builds both architectures, x64 under Rosetta with an x64 Node',
+        /for arch in arm64 x64/.test(rel) && /arch -x86_64/.test(relMac) && /node-\$ARCH/.test(relMac) && /lipo -archs/.test(relMac));
       check('a release carries what installed copies need to update',
-        /artifacts\/\*\*\/latest\.yml/.test(wf) && /artifacts\/\*\*\/\*\.exe\.blockmap/.test(wf) && /artifacts\/\*\*\/\*\.exe/.test(wf));
+        /Zeltro-Setup-\$VERSION\.exe\.blockmap/.test(rel) && /windows\/latest\.yml/.test(rel) && /Zeltro-Setup-\$VERSION\.exe/.test(rel));
       check('every release also carries the installer as Zeltro-Setup.exe, for the website\'s download link',
-        /cp "\$exe" artifacts\/windows-packages\/Zeltro-Setup\.exe/.test(wf)
-        && wf.indexOf('Fixed-name copy') < wf.indexOf('softprops/action-gh-release'));
-      check('each package\'s version is the release tag\'s', (wf.match(/Version from the release tag/g) || []).length >= 2);
-      check('every packaging job ships protected code', (wf.match(/- run: npm run protect/g) || []).length >= 2
+        /cp "\$OUT\/windows\/Zeltro-Setup-\$VERSION\.exe" "\$OUT\/windows\/Zeltro-Setup\.exe"/.test(rel));
+      check('each package\'s version is the release tag\'s',
+        /npm version --no-git-tag-version --allow-same-version "\$VERSION"/.test(rel)
+        && /npm version --no-git-tag-version --allow-same-version "\$VERSION"/.test(relMac) && /allow-same-version \$Version/.test(relWin));
+      check('every build ships protected code', [rel, relMac, relWin].every((x) => /npm run protect/.test(x))
         && /"pack": "npm run build-ts && npm run protect && electron-builder --dir"/.test(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8')));
-      check('releases are published to the public zeltro-releases repo',
-        /repository: CaneBayComputers\/zeltro-releases/.test(wf) && /secrets\.RELEASES_TOKEN/.test(wf));
+      check('releases are published to the public zeltro-releases repo, and only the newest stays',
+        /RELEASES_REPO=CaneBayComputers\/zeltro-releases/.test(rel) && /gh release delete "\$old"/.test(rel) && /--latest/.test(rel));
+      check('nothing is published unless every platform built', /missing \$f/.test(rel) && rel.indexOf('missing $f') < rel.indexOf('publish_all() {'));
       check('no source goes into any platform\'s package',
         ['files', 'linux', 'win'].every((k) => (k === 'files' ? pkg.build.files : pkg.build[k].files).includes('!src/**/*.ts')));
       // A clean Windows machine has no Visual C++ runtime, and onnxruntime
       // (dictation) cannot load without it. It ships app-local, beside the module.
       check('the Windows build ships the Visual C++ runtime beside onnxruntime',
-        /msvcp140\.dll/.test(wf) && /msvcp140_1\.dll/.test(wf) && /vcruntime140\.dll/.test(wf) && /vcruntime140_1\.dll/.test(wf)
-        && /onnxruntime-node\/bin\/napi-v6\/win32\/x64/.test(wf));
+        /msvcp140\.dll/.test(relWin) && /msvcp140_1\.dll/.test(relWin) && /vcruntime140\.dll/.test(relWin) && /vcruntime140_1\.dll/.test(relWin)
+        && /onnxruntime-node\\bin\\napi-v6\\win32\\x64/.test(relWin));
       const pkgU = JSON.parse(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8'));
       check('native libraries are unpacked from the asar so the OS can load them',
         ['node_modules/sharp/**', 'node_modules/@img/**', 'node_modules/onnxruntime-node/**']
