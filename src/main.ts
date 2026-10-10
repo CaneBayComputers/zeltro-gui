@@ -952,59 +952,12 @@ app.on('before-quit', () => { for (const cleanup of [...liveKeyFiles]) void clea
 // session is only given ZELTRO_GUI_SESSION where something will read it.
 const hostGuiActions = new Map<string, boolean>();
 
-// The complimentary starter credit (`zeltro sandbox`). A fresh install with no
-// AI chosen builds on it, so it matters only while a host's agent is empty.
-// null means this host's CLI has no such thing, or its answer can't be read.
-interface SandboxState {
-  claimed: boolean; inUse: boolean; usedUp: boolean;
-  creditUsd: number | null; remainingUsd: number | null;
-}
-
-async function sandboxStatus(hostId: string): Promise<SandboxState | null> {
-  const result = await executorFor(hostId).exec(['sandbox', 'status', '--json-output']);
-  try {
-    const parsed = JSON.parse(result.stdout || '');
-    if (typeof parsed.claimed !== 'boolean') return null;
-    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-    return { claimed: parsed.claimed, inUse: parsed.in_use === true, usedUp: parsed.used_up === true,
-      creditUsd: num(parsed.credit_usd), remainingUsd: num(parsed.remaining_usd) };
-  } catch {
-    return null;
-  }
-}
-
-// One claim per host at a time: the first launch and a Create opened straight
-// away would otherwise both install the credit's agent.
-const sandboxClaims = new Map<string, Promise<{ ok: boolean; error?: string; isNew?: boolean }>>();
-
-function claimSandbox(hostId: string): Promise<{ ok: boolean; error?: string; isNew?: boolean }> {
-  let pending = sandboxClaims.get(hostId);
-  if (!pending) {
-    pending = (async () => {
-      if (hostId === WSL_HOST_ID) await readWindowsHardwareId();
-      const result = await executorFor(hostId).exec(['sandbox', 'claim', '--json-output']);
-      try {
-        const parsed = JSON.parse(result.stdout || '');
-        if (parsed.status === 'success') return { ok: true, isNew: parsed.new === true };
-        return { ok: false, error: String(parsed.error || 'unknown') };
-      } catch {
-        return { ok: false, error: result.code === 0 ? 'unknown' : 'unsupported' };
-      }
-    })().finally(() => sandboxClaims.delete(hostId));
-    sandboxClaims.set(hostId, pending);
-  }
-  return pending;
-}
-
-ipcMain.handle('sandbox-claim', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => claimSandbox(hostId));
-ipcMain.handle('sandbox-claiming', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => sandboxClaims.has(hostId));
-
 ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => {
   const result = await executorFor(hostId).exec(['ai-set', '--json-output']);
   // reachable: the host's CLI answered at all. Without it, "too old" would be
   // the wrong thing to tell anyone: there may be no Zeltro there.
   const fallback = { reachable: false, overrides: false, installed: null as string[] | null, agent: '', bus: false,
-    gui: false, guiEventAgents: [] as string[], sandbox: null as SandboxState | null };
+    gui: false, guiEventAgents: [] as string[] };
   if (result.code !== 0) return fallback;
   try {
     const parsed = JSON.parse(result.stdout);
@@ -1019,8 +972,7 @@ ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string 
       gui,
       // The agents whose own hooks report turn-done and needs-input. For the
       // rest, the app watches the terminal instead.
-      guiEventAgents: Array.isArray(parsed.gui_event_agents) ? parsed.gui_event_agents : [],
-      sandbox: parsed.agent ? null : await sandboxStatus(hostId)
+      guiEventAgents: Array.isArray(parsed.gui_event_agents) ? parsed.gui_event_agents : []
     };
   } catch {
     return fallback;
@@ -3593,7 +3545,7 @@ const classifyOnlyHosts = new Set<string>();
 interface Classification {
   status: 'success' | 'error';
   message?: string;
-  /** The CLI's error code, e.g. ai_agent_unavailable when the starter credit is spent. */
+  /** The CLI's error code, e.g. ai_agent_unavailable. */
   error?: string;
   project_name: string | null;
   recommended: 'app' | 'framework';
@@ -4523,42 +4475,6 @@ class SshExecutor implements Executor {
 // The distro is a separate machine as far as the environment goes: variables
 // set here do not cross wsl.exe. Everything a command needs is therefore
 // written into the command itself, exactly as over SSH.
-// The PC's SMBIOS UUID, for the starter credit: the CLI in WSL keys the credit
-// to a hash of it. It can read it through powershell.exe itself, but not with
-// WSL interop off, and its fallback (/etc/machine-id) changes with every distro
-// reinstall. It's the number Linux reads too, so a dual-boot PC shares one
-// credit. Only the CLI's hash of it ever leaves the machine.
-let windowsHardwareId = '';
-let windowsHardwareIdRead: Promise<void> | null = null;
-
-function readWindowsHardwareId(): Promise<void> {
-  if (process.platform !== 'win32') return Promise.resolve();
-  if (!windowsHardwareIdRead) {
-    windowsHardwareIdRead = new Promise((resolve) => {
-      const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-        '(Get-CimInstance Win32_ComputerSystemProduct).UUID'], { windowsHide: true });
-      let out = '';
-      const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, 15000);
-      child.stdout?.on('data', (d: Buffer) => { out += d.toString(); });
-      const done = () => {
-        clearTimeout(timer);
-        const id = out.trim().toUpperCase();
-        // Some boards report all zeros or all Fs: shared by every such PC, so no use.
-        if (/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/.test(id)
-            && !/^[0-]+$/.test(id) && !/^[F-]+$/.test(id)) windowsHardwareId = id;
-        resolve();
-      };
-      child.on('close', done);
-      child.on('error', done);
-    });
-  }
-  return windowsHardwareIdRead;
-}
-
-function hardwareIdEnv(env: CommandEnv): CommandEnv {
-  return windowsHardwareId && !('ZELTRO_HARDWARE_ID' in env) ? { ZELTRO_HARDWARE_ID: windowsHardwareId, ...env } : env;
-}
-
 class WslExecutor implements Executor {
   readonly label: string;
   readonly host: WslHostRecord;
@@ -4573,7 +4489,7 @@ class WslExecutor implements Executor {
   }
 
   private zeltroCommand(args: string[], env: CommandEnv = {}): string {
-    return `${REMOTE_PATH_PREFIX} NO_COLOR=1 ${remoteEnvPrefix(hardwareIdEnv(env))} ${this.zeltroBin()} ${args.map(shq).join(' ')}`;
+    return `${REMOTE_PATH_PREFIX} NO_COLOR=1 ${remoteEnvPrefix(env)} ${this.zeltroBin()} ${args.map(shq).join(' ')}`;
   }
 
   /** Run a bash script in the distro. `user` defaults to the distro's Zeltro user. */
@@ -4631,7 +4547,7 @@ class WslExecutor implements Executor {
     const pty = require('node-pty');
     const bin = command === 'zeltro' ? this.zeltroBin() : command;
     const script = `cd ${shq(cwd)} 2>/dev/null || cd ~; export TERM=xterm-256color; `
-      + `${REMOTE_PATH_PREFIX} ${remoteEnvPrefix(command === 'zeltro' ? hardwareIdEnv(env) : env)} exec ${bin} ${args.map(shq).join(' ')}`;
+      + `${REMOTE_PATH_PREFIX} ${remoteEnvPrefix(env)} exec ${bin} ${args.map(shq).join(' ')}`;
     const proc = pty.spawn(wslExe(), wslArgs(this.host.distro, this.host.user, script), {
       name: 'xterm-256color', cols, rows, cwd: os.homedir(), env: { ...process.env }
     });
@@ -5081,7 +4997,6 @@ async function claimInBackground(): Promise<void> {
 }
 
 app.whenReady().then(() => {
-  void readWindowsHardwareId();
   setTimeout(() => { void recheckLicense(); }, 15000);
   setInterval(() => { void recheckLicense(); }, 6 * 60 * 60 * 1000);
   setTimeout(() => { void claimInBackground(); }, 20000);
