@@ -900,6 +900,8 @@
   "license.startup.personal": "Continuer pour un usage personnel",
   "page.settings.general.autoCli": "Garder Zeltro CLI à jour sur les hôtes distants",
   "page.settings.general.autoCliHelp": "Au démarrage, chaque hôte distant et WSL dont Zeltro CLI est en retard reçoit `zeltro update`, une mise à jour rapide qui ne touche pas aux projets en cours. Mises à jour, en bas de page, montre chaque hôte et permet de le mettre à jour à la main.",
+  "page.settings.general.autoCliLocal": "Garder la CLI Zeltro à jour sur cet ordinateur",
+  "page.settings.general.autoCliLocalHelp": "Pareil, pour la CLI de cet ordinateur. Désactivez-le si vous travaillez ici sur le code de la CLI : activé dans l'app installée, désactivé quand Zeltro tourne depuis les sources.",
   "flow.updates.cliOn": "Zeltro CLI sur {host}",
   "flow.updates.cliPackage": "Installé comme paquet système ; mettez-le à jour avec le gestionnaire de paquets du système.",
   "flow.updates.cliUpdated": "Zeltro CLI mis à jour sur {host}.",

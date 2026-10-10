@@ -884,6 +884,8 @@
   "license.startup.personal": "Personal use ke liye aage badhein",
   "page.settings.general.autoCli": "Remote hosts par Zeltro CLI up to date rakhein",
   "page.settings.general.autoCliHelp": "Startup par, har remote host aur WSL jiska Zeltro CLI purana hai, use `zeltro update` milta hai, ek chhota pull jo chal rahe projects ko nahi chhedta. Footer mein Updates har host dikhata hai aur haath se bhi update kar sakta hai.",
+  "page.settings.general.autoCliLocal": "Is computer par Zeltro CLI up to date rakhein",
+  "page.settings.general.autoCliLocalHelp": "Yahi, is computer ki apni CLI ke liye. Agar aap yahan CLI ke code par kaam karte hain to ise band rakhein: installed app mein yeh chalu hai, aur source se chalne par band.",
   "flow.updates.cliOn": "{host} par Zeltro CLI",
   "flow.updates.cliPackage": "System package ke roop mein install hai; ise system ke package manager se update karein.",
   "flow.updates.cliUpdated": "{host} par Zeltro CLI update ho gaya.",

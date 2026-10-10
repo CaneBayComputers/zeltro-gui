@@ -868,6 +868,8 @@
   "license.startup.personal": "個人利用として続ける",
   "page.settings.general.autoCli": "リモートホストの Zeltro CLI を最新に保つ",
   "page.settings.general.autoCliHelp": "起動時に、Zeltro CLI が古いリモートホストと WSL で `zeltro update` を実行します。実行中のプロジェクトには影響しない短い更新です。フッターの「更新」で各ホストを確認し、手動でも更新できます。",
+  "page.settings.general.autoCliLocal": "このコンピューターの Zeltro CLI を最新に保つ",
+  "page.settings.general.autoCliLocalHelp": "同じことを、このコンピューター自身の CLI に対して行います。ここで CLI のコードを開発している場合はオフにしてください。インストール版ではオン、ソースから実行した場合はオフが既定です。",
   "flow.updates.cliOn": "{host} の Zeltro CLI",
   "flow.updates.cliPackage": "システムパッケージとしてインストールされています。システムのパッケージマネージャーで更新してください。",
   "flow.updates.cliUpdated": "{host} の Zeltro CLI を更新しました。",

@@ -2014,6 +2014,45 @@ async function run() {
       check('…with no price shown anywhere in it', ![empty, good, down].some((r) => /\$\s?\d|US\$|99[.,]99/.test(r.text)));
     }
 
+    // This computer's own CLI updates automatically too, on its own switch:
+    // on for the installed app, off when running from source (a dev checkout).
+    {
+      const r = await win.evaluate(async () => {
+        const ipc = require('electron').ipcRenderer;
+        const realInvoke = ipc.invoke;
+        const out = { defaultOn: (await realInvoke.call(ipc, 'local-cli-auto')).on };
+        const ran = [];
+        let on = true;
+        ipc.invoke = async (ch, ...a) => {
+          if (ch === 'local-cli-auto') return { on };
+          if (ch === 'cli-host-status' && a[0] === 'local') return { hostId: 'local', kind: 'git', local: 'aaa', remote: 'bbb', behind: 3, dirty: false };
+          if (ch === 'cli-host-update') { ran.push(a[0]); return { ok: true, output: '' }; }
+          return realInvoke.call(ipc, ch, ...a);
+        };
+        const hadLocal = dashboardHosts.some((h) => h.id === 'local');
+        if (!hadLocal) dashboardHosts.push({ id: 'local', label: 'This computer' });
+        try {
+          await autoUpdateLocalCli();
+          out.ranWhenOn = ran.slice();
+          ran.length = 0; on = false;
+          await autoUpdateLocalCli();
+          out.ranWhenOff = ran.slice();
+        } finally {
+          ipc.invoke = realInvoke;
+          if (!hadLocal) dashboardHosts.splice(dashboardHosts.findIndex((h) => h.id === 'local'), 1);
+        }
+        await realInvoke.call(ipc, 'set-local-cli-auto', true);
+        out.savedOn = (await realInvoke.call(ipc, 'local-cli-auto')).on;
+        await realInvoke.call(ipc, 'set-local-cli-auto', false);
+        out.savedOff = (await realInvoke.call(ipc, 'local-cli-auto')).on;
+        return out;
+      });
+      check('this computer\'s CLI is left alone by default when Zeltro runs from source', r.defaultOn === false, JSON.stringify(r));
+      check('…with its switch on, a CLI that is behind gets updated; off, nothing runs',
+        JSON.stringify(r.ranWhenOn) === '["local"]' && r.ranWhenOff.length === 0, JSON.stringify(r));
+      check('…and the switch is remembered', r.savedOn === true && r.savedOff === false, JSON.stringify(r));
+    }
+
     // No complimentary AI credit (Shawn, 2026-10-10): the app never claims or
     // asks for one. With no AI chosen, Create with AI says so and offers
     // choosing one; nothing is set up behind the person's back.

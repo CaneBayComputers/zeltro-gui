@@ -669,6 +669,9 @@ interface UiSettings {
   language?: string; languageChosen?: boolean; agentLanguage?: boolean;
   /** Which version of the terms was accepted; asked again when TERMS_VERSION moves. */
   termsAccepted?: string;
+  /** Keep this computer's own Zeltro CLI updated at startup. Unset: on for the
+   *  installed app, off when running from source (a dev checkout). */
+  autoUpdateLocalCli?: boolean;
 }
 
 function uiSettingsPath(): string {
@@ -4685,6 +4688,18 @@ function installId(): string {
 function termsAccepted(): boolean {
   return readUiSettings().termsAccepted === TERMS_VERSION;
 }
+
+// This computer's CLI, updated automatically or not. An installed app keeps it
+// current by default, like its remotes; a run from source leaves it alone, since
+// there the CLI is usually a checkout someone is working in.
+ipcMain.handle('local-cli-auto', async () => {
+  const set = readUiSettings().autoUpdateLocalCli;
+  return { on: typeof set === 'boolean' ? set : app.isPackaged, explicit: typeof set === 'boolean' };
+});
+ipcMain.handle('set-local-cli-auto', async (_event: IpcMainInvokeEvent, on: boolean) => {
+  writeUiSettings({ autoUpdateLocalCli: on === true });
+  return { on: on === true };
+});
 
 ipcMain.handle('terms-state', async () => ({
   accepted: termsAccepted(), version: TERMS_VERSION, termsUrl: TERMS_URL, privacyUrl: PRIVACY_URL

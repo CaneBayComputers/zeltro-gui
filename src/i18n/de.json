@@ -884,6 +884,8 @@
   "license.startup.personal": "Weiter für private Nutzung",
   "page.settings.general.autoCli": "Zeltro CLI auf Remote-Hosts aktuell halten",
   "page.settings.general.autoCliHelp": "Beim Start bekommt jeder Remote-Host und WSL mit veraltetem Zeltro CLI `zeltro update`, ein schneller Pull, der laufende Projekte in Ruhe lässt. Updates in der Fußzeile zeigt jeden Host und aktualisiert ihn auch von Hand.",
+  "page.settings.general.autoCliLocal": "Zeltro CLI auf diesem Computer aktuell halten",
+  "page.settings.general.autoCliLocalHelp": "Dasselbe für die CLI dieses Computers. Schalten Sie es aus, wenn Sie hier am Code der CLI arbeiten: In der installierten App ist es an, beim Start aus dem Quellcode aus.",
   "flow.updates.cliOn": "Zeltro CLI auf {host}",
   "flow.updates.cliPackage": "Als Systempaket installiert; aktualisiere es mit dem Paketmanager des Systems.",
   "flow.updates.cliUpdated": "Zeltro CLI auf {host} aktualisiert.",

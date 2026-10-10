@@ -8202,6 +8202,7 @@ async function submitEditProject(): Promise<void> {
 (window as any).__sshCredentials = () => sshCredentials;
 (window as any).configureSshHost = configureSshHost;
 (window as any).installZeltroOnHost = installZeltroOnHost;
+(window as any).setAutoLocalCli = setAutoLocalCli;
 (window as any).addExistingFolder = addExistingFolder;
 (window as any).browseFolderToAdd = browseFolderToAdd;
 (window as any).createFolderProject = createFolderProject;
@@ -8496,6 +8497,10 @@ function autoCliUpdates(): boolean {
     try { return localStorage.getItem(AUTO_CLI_KEY) !== 'off'; } catch { return true; }
 }
 
+function setAutoLocalCli(on: boolean): void {
+    void ipcRenderer.invoke('set-local-cli-auto', on);
+}
+
 function setAutoCliUpdates(on: boolean): void {
     try { localStorage.setItem(AUTO_CLI_KEY, on ? 'on' : 'off'); } catch { /* private mode */ }
 }
@@ -8549,10 +8554,24 @@ async function runHostCliUpdate(hostId: string, quiet = false): Promise<boolean>
     return !!result.ok;
 }
 
+// This computer's own CLI, on its own switch (Settings → General). The same
+// rules as the remotes: a clean git checkout that's behind, nothing else.
+async function autoUpdateLocalCli(): Promise<void> {
+    if (!dashboardHosts.some((h) => h.id === 'local')) return;
+    const setting = await ipcRenderer.invoke('local-cli-auto').catch(() => ({ on: false }));
+    if (!setting?.on) return;
+    const status: HostCliStatus | null = await ipcRenderer.invoke('cli-host-status', 'local').catch(() => null);
+    if (!status || status.kind !== 'git' || status.behind <= 0 || status.dirty || status.error) return;
+    const result = await ipcRenderer.invoke('cli-host-update', 'local');
+    if (result?.ok) showSuccess(tr('flow.updates.cliAutoUpdated', { hosts: tr('common.thisComputer') }));
+    else showError(tr('flow.updates.cliUpdateFailed', { host: tr('common.thisComputer'), detail: result?.output || '' }));
+}
+
 // Startup: every remote host whose CLI is a clean checkout behind its upstream
 // is updated, and one line says which. Unreachable hosts are skipped quietly;
 // the Updates panel shows them.
 async function autoUpdateHostClis(): Promise<void> {
+    await autoUpdateLocalCli();
     if (!autoCliUpdates()) return;
     await refreshHostCliStatus();
     const due = Object.values(hostCliStatus).filter((h) => h.kind === 'git' && h.behind > 0 && !h.dirty && !h.error);
@@ -8777,6 +8796,8 @@ function renderAgentGuiSettings(): void {
     if (box) box.checked = agentGuiEnabled();
     const cli = document.getElementById('auto-cli-updates') as HTMLInputElement | null;
     if (cli) cli.checked = autoCliUpdates();
+    const local = document.getElementById('auto-cli-local') as HTMLInputElement | null;
+    if (local) void ipcRenderer.invoke('local-cli-auto').then((s: { on: boolean }) => { local.checked = !!s?.on; });
     for (const which of Object.keys(NOTIFY_KEYS) as NotifyPref[]) {
         const el = document.getElementById(`notify-${which}`) as HTMLInputElement | null;
         if (el) el.checked = notifyPref(which);

@@ -538,6 +538,14 @@
                         </label>
                         <span class="form-help" data-i18n="page.settings.general.autoCliHelp">At startup, each remote host and WSL whose Zeltro CLI is behind gets `zeltro update`, a quick pull that leaves running projects alone. Updates, in the footer, shows each host and can update it by hand.</span>
                     </div>
+                    <div class="form-group">
+                        <label class="checkbox-row">
+                            <input type="checkbox" id="auto-cli-local" data-testid="auto-cli-local"
+                                   onchange="setAutoLocalCli(this.checked)">
+                            <span data-i18n="page.settings.general.autoCliLocal">Keep Zeltro CLI up to date on this computer</span>
+                        </label>
+                        <span class="form-help" data-i18n="page.settings.general.autoCliLocalHelp">The same, for this computer's own CLI. Turn it off if you work on the CLI's code here: it's on for the installed app and off when Zeltro runs from source.</span>
+                    </div>
                     <div class="form-group notify-prefs" data-testid="notify-prefs">
                         <label data-i18n="page.settings.general.notifyTitle">Notifications from agents</label>
                         <label class="checkbox-row"><input type="checkbox" id="notify-turn" data-testid="notify-turn"
