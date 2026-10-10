@@ -2085,6 +2085,124 @@ async function run() {
         JSON.stringify(credit.status));
     }
 
+    // Folder projects (CLI #113): a plain folder with AI sessions, made with
+    // `zeltro new folder` or added with `zeltro add`. Fed the CLI's documented
+    // status JSON, so this runs whether or not the installed CLI has them yet.
+    {
+      const r = await win.evaluate(async () => {
+        const ipc = require('electron').ipcRenderer;
+        const realInvoke = ipc.invoke;
+        const realConfirm = window.confirm;
+        const saved = projects.slice();
+        const out = {};
+        const folderJson = (name, origin, missing) => ({ name, kind: 'folder', origin, path: `/home/me/${name}`, missing,
+          folder_exists: !missing, docker_running: false, port_mapped: false, external_port: null, project_ip: null,
+          local_url: null, lan_url: null, ping_status: 'not_applicable', http_status: 'not_applicable',
+          metadata: { display_name: name, emoji: '📁' } });
+        try {
+          projects.splice(0, projects.length);
+          parseProjectStatusJSON(JSON.stringify({ projects: [
+            folderJson('photo-renamer', 'created', false), folderJson('old-scripts', 'added', false), folderJson('gone-folder', 'added', true)
+          ] }), 'local', true);
+          renderProjects();
+          const row = (n) => document.querySelector(`[data-testid="project-row-${n}"]`);
+          const ids = (n) => [...(row(n)?.querySelectorAll('[data-testid]') || [])].map((e) => e.dataset.testid);
+          out.created = ids('photo-renamer');
+          out.added = ids('old-scripts');
+          out.missing = ids('gone-folder');
+          out.pathText = row('photo-renamer')?.querySelector('.folder-path')?.textContent || '';
+          out.missingText = row('gone-folder')?.textContent || '';
+          out.dot = row('photo-renamer')?.querySelector('.project-status-dot')?.className || '';
+          out.stoppedFilter = projects.filter(isStopped).length;
+
+          // Removing: an added folder is forgotten, a created one goes to the trash.
+          const asked = [];
+          window.confirm = (q) => { asked.push(q); return true; };
+          const calls = [];
+          ipc.invoke = async (ch, ...a) => {
+            if (ch === 'execute-zeltro-on' && a[1] === 'remove') {
+              calls.push(a[2]);
+              const added = a[2][0] === 'old-scripts';
+              return { code: 0, stdout: JSON.stringify({ action: 'remove_project', kind: 'folder', origin: added ? 'added' : 'created',
+                files_deleted: !added, status: 'success' }) };
+            }
+            if (ch === 'execute-zeltro-on' && a[1] === 'status') return { code: 0, stdout: '{"projects":[]}' };
+            return realInvoke.call(ipc, ch, ...a);
+          };
+          const seed = () => { projects.splice(0, projects.length); parseProjectStatusJSON(JSON.stringify({ projects: [
+            folderJson('photo-renamer', 'created', false), folderJson('old-scripts', 'added', false) ] }), 'local', true); };
+          seed();
+          await removeFolderProject('old-scripts');
+          seed();   // removing reloads the list, which the stub answers empty
+          await removeFolderProject('photo-renamer');
+          out.asked = asked;
+          out.removeArgs = calls;
+
+          // Adding: the CLI's error codes become plain sentences on the right field.
+          let folders = false;
+          ipc.invoke = async (ch, ...a) => {
+            if (ch === 'host-supports-folders') return folders;
+            if (ch === 'execute-zeltro-on' && a[1] === 'add') {
+              return { code: 1, stdout: JSON.stringify({ action: 'add_folder', status: 'error', error: 'already_added', project_name: 'old-scripts' }) };
+            }
+            return realInvoke.call(ipc, ch, ...a);
+          };
+          const shownKinds = () => [...document.querySelectorAll('#new-project-choice [data-testid^="kind-"]')]
+            .filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.dataset.testid);
+          showModal('new-project-modal');
+          showProjectKindStep();
+          await new Promise((res) => setTimeout(res, 100));
+          out.kindsOldCli = shownKinds();
+          folders = true;
+          showProjectKindStep();
+          await new Promise((res) => setTimeout(res, 100));
+          out.kinds = shownKinds();
+          newProjectHost = 'local';
+          await chooseProjectKind('existing');
+          out.addFormShown = getComputedStyle(document.getElementById('add-folder-form')).display !== 'none';
+          out.browseShown = getComputedStyle(document.getElementById('add-folder-browse')).display !== 'none';
+          document.getElementById('add-folder-path').value = '~/old-scripts';
+          await addExistingFolder();
+          out.addError = document.getElementById('add-folder-path-error').textContent;
+          closeAllModals();
+
+          // Create with AI: a folder candidate has no database to choose.
+          renderClassification({ status: 'success', project_name: 'photo-renamer', recommended: 'folder', customization_requested: true,
+            candidates: [{ kind: 'folder', slug: 'folder', display: 'Just a folder', reason: 'A script, not a website.' },
+                         { kind: 'framework', slug: 'python', display: 'Python', reason: 'If it grows a web UI.' }] });
+          out.candTag = document.querySelector('[data-testid="candidate-folder"] .candidate-tag')?.textContent || '';
+          out.candSelected = document.querySelector('[data-testid="candidate-folder"]')?.classList.contains('selected');
+          out.dbHidden = getComputedStyle(document.getElementById('create-database-group')).display === 'none';
+        } finally {
+          ipc.invoke = realInvoke;
+          window.confirm = realConfirm;
+          projects.splice(0, projects.length, ...saved);
+          renderProjects();
+          closeAllModals();
+        }
+        return out;
+      });
+      check('a folder project shows its folder, not a web address, and no start/stop',
+        r.created.includes('modify-photo-renamer') && r.created.includes('open-folder-photo-renamer') && r.created.includes('folder-path-photo-renamer')
+        && !r.created.some((t) => /^(start|stop|disable|url)-/.test(t)) && /photo-renamer$/.test(r.pathText) && /folder/.test(r.dot),
+        JSON.stringify({ created: r.created, path: r.pathText, dot: r.dot }));
+      check('…it is never counted as stopped', r.stoppedFilter === 0, String(r.stoppedFilter));
+      check('…a missing added folder says so and can only be forgotten',
+        r.missing.includes('trash-gone-folder') && !r.missing.includes('modify-gone-folder') && /not found/i.test(r.missingText),
+        JSON.stringify(r.missing));
+      check('…removing an added folder only forgets it; a created one goes to the trash',
+        /stay where they are/.test(r.asked[0] || '') && /trash/.test(r.asked[1] || '')
+        && JSON.stringify(r.removeArgs) === '[["old-scripts","--json-output"],["photo-renamer","--json-output"]]', JSON.stringify(r.asked));
+      check('New Project offers a plain folder and adding an existing one',
+        ['kind-framework', 'kind-app', 'kind-folder', 'kind-existing'].every((k) => r.kinds.includes(k)), r.kinds.join(','));
+      check('…but not where that host\'s CLI has no folder projects yet',
+        r.kindsOldCli.join(',') === 'kind-framework,kind-app', r.kindsOldCli.join(','));
+      check('…adding one browses this computer, and turns the CLI\'s error code into a sentence',
+        r.addFormShown && r.browseShown && /already added, as “old-scripts”/.test(r.addError), r.addError);
+      check('Create with AI can recommend just a folder, with no database to choose',
+        r.candSelected && /no web server or database/i.test(r.candTag) && r.dbHidden, JSON.stringify({ tag: r.candTag, db: r.dbHidden }));
+    }
+
     // Create with AI on a PC with nowhere to run Zeltro (Windows before WSL
     // setup) offered "the Zeltro CLI on local is too old". It now says what's
     // missing, with the way to set it up; and a host whose CLI doesn't answer

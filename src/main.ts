@@ -4032,6 +4032,29 @@ ipcMain.handle('get-home-directory', async (): Promise<string> => {
 });
 
 // Handler for showing directory dialog (alias for select-directory)
+// Whether a host's CLI has folder projects (`zeltro new folder`, `zeltro add`;
+// zeltro-cli #113). Asked, not assumed: the GUI and CLI ship separately, and
+// an older CLI would fail both. Remembered for ten minutes per host.
+const folderSupport = new Map<string, { ok: boolean; at: number }>();
+ipcMain.handle('host-supports-folders', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => {
+  const cached = folderSupport.get(hostId);
+  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.ok;
+  const help = await executorFor(hostId).exec(['help']);
+  const ok = /zeltro new folder/.test(stripAnsi(help.stdout + help.stderr));
+  folderSupport.set(hostId, { ok, at: Date.now() });
+  return ok;
+});
+
+// A folder project's folder, in the file manager. This machine only: a remote
+// host's folder isn't on this computer's disk.
+ipcMain.handle('open-local-folder', async (_event: IpcMainInvokeEvent, folder: string) => {
+  try {
+    if (!folder || !path.isAbsolute(folder) || !fs.statSync(folder).isDirectory()) return { ok: false };
+  } catch { return { ok: false }; }
+  const err = await shell.openPath(folder);
+  return { ok: !err, error: err || undefined };
+});
+
 ipcMain.handle('show-directory-dialog', async (event: IpcMainInvokeEvent, options: SelectDirectoryOptions = {}): Promise<{ filePaths: string[] } | null> => {
   debugLog('Show directory dialog request', { options, mainWindowExists: !!mainWindow });
   
@@ -5554,17 +5577,20 @@ function composePathFor(projectName: string): string | null {
 //
 // This was also the last filesystem write, which is what lets a remote host
 // need no file access at all.
+// On the project's own host: this used to run on this machine whatever host
+// the project was created on, so a remote project's name and emoji went astray.
 ipcMain.handle('update-project-metadata', async (
   _event: IpcMainInvokeEvent,
   projectName: string,
-  metadata: ProjectMetadata
+  metadata: ProjectMetadata,
+  hostId: string = 'local'
 ): Promise<{ success: boolean; error?: string }> => {
-  const args = ['set-metadata', projectName, '--json-output'];
+  const args = [projectName, '--json-output'];
   if (metadata.emoji) args.push('--emoji', metadata.emoji);
   if (metadata.display_name) args.push('--name', metadata.display_name);
   if (metadata.description) args.push('--description', metadata.description);
 
-  const result = await runZeltro(args);
+  const result = await executorFor(hostId).exec(['set-metadata', ...args]);
   if (result.code !== 0) {
     return { success: false, error: result.stderr || result.stdout || t('sys.metadata.failed') };
   }
