@@ -3983,11 +3983,14 @@ async function maybeResumeWslSetup(): Promise<void> {
     }
 }
 
-ipcRenderer.on('wsl-setup-event', (_event: any, ev: { type: string; step?: string; status?: string; detail?: string; text?: string }) => {
+ipcRenderer.on('wsl-setup-event', (_event: any, ev: { type: string; step?: string; status?: string; detail?: string; text?: string; reason?: string }) => {
     if (ev.type === 'step' && ev.step) {
         wslSteps[ev.step] = { status: ev.status || 'running', detail: ev.detail || '' };
         if (ev.status === 'done' || ev.status === 'failed' || ev.status === 'skipped') {
-            track('wsl_setup', { step: ev.step, result: ev.status });
+            // A failure says why, as a code (the step alone told us nothing).
+            track('wsl_setup', ev.status === 'failed'
+                ? { step: ev.step, result: ev.status, reason: ev.reason || 'unknown' }
+                : { step: ev.step, result: ev.status });
         }
         renderWslSetup();
     } else if (ev.type === 'log' && ev.text) {

@@ -201,6 +201,15 @@ export function classifyInstallFailure(output: string): 'wsl.error.hypervisor' |
     ? 'wsl.error.hypervisor' : null;
 }
 
+/**
+ * Why WSL setup stopped, as a short label the usage report accepts: dots for
+ * slashes ("Wsl/InstallDistro/0x80370102" → "Wsl.InstallDistro.0x80370102"),
+ * nothing but letters, digits and ._+-, at most 40 characters.
+ */
+export function wslReason(code: string): string {
+  return String(code || 'unknown').replace(/\//g, '.').replace(/[^A-Za-z0-9._+-]/g, '').slice(0, 40) || 'unknown';
+}
+
 /** UAC declined, as Start-Process reports it. */
 export function uacDeclined(output: string): boolean {
   return /canceled by the user|cancelled by the user|0x800704C7/i.test(output);

@@ -4151,6 +4151,23 @@ async function run() {
         W.classifyInstallFailure(decoded) === 'wsl.error.hypervisor' && W.distroListed(decoded, 'ubuntu-24.04')
         && !decoded.includes('\0'), JSON.stringify(decoded.slice(0, 40)));
       check('a Linux program\'s UTF-8 output is left as it is', W.decodeWslOutput(Buffer.from('héllo')) === 'héllo');
+      // A failed WSL setup reports why, as a code: the step alone left a real
+      // user's two failures unexplained (Oct 2026).
+      check('a WSL setup failure reports a usable reason code',
+        W.wslReason('Wsl/InstallDistro/0x80370102') === 'Wsl.InstallDistro.0x80370102'
+        && W.wslReason('wsl.error.hypervisor') === 'wsl.error.hypervisor' && W.wslReason('exit_1') === 'exit_1'
+        && W.wslReason('') === 'unknown' && W.wslReason('C:\\Users\\me secret') === 'CUsersmesecret'
+        && W.wslReason('x'.repeat(60)).length === 40);
+      {
+        const mainSrc = require('fs').readFileSync(pathW.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
+        const fails = mainSrc.match(/return fail\('[a-z]+', [^\n]*\);/g) || [];
+        check('…every way setup can fail gives one', fails.length >= 12 && fails.every((f) => /\), [^)]*\);$|, '[a-z_]+'\);$|`\);$|\)\);$/.test(f) && f.split(',').length >= 3),
+          fails.filter((f) => f.split(',').length < 3).join(' | '));
+        const TELW = require(pathW.join(require('./helpers').ROOT, 'dist/telemetry.js'));
+        check('…and the usage report keeps it, and nothing else new',
+          JSON.stringify(TELW.usageData({ step: 'distro', result: 'failed', reason: 'Wsl.InstallDistro.0x80370102', detail: 'C:/Users/me' }))
+            === '{"step":"distro","result":"failed","reason":"Wsl.InstallDistro.0x80370102"}');
+      }
       {
         const dec = new W.WslStreamDecoder();
         const whole = Buffer.from('Installing: Ubuntu 24.04 LTS', 'utf16le');
