@@ -2014,75 +2014,102 @@ async function run() {
       check('…with no price shown anywhere in it', ![empty, good, down].some((r) => /\$\s?\d|US\$|99[.,]99/.test(r.text)));
     }
 
-    // The free starter credit (zeltro-cli `sandbox`). With no AI chosen, the app
-    // claims it in the background at first launch and lets Create go ahead on
-    // it; used up, it points to Settings → AI. The CLI's answers are stubbed:
-    // the installed CLI may not have the command, and a real claim is live.
+    // This computer's own CLI updates automatically too, on its own switch:
+    // on for the installed app, off when running from source (a dev checkout).
     {
-      const credit = await win.evaluate(async () => {
+      const r = await win.evaluate(async () => {
         const ipc = require('electron').ipcRenderer;
         const realInvoke = ipc.invoke;
-        const realNotify = window.showNotification;
-        const out = {};
-        let sandbox = null;
-        let claimAnswer = { ok: true, isNew: true };
-        let claims = 0;
-        const notes = [];
-        ipc.invoke = async (channel, ...args) => {
-          if (channel === 'get-ai-caps') return { overrides: true, installed: [], agent: '', gui: true, guiEventAgents: [], sandbox };
-          if (channel === 'sandbox-claim') { claims += 1; if (claimAnswer.ok) sandbox = { ...sandbox, claimed: true, inUse: true }; return claimAnswer; }
-          return realInvoke.call(ipc, channel, ...args);
+        const out = { defaultOn: (await realInvoke.call(ipc, 'local-cli-auto')).on };
+        const ran = [];
+        let on = true;
+        ipc.invoke = async (ch, ...a) => {
+          if (ch === 'local-cli-auto') return { on };
+          if (ch === 'cli-host-status' && a[0] === 'local') return { hostId: 'local', kind: 'git', local: 'aaa', remote: 'bbb', behind: 3, dirty: false };
+          if (ch === 'cli-host-update') { ran.push(a[0]); return { ok: true, output: '' }; }
+          return realInvoke.call(ipc, ch, ...a);
         };
-        window.showNotification = (m) => { notes.push(m); return document.createElement('div'); };
+        const hadLocal = dashboardHosts.some((h) => h.id === 'local');
+        if (!hadLocal) dashboardHosts.push({ id: 'local', label: 'This computer' });
         try {
-          const fresh = { claimed: false, inUse: false, usedUp: false, creditUsd: 1, remainingUsd: 1 };
-
-          sandbox = { ...fresh }; hostAiCaps.clear();
-          await maybeClaimSandbox();
-          out.firstRun = { claims, note: notes[0] || '' };
-
-          sandbox = { ...fresh }; hostAiCaps.clear(); claims = 0;
-          out.createClaims = { problem: await profileProblem(HOST_DEFAULT_PROFILE, 'local'), claims };
-
-          sandbox = { ...fresh, claimed: true, inUse: true }; hostAiCaps.clear(); claims = 0;
-          out.claimed = { problem: await profileProblem(HOST_DEFAULT_PROFILE, 'local'), claims };
-
-          sandbox = { ...fresh }; claimAnswer = { ok: false, error: 'sandbox_disabled' }; hostAiCaps.clear();
-          out.disabled = await profileProblem(HOST_DEFAULT_PROFILE, 'local');
-
-          sandbox = { ...fresh, claimed: true, usedUp: true, remainingUsd: 0 }; hostAiCaps.clear();
-          createProfileId = HOST_DEFAULT_PROFILE; createHost = 'local';
-          await checkCreateReady();
-          const warning = document.getElementById('create-no-agent');
-          out.usedUp = { html: warning.innerHTML, shown: warning.style.display !== 'none',
-            disabled: document.getElementById('create-classify-btn').disabled };
-
-          sandbox = { ...fresh, claimed: true, inUse: true, remainingUsd: 0.73 }; hostAiCaps.clear();
-          await renderSandboxStatus();
-          const status = document.getElementById('ai-sandbox-status');
-          out.status = { text: status.textContent, shown: status.style.display !== 'none' };
+          await autoUpdateLocalCli();
+          out.ranWhenOn = ran.slice();
+          ran.length = 0; on = false;
+          await autoUpdateLocalCli();
+          out.ranWhenOff = ran.slice();
         } finally {
           ipc.invoke = realInvoke;
-          window.showNotification = realNotify;
-          hostAiCaps.clear();
-          document.getElementById('create-no-agent').style.display = 'none';
-          document.getElementById('ai-sandbox-status').style.display = 'none';
+          if (!hadLocal) dashboardHosts.splice(dashboardHosts.findIndex((h) => h.id === 'local'), 1);
         }
+        await realInvoke.call(ipc, 'set-local-cli-auto', true);
+        out.savedOn = (await realInvoke.call(ipc, 'local-cli-auto')).on;
+        await realInvoke.call(ipc, 'set-local-cli-auto', false);
+        out.savedOff = (await realInvoke.call(ipc, 'local-cli-auto')).on;
         return out;
       });
-      check('with no AI chosen, the first launch claims the starter credit and says the first builds are on us',
-        credit.firstRun.claims === 1 && /on us/i.test(credit.firstRun.note), JSON.stringify(credit.firstRun));
-      check('…Create claims it itself if the first launch hadn\'t, and goes ahead',
-        credit.createClaims.problem.message === '' && credit.createClaims.claims === 1, JSON.stringify(credit.createClaims));
-      check('…a claimed credit needs no AI chosen and no second claim',
-        credit.claimed.problem.message === '' && credit.claimed.claims === 0, JSON.stringify(credit.claimed));
-      check('…a credit that can\'t be had falls back to choosing an AI',
-        !!credit.disabled.message && credit.disabled.settings === true, JSON.stringify(credit.disabled));
-      check('…a spent credit blocks Create with a way to choose your own AI',
-        credit.usedUp.shown && credit.usedUp.disabled && /data-testid="choose-ai"/.test(credit.usedUp.html)
-          && /spent/i.test(credit.usedUp.html), credit.usedUp.html.slice(0, 200));
-      check('Settings → AI shows what is left of the credit', credit.status.shown && credit.status.text.includes('$0.73'),
-        JSON.stringify(credit.status));
+      check('this computer\'s CLI is left alone by default when Zeltro runs from source', r.defaultOn === false, JSON.stringify(r));
+      check('…with its switch on, a CLI that is behind gets updated; off, nothing runs',
+        JSON.stringify(r.ranWhenOn) === '["local"]' && r.ranWhenOff.length === 0, JSON.stringify(r));
+      check('…and the switch is remembered', r.savedOn === true && r.savedOff === false, JSON.stringify(r));
+    }
+
+    // When the AI itself fails (zeltro-cli "agent_failed"), Create with AI shows
+    // its real error and offers editing the profile, not "couldn't find a stack".
+    {
+      const r = await win.evaluate(async () => {
+        const ipc = require('electron').ipcRenderer;
+        const realInvoke = ipc.invoke;
+        ipc.invoke = async (ch, ...a) => ch === 'classify-idea'
+          ? { status: 'error', error: 'agent_failed', message: "Codex: The 'x' model is not supported when using Codex with a ChatGPT account.",
+              project_name: null, recommended: 'framework', customization_requested: true, candidates: [] }
+          : realInvoke.call(ipc, ch, ...a);
+        try {
+          showCreateWithAI();
+          await new Promise((res) => setTimeout(res, 300));
+          createProfileId = 'some-profile';
+          document.getElementById('create-idea').value = 'A to-do list';
+          await handleClassifyIdea();
+          const err = document.getElementById('create-idea-error');
+          return { text: err.textContent, button: !!err.querySelector('[data-testid="create-edit-profile"]') };
+        } finally {
+          ipc.invoke = realInvoke;
+          closeAllModals();
+        }
+      });
+      check('when the AI itself fails, Create with AI shows its error and offers editing the profile',
+        /not supported when using Codex/.test(r.text) && /Edit this profile/.test(r.text) && r.button, r.text);
+    }
+
+    // No complimentary AI credit (Shawn, 2026-10-10): the app never claims or
+    // asks for one. With no AI chosen, Create with AI says so and offers
+    // choosing one; nothing is set up behind the person's back.
+    {
+      const r = await win.evaluate(async () => {
+        const ipc = require('electron').ipcRenderer;
+        const realInvoke = ipc.invoke;
+        const asked = [];
+        ipc.invoke = async (ch, ...a) => {
+          asked.push(ch);
+          if (ch === 'get-ai-caps') return { reachable: true, overrides: true, installed: [], agent: '', gui: true, guiEventAgents: [] };
+          return realInvoke.call(ipc, ch, ...a);
+        };
+        try {
+          hostAiCaps.clear();
+          createProfileId = HOST_DEFAULT_PROFILE; createHost = dashboardHosts[0]?.id || 'local';
+          await checkCreateReady();
+          const w = document.getElementById('create-no-agent');
+          return { html: w.innerHTML, asked };
+        } finally {
+          ipc.invoke = realInvoke;
+          hostAiCaps.clear();
+          document.getElementById('create-no-agent').style.display = 'none';
+        }
+      });
+      const src = ['src/main.ts', 'src/renderer.ts', 'src/index.html']
+        .map((f) => require('fs').readFileSync(require('path').join(require('./helpers').ROOT, f), 'utf8')).join('\n');
+      check('there is no complimentary AI credit: nothing claims, asks for or mentions one',
+        !/sandbox|starter credit|ZELTRO_HARDWARE_ID/i.test(src) && !r.asked.some((c) => /sandbox/.test(c)), r.asked.join(','));
+      check('…with no AI chosen, Create with AI offers choosing one', /data-testid="choose-ai"/.test(r.html), r.html.slice(0, 160));
     }
 
     // Folder projects (CLI #113): a plain folder with AI sessions, made with
@@ -2201,6 +2228,117 @@ async function run() {
         r.addFormShown && r.browseShown && /already added, as “old-scripts”/.test(r.addError), r.addError);
       check('Create with AI can recommend just a folder, with no database to choose',
         r.candSelected && /no web server or database/i.test(r.candTag) && r.dbHidden, JSON.stringify({ tag: r.candTag, db: r.dbHidden }));
+    }
+
+    // Renaming a project (CLI #115, `zeltro rename`), from Edit. Fed the CLI's
+    // documented JSON, so it runs whether or not the installed CLI has it.
+    {
+      const r = await win.evaluate(async () => {
+        const ipc = require('electron').ipcRenderer;
+        const realInvoke = ipc.invoke;
+        const realConfirm = window.confirm;
+        const saved = projects.slice();
+        const savedSelected = selectedProjectKey;
+        const out = {};
+        const shopJson = { name: 'shop', kind: 'docker', folder_exists: true, docker_running: true, port_mapped: true,
+          external_port: 8001, project_ip: '10.2.0.5', local_url: 'http://localhost:8001', lan_url: null,
+          ping_status: 'ok', http_status: 'ok', metadata: { display_name: 'shop', emoji: '🛒' } };
+        const seed = () => { projects.splice(0, projects.length);
+          parseProjectStatusJSON(JSON.stringify({ projects: [shopJson] }), 'local', true); renderProjects(); };
+        let preview = { action: 'rename', status: 'preview', old_name: 'shop', project_name: null, kind: 'docker', running: true,
+          volumes: [], images: [], github: { repo: 'me/shop', can_rename: true, reason: null }, in_use: [] };
+        let answers = [];
+        const calls = [];
+        const metadata = [];
+        const asked = [];
+        window.confirm = (q) => { asked.push(q); return true; };
+        ipc.invoke = async (ch, ...a) => {
+          if (ch === 'execute-zeltro-on' && a[1] === 'rename') {
+            if (a[2].includes('--dry-run')) return { code: 0, stdout: JSON.stringify(preview) };
+            calls.push(a[2]);
+            return answers.shift();
+          }
+          if (ch === 'update-project-metadata') { metadata.push([a[0], a[1].display_name, a[2]]); return { success: true }; }
+          if (ch === 'execute-zeltro-on' && a[1] === 'status') return { code: 0, stdout: '{"projects":[]}' };
+          return realInvoke.call(ipc, ch, ...a);
+        };
+        const field = () => document.getElementById('edit-project-name');
+        const ok = (name) => ({ code: 0, stdout: JSON.stringify({ action: 'rename', status: 'success', old_name: 'shop', project_name: name,
+          kind: 'docker', path: `/p/${name}`, was_running: true, restarted: true, volumes_moved: [], ai_history_moved: false,
+          github: { repo: null, renamed: false } }) });
+        const notice = () => (typeof currentNotification !== 'undefined' && currentNotification?.textContent) || '';
+        try {
+          // Opening Edit asks the CLI first; the field waits for it.
+          seed();
+          selectedProjectKey = 'local:shop';
+          editProject('shop');
+          out.disabledAtOpen = field().disabled;
+          await new Promise((res) => setTimeout(res, 50));
+          out.enabled = !field().disabled && field().value === 'shop';
+          out.githubShown = getComputedStyle(document.getElementById('edit-rename-github-row')).display !== 'none';
+
+          // A new name renames, then the details are saved under the name it got,
+          // and the display name that was just the old name follows.
+          field().value = 'My Shop';
+          document.getElementById('edit-rename-github').checked = true;
+          answers = [{ code: 0, stdout: JSON.stringify({ ...JSON.parse(ok('my-shop').stdout), github: { repo: 'me/my-shop', renamed: true } }) }];
+          await submitEditProject();
+          out.renameArgs = calls.slice();
+          out.metadata = metadata.slice();
+          out.selected = selectedProjectKey;
+
+          // Something still working inside: asked, then forced.
+          seed(); calls.length = 0; metadata.length = 0;
+          editProject('shop');
+          await new Promise((res) => setTimeout(res, 50));
+          field().value = 'store';
+          answers = [{ code: 1, stdout: JSON.stringify({ action: 'rename', status: 'error', error: 'in_use', message: 'busy',
+            in_use: [{ pid: 4242, name: 'vim' }] }) }, ok('store')];
+          await submitEditProject();
+          out.forceArgs = calls.slice();
+          out.inUseAsked = asked[asked.length - 1] || '';
+
+          // A taken name is a sentence, and nothing else is saved.
+          seed(); calls.length = 0; metadata.length = 0;
+          editProject('shop');
+          await new Promise((res) => setTimeout(res, 50));
+          field().value = 'blog';
+          answers = [{ code: 1, stdout: JSON.stringify({ action: 'rename', status: 'error', error: 'name_taken', message: 'x' }) }];
+          await submitEditProject();
+          out.takenNotice = notice();
+          out.takenMetadata = metadata.length;
+
+          // A CLI without `rename`: the field stays read-only and says why.
+          seed();
+          preview = { status: 'error', error: 'unknown_command' };
+          editProject('shop');
+          await new Promise((res) => setTimeout(res, 50));
+          out.oldCli = { disabled: field().disabled, help: document.getElementById('edit-project-name-help').textContent,
+            github: getComputedStyle(document.getElementById('edit-rename-github-row')).display };
+        } finally {
+          ipc.invoke = realInvoke;
+          window.confirm = realConfirm;
+          projects.splice(0, projects.length, ...saved);
+          selectedProjectKey = savedSelected;
+          closeAllModals();
+          hideLoadingOverlay();
+          renderProjects();
+        }
+        return out;
+      });
+      check('Edit asks the CLI before the project name can be changed, and offers renaming the GitHub repo where it can',
+        r.disabledAtOpen && r.enabled && r.githubShown, JSON.stringify(r));
+      check('…a new name runs zeltro rename (cleaned, with --github when ticked) and saves the details under the new name',
+        JSON.stringify(r.renameArgs) === '[["shop","my-shop","--json-output","--github"]]'
+        && JSON.stringify(r.metadata) === '[["my-shop","my-shop","local"]]' && r.selected === 'local:my-shop',
+        JSON.stringify({ args: r.renameArgs, meta: r.metadata, sel: r.selected }));
+      check('…something still working inside the project is named, and renaming goes ahead only once confirmed',
+        JSON.stringify(r.forceArgs) === '[["shop","store","--json-output"],["shop","store","--json-output","--force"]]'
+        && /vim \(4242\)/.test(r.inUseAsked), JSON.stringify(r.forceArgs) + ' ' + r.inUseAsked);
+      check('…a taken name says so and saves nothing', /already a project called blog/.test(r.takenNotice) && r.takenMetadata === 0,
+        r.takenNotice);
+      check('…a CLI without rename keeps the name read-only and says it needs updating',
+        r.oldCli.disabled && /newer Zeltro CLI/.test(r.oldCli.help) && r.oldCli.github === 'none', JSON.stringify(r.oldCli));
     }
 
     // Create with AI on a PC with nowhere to run Zeltro (Windows before WSL

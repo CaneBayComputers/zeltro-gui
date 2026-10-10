@@ -4148,8 +4148,6 @@ async function startWslSetup(): Promise<void> {
         wslPhase = 'done';
         wslMessage = tr('wsl.setup.done');
         await loadProjects();
-        // There's a CLI to claim the starter credit with now.
-        void maybeClaimSandbox();
     } else if (result.reboot) {
         wslPhase = 'reboot';
         wslMessage = tr('wsl.setup.rebootBody');
@@ -4568,53 +4566,14 @@ async function renderAiProfileList(): Promise<void> {
         }).join('');
     }
     showAiProfileList();
-    void renderSandboxStatus();
 }
 
-// --- The free starter credit -------------------------------------------------
-//
-// A fresh install with no AI chosen builds on a small complimentary credit from
-// the license server (`zeltro sandbox`). The app claims it at first launch, in
-// the background, so the credit's agent is installed before the first Create;
-// `zeltro create` would claim it by itself anyway. Choosing any AI takes over.
-
+// "Choose your AI" beside a problem that choosing one fixes.
 function chooseAiButton(problem: ProfileProblem): string {
     return problem.settings
         ? ` <button class="btn btn-secondary btn-small" data-testid="choose-ai"
-                onclick="closeAllModals(); showSettings('ai')">${tr('sandbox.chooseAi')}</button>`
+                onclick="closeAllModals(); showSettings('ai')">${tr('flow.profiles.chooseAi')}</button>`
         : '';
-}
-
-// This computer's host: `local`, or on Windows the WSL distro ("This PC").
-function thisComputerHost(): string | null {
-    if (dashboardHosts.some((h) => h.id === 'local')) return 'local';
-    if (dashboardHosts.some((h) => h.id === WSL_HOST)) return WSL_HOST;
-    return null;
-}
-
-async function renderSandboxStatus(): Promise<void> {
-    const el = document.getElementById('ai-sandbox-status');
-    const host = thisComputerHost();
-    if (!el) return;
-    if (!host) { el.style.display = 'none'; return; }
-    const caps = await aiCapsFor(host, true);
-    const credit = caps.agent ? null : caps.sandbox;
-    if (!credit || !credit.claimed) { el.style.display = 'none'; return; }
-    el.textContent = credit.usedUp ? tr('sandbox.usedUp')
-        : credit.remainingUsd !== null ? tr('sandbox.remaining', { amount: `$${credit.remainingUsd.toFixed(2)}` })
-        : tr('sandbox.inUse');
-    el.className = `sandbox-status${credit.usedUp ? ' used-up' : ''}`;
-    el.style.display = '';
-}
-
-async function maybeClaimSandbox(): Promise<void> {
-    const host = thisComputerHost();
-    if (!host) return;
-    const caps = await aiCapsFor(host, true);
-    if (caps.agent || !caps.sandbox || caps.sandbox.claimed) return;
-    const claim = await ipcRenderer.invoke('sandbox-claim', host);
-    hostAiCaps.delete(host);
-    if (claim?.ok && claim.isNew) showNotification(tr('sandbox.ready'), 'success', 9000);
 }
 
 function showAiProfileList(): void {
@@ -5087,7 +5046,7 @@ interface ClassifyCandidate {
 interface Classification {
     status: 'success' | 'error';
     message?: string;
-    /** The CLI's error code, e.g. ai_agent_unavailable when the starter credit is spent. */
+    /** The CLI's error code, e.g. ai_agent_unavailable. */
     error?: string;
     project_name: string | null;
     recommended: 'app' | 'framework' | 'folder';
@@ -5200,14 +5159,6 @@ async function checkCreateReady(): Promise<void> {
         if (classifyBtn) classifyBtn.disabled = true;
         return;
     }
-    // Claiming the starter credit installs its agent, which can take a minute:
-    // say so rather than leaving a dead button.
-    const cached = hostAiCaps.get(createHost);
-    if (createProfileId === HOST_DEFAULT_PROFILE && cached && !cached.agent && cached.sandbox
-            && !cached.sandbox.claimed && !cached.sandbox.usedUp) {
-        if (warning) { warning.textContent = tr('sandbox.settingUp'); warning.style.display = 'block'; }
-        if (classifyBtn) classifyBtn.disabled = true;
-    }
     const problem = await profileProblem(createProfileId, createHost);
 
     if (warning) {
@@ -5280,8 +5231,21 @@ async function handleClassifyIdea(): Promise<void> {
     if (result.status !== 'success' || result.candidates.length === 0) {
         setCreateStage('idea');
         showFieldError('create-idea', result.message || tr('panel.createAi.classifyFailed'));
-        // Most likely the starter credit just ran out: look again, so the
-        // panel offers choosing an AI instead of a retry that can't work.
+        // The AI itself failed (a rejected key, a model the account can't use):
+        // the message is its own error, and the fix is in the profile, so offer
+        // that rather than a retry. (zeltro-cli e3abeba; "no_stack" is the other
+        // code, for an idea the AI couldn't place.)
+        if (result.error === 'agent_failed') {
+            const host = createProfileId === HOST_DEFAULT_PROFILE;
+            const err = document.getElementById('create-idea-error');
+            if (err) {
+                err.insertAdjacentHTML('beforeend', ` <button class="btn btn-secondary btn-small" data-testid="create-edit-profile"
+                    onclick="closeAllModals(); showSettings('ai').then(() => ${host ? '' : `editAiProfile('${escapeHtml(createProfileId)}')`})">${
+                    tr(host ? 'panel.createAi.openAiSettings' : 'panel.createAi.editProfile')}</button>`);
+            }
+        }
+        // No usable agent: look again, so the panel offers choosing an AI
+        // instead of a retry that can't work.
         if (result.error === 'ai_agent_unavailable') {
             hostAiCaps.delete(createHost);
             await checkCreateReady();
@@ -6805,8 +6769,6 @@ interface HostAiCaps {
     gui?: boolean;
     /** Agents whose own hooks report turn-done and needs-input. */
     guiEventAgents?: string[];
-    /** The starter credit, when no agent is chosen and the CLI has one. */
-    sandbox?: { claimed: boolean; inUse: boolean; usedUp: boolean; creditUsd: number | null; remainingUsd: number | null } | null;
 }
 const hostAiCaps = new Map<string, HostAiCaps>();
 
@@ -6835,16 +6797,6 @@ async function profileProblem(profileId: string, hostId: string): Promise<Profil
 
     if (profileId === HOST_DEFAULT_PROFILE) {
         if (caps.agent) return { message: '' };
-        // No AI chosen: the free starter credit covers it, claimed here if the
-        // first launch didn't already. Any failure falls back to choosing one.
-        const credit = caps.sandbox;
-        if (credit) {
-            if (credit.usedUp) return { message: tr('sandbox.usedUp'), settings: true };
-            if (credit.claimed) return { message: '' };
-            const claim = await ipcRenderer.invoke('sandbox-claim', hostId);
-            hostAiCaps.delete(hostId);
-            if (claim?.ok) return { message: '' };
-        }
         return { settings: true, message: hostId === 'local'
             ? tr('flow.profiles.noAgentHere')
             : tr('flow.profiles.noAgentOnHost', { host: hostLabel }) };
@@ -6902,8 +6854,7 @@ async function showProfileChooser(projectName: string, host: string): Promise<vo
 
     // What Host default means here depends on the host, so say it.
     const caps = await aiCapsFor(host);
-    renderProfileChooser(caps.agent ? (AI_AGENT_NAMES[caps.agent] || caps.agent)
-        : caps.sandbox?.claimed && !caps.sandbox.usedUp ? tr('sandbox.label') : '');
+    renderProfileChooser(caps.agent ? (AI_AGENT_NAMES[caps.agent] || caps.agent) : '');
     showModal('profile-chooser-modal');
     (document.getElementById('profile-chooser-open') as HTMLButtonElement | null)?.focus();
 }
@@ -8100,15 +8051,106 @@ function editProject(projectName: string): void {
     if (displayNameField) displayNameField.value = project.display_name || project.name;
     if (descriptionField) descriptionField.value = project.description || '';
     if (emojiField) emojiField.value = project.emoji || '🚀';
-    
+
+    clearFieldErrors();
+    const nameField = document.getElementById('edit-project-name') as HTMLInputElement | null;
+    if (nameField) { nameField.value = projectName; nameField.disabled = true; }
+    const nameHelp = document.getElementById('edit-project-name-help');
+    if (nameHelp) nameHelp.textContent = tr('page.editProject.projectNameHelp');
+    const githubRow = document.getElementById('edit-rename-github-row');
+    if (githubRow) githubRow.style.display = 'none';
+    const githubBox = document.getElementById('edit-rename-github') as HTMLInputElement | null;
+    if (githubBox) githubBox.checked = false;
+
     showModal('edit-project-modal');
+    void previewRename(projectName);
+}
+
+// Asks the CLI whether this project can be renamed and whether its GitHub repo
+// can follow. The name field stays read-only until it answers, and for good
+// on a CLI too old to have `rename`.
+async function previewRename(projectName: string): Promise<void> {
+    const out = parseJsonOut(await zeltroFor(projectName, 'rename', [projectName, '--dry-run', '--json-output']));
+    if (currentProjectName !== projectName) return;   // the modal moved on
+    const nameField = document.getElementById('edit-project-name') as HTMLInputElement | null;
+    const help = document.getElementById('edit-project-name-help');
+    if (out.status !== 'preview') {
+        if (help) help.textContent = tr('page.editProject.projectNameUnavailable');
+        return;
+    }
+    if (nameField) nameField.disabled = false;
+    const githubRow = document.getElementById('edit-rename-github-row');
+    if (githubRow && out.github?.can_rename) githubRow.style.display = '';
+}
+
+// Renames a project with `zeltro rename`, after closing its terminal (its
+// working directory is inside the folder that moves). Returns the name it got,
+// or '' if it was not renamed.
+async function renameProject(oldName: string, newName: string, github: boolean): Promise<string> {
+    const hostId = hostOf(oldName);
+    const session = sessionForProject(hostId, oldName);
+    if (session) {
+        if (!confirm(tr('flow.rename.closeSession', { project: oldName }))) return '';
+        killTerminal(session.id);
+    }
+
+    const run = (force: boolean) => {
+        const args = [oldName, newName, '--json-output'];
+        if (github) args.push('--github');
+        if (force) args.push('--force');
+        return zeltroFor(oldName, 'rename', args);
+    };
+
+    showLoadingOverlay(tr('flow.rename.overlayTitle'), tr('flow.rename.overlayMessage', { project: oldName, name: newName }));
+    let out = parseJsonOut(await run(false));
+    if (out.error === 'in_use') {
+        hideLoadingOverlay();
+        const procs = (out.in_use || []).map((p: any) => `${p.name} (${p.pid})`).join(', ');
+        if (!confirm(tr('flow.rename.inUse', { project: oldName, processes: procs }))) return '';
+        showLoadingOverlay(tr('flow.rename.overlayTitle'), tr('flow.rename.overlayMessage', { project: oldName, name: newName }));
+        out = parseJsonOut(await run(true));
+    }
+    hideLoadingOverlay();
+
+    if (out.status !== 'success') {
+        const known: Record<string, string> = {
+            name_taken: 'flow.rename.nameTaken', bad_name: 'flow.rename.badName',
+            container_exists: 'flow.rename.leftovers', volume_exists: 'flow.rename.leftovers',
+            github_unavailable: 'flow.rename.githubUnavailable'
+        };
+        const key = known[out.error];
+        showError(key
+            ? tr(key, { name: newName })
+            : tr('flow.rename.failed', { error: out.message || out.error || '' }));
+        return '';
+    }
+
+    const renamed = String(out.project_name || newName);
+    // Everything here that is keyed on the old name follows it.
+    const oldKey = projectKey(hostId, oldName);
+    const newKey = projectKey(hostId, renamed);
+    if (selectedProjectKey === oldKey) selectedProjectKey = newKey;
+    const idea = ideaCache.get(oldKey);
+    if (idea !== undefined) { ideaCache.delete(oldKey); ideaCache.set(newKey, idea); }
+    tileNotices.delete(oldName);
+    busyTiles.delete(oldName);
+    clearAttention(oldKey);
+    const listed = projects.find((p) => p.name === oldName && ((p as any).hostId || 'local') === hostId);
+    if (listed) listed.name = renamed;
+
+    track('project_renamed', { method: out.kind === 'folder' ? 'folder' : 'docker' });
+    if (out.start_error) showError(tr('flow.rename.notRestarted', { name: renamed }));
+    if (github && out.github && !out.github.renamed) {
+        showError(tr('flow.rename.githubFailed', { error: out.github.error || '' }));
+    }
+    return renamed;
 }
 
 // Submit edit project changes
 async function submitEditProject(): Promise<void> {
     if (!currentProjectName) return;
     
-    const displayName = (document.getElementById('edit-display-name') as HTMLInputElement)?.value;
+    let displayName = (document.getElementById('edit-display-name') as HTMLInputElement)?.value;
     const description = (document.getElementById('edit-description') as HTMLInputElement)?.value || '';
     const emoji = (document.getElementById('edit-emoji') as HTMLSelectElement)?.value || '🚀';
     
@@ -8124,7 +8166,26 @@ async function submitEditProject(): Promise<void> {
         showError(descriptionValidation.error!);
         return;
     }
-    
+
+    // A new project name renames it first; the details are then saved under
+    // the name it got.
+    const nameField = document.getElementById('edit-project-name') as HTMLInputElement | null;
+    const wanted = nameField && !nameField.disabled ? nameField.value.trim() : '';
+    if (wanted && wanted !== currentProjectName) {
+        const clean = sanitizeContainerName(wanted);
+        clearFieldErrors();
+        if (!clean) { showFieldError('edit-project-name', tr('flow.validation.nameNoValidChars')); return; }
+        if (clean !== currentProjectName) {
+            const github = (document.getElementById('edit-rename-github') as HTMLInputElement | null)?.checked || false;
+            closeModal();
+            const renamed = await renameProject(currentProjectName, clean, github);
+            if (!renamed) { await loadProjects(); return; }
+            // A display name that was just the old name follows it.
+            if (displayName.trim() === currentProjectName) displayName = renamed;
+            currentProjectName = renamed;
+        }
+    }
+
     try {
         closeModal();
         showLoadingOverlay(tr('flow.edit.overlayTitle'), tr('flow.edit.overlayMessage', { project: displayName }));
@@ -8264,6 +8325,7 @@ async function submitEditProject(): Promise<void> {
 (window as any).__sshCredentials = () => sshCredentials;
 (window as any).configureSshHost = configureSshHost;
 (window as any).installZeltroOnHost = installZeltroOnHost;
+(window as any).setAutoLocalCli = setAutoLocalCli;
 (window as any).addExistingFolder = addExistingFolder;
 (window as any).browseFolderToAdd = browseFolderToAdd;
 (window as any).createFolderProject = createFolderProject;
@@ -8558,6 +8620,10 @@ function autoCliUpdates(): boolean {
     try { return localStorage.getItem(AUTO_CLI_KEY) !== 'off'; } catch { return true; }
 }
 
+function setAutoLocalCli(on: boolean): void {
+    void ipcRenderer.invoke('set-local-cli-auto', on);
+}
+
 function setAutoCliUpdates(on: boolean): void {
     try { localStorage.setItem(AUTO_CLI_KEY, on ? 'on' : 'off'); } catch { /* private mode */ }
 }
@@ -8611,10 +8677,24 @@ async function runHostCliUpdate(hostId: string, quiet = false): Promise<boolean>
     return !!result.ok;
 }
 
+// This computer's own CLI, on its own switch (Settings → General). The same
+// rules as the remotes: a clean git checkout that's behind, nothing else.
+async function autoUpdateLocalCli(): Promise<void> {
+    if (!dashboardHosts.some((h) => h.id === 'local')) return;
+    const setting = await ipcRenderer.invoke('local-cli-auto').catch(() => ({ on: false }));
+    if (!setting?.on) return;
+    const status: HostCliStatus | null = await ipcRenderer.invoke('cli-host-status', 'local').catch(() => null);
+    if (!status || status.kind !== 'git' || status.behind <= 0 || status.dirty || status.error) return;
+    const result = await ipcRenderer.invoke('cli-host-update', 'local');
+    if (result?.ok) showSuccess(tr('flow.updates.cliAutoUpdated', { hosts: tr('common.thisComputer') }));
+    else showError(tr('flow.updates.cliUpdateFailed', { host: tr('common.thisComputer'), detail: result?.output || '' }));
+}
+
 // Startup: every remote host whose CLI is a clean checkout behind its upstream
 // is updated, and one line says which. Unreachable hosts are skipped quietly;
 // the Updates panel shows them.
 async function autoUpdateHostClis(): Promise<void> {
+    await autoUpdateLocalCli();
     if (!autoCliUpdates()) return;
     await refreshHostCliStatus();
     const due = Object.values(hostCliStatus).filter((h) => h.kind === 'git' && h.behind > 0 && !h.dirty && !h.error);
@@ -8839,6 +8919,8 @@ function renderAgentGuiSettings(): void {
     if (box) box.checked = agentGuiEnabled();
     const cli = document.getElementById('auto-cli-updates') as HTMLInputElement | null;
     if (cli) cli.checked = autoCliUpdates();
+    const local = document.getElementById('auto-cli-local') as HTMLInputElement | null;
+    if (local) void ipcRenderer.invoke('local-cli-auto').then((s: { on: boolean }) => { local.checked = !!s?.on; });
     for (const which of Object.keys(NOTIFY_KEYS) as NotifyPref[]) {
         const el = document.getElementById(`notify-${which}`) as HTMLInputElement | null;
         if (el) el.checked = notifyPref(which);
@@ -9240,8 +9322,6 @@ function afterTermsAccepted(): void {
         });
     }
     void maybeShowLicenseNag();
-    // Soon, but after the window has settled: it may install an agent.
-    setTimeout(() => { void maybeClaimSandbox(); }, 5000);
     // After the dashboard has its hosts; nothing on screen waits for it.
     setTimeout(() => { void autoUpdateHostClis(); }, 20000);
 }
