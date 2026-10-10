@@ -335,6 +335,20 @@
                             <input type="text" id="edit-display-name" data-testid="edit-display-name" required>
                         </div>
 
+                        <!-- The project's real name: its folder, container and
+                             command name. Changing it runs `zeltro rename`.
+                             Enabled once the CLI's preview answers. -->
+                        <div class="form-group">
+                            <label for="edit-project-name" data-i18n="page.editProject.projectName">Project Name</label>
+                            <input type="text" id="edit-project-name" data-testid="edit-project-name" maxlength="80" disabled>
+                            <small class="form-help" id="edit-project-name-help" data-testid="edit-project-name-help" data-i18n="page.editProject.projectNameHelp">Its folder and container are named after it. Renaming restarts a running project.</small>
+                            <div class="field-error" id="edit-project-name-error"></div>
+                            <label class="checkbox-row" id="edit-rename-github-row" data-testid="edit-rename-github-row" style="display: none;">
+                                <input type="checkbox" id="edit-rename-github" data-testid="edit-rename-github">
+                                <span data-i18n="page.editProject.renameGithub">Rename its GitHub repository too</span>
+                            </label>
+                        </div>
+
                         <div class="form-group">
                             <label data-i18n="page.editProject.description">Description</label>
                             <input type="text" id="edit-description" data-testid="edit-description" placeholder="Optional description" data-i18n-placeholder="page.editProject.descriptionPlaceholder">

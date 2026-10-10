@@ -8051,15 +8051,106 @@ function editProject(projectName: string): void {
     if (displayNameField) displayNameField.value = project.display_name || project.name;
     if (descriptionField) descriptionField.value = project.description || '';
     if (emojiField) emojiField.value = project.emoji || '🚀';
-    
+
+    clearFieldErrors();
+    const nameField = document.getElementById('edit-project-name') as HTMLInputElement | null;
+    if (nameField) { nameField.value = projectName; nameField.disabled = true; }
+    const nameHelp = document.getElementById('edit-project-name-help');
+    if (nameHelp) nameHelp.textContent = tr('page.editProject.projectNameHelp');
+    const githubRow = document.getElementById('edit-rename-github-row');
+    if (githubRow) githubRow.style.display = 'none';
+    const githubBox = document.getElementById('edit-rename-github') as HTMLInputElement | null;
+    if (githubBox) githubBox.checked = false;
+
     showModal('edit-project-modal');
+    void previewRename(projectName);
+}
+
+// Asks the CLI whether this project can be renamed and whether its GitHub repo
+// can follow. The name field stays read-only until it answers, and for good
+// on a CLI too old to have `rename`.
+async function previewRename(projectName: string): Promise<void> {
+    const out = parseJsonOut(await zeltroFor(projectName, 'rename', [projectName, '--dry-run', '--json-output']));
+    if (currentProjectName !== projectName) return;   // the modal moved on
+    const nameField = document.getElementById('edit-project-name') as HTMLInputElement | null;
+    const help = document.getElementById('edit-project-name-help');
+    if (out.status !== 'preview') {
+        if (help) help.textContent = tr('page.editProject.projectNameUnavailable');
+        return;
+    }
+    if (nameField) nameField.disabled = false;
+    const githubRow = document.getElementById('edit-rename-github-row');
+    if (githubRow && out.github?.can_rename) githubRow.style.display = '';
+}
+
+// Renames a project with `zeltro rename`, after closing its terminal (its
+// working directory is inside the folder that moves). Returns the name it got,
+// or '' if it was not renamed.
+async function renameProject(oldName: string, newName: string, github: boolean): Promise<string> {
+    const hostId = hostOf(oldName);
+    const session = sessionForProject(hostId, oldName);
+    if (session) {
+        if (!confirm(tr('flow.rename.closeSession', { project: oldName }))) return '';
+        killTerminal(session.id);
+    }
+
+    const run = (force: boolean) => {
+        const args = [oldName, newName, '--json-output'];
+        if (github) args.push('--github');
+        if (force) args.push('--force');
+        return zeltroFor(oldName, 'rename', args);
+    };
+
+    showLoadingOverlay(tr('flow.rename.overlayTitle'), tr('flow.rename.overlayMessage', { project: oldName, name: newName }));
+    let out = parseJsonOut(await run(false));
+    if (out.error === 'in_use') {
+        hideLoadingOverlay();
+        const procs = (out.in_use || []).map((p: any) => `${p.name} (${p.pid})`).join(', ');
+        if (!confirm(tr('flow.rename.inUse', { project: oldName, processes: procs }))) return '';
+        showLoadingOverlay(tr('flow.rename.overlayTitle'), tr('flow.rename.overlayMessage', { project: oldName, name: newName }));
+        out = parseJsonOut(await run(true));
+    }
+    hideLoadingOverlay();
+
+    if (out.status !== 'success') {
+        const known: Record<string, string> = {
+            name_taken: 'flow.rename.nameTaken', bad_name: 'flow.rename.badName',
+            container_exists: 'flow.rename.leftovers', volume_exists: 'flow.rename.leftovers',
+            github_unavailable: 'flow.rename.githubUnavailable'
+        };
+        const key = known[out.error];
+        showError(key
+            ? tr(key, { name: newName })
+            : tr('flow.rename.failed', { error: out.message || out.error || '' }));
+        return '';
+    }
+
+    const renamed = String(out.project_name || newName);
+    // Everything here that is keyed on the old name follows it.
+    const oldKey = projectKey(hostId, oldName);
+    const newKey = projectKey(hostId, renamed);
+    if (selectedProjectKey === oldKey) selectedProjectKey = newKey;
+    const idea = ideaCache.get(oldKey);
+    if (idea !== undefined) { ideaCache.delete(oldKey); ideaCache.set(newKey, idea); }
+    tileNotices.delete(oldName);
+    busyTiles.delete(oldName);
+    clearAttention(oldKey);
+    const listed = projects.find((p) => p.name === oldName && ((p as any).hostId || 'local') === hostId);
+    if (listed) listed.name = renamed;
+
+    track('project_renamed', { method: out.kind === 'folder' ? 'folder' : 'docker' });
+    if (out.start_error) showError(tr('flow.rename.notRestarted', { name: renamed }));
+    if (github && out.github && !out.github.renamed) {
+        showError(tr('flow.rename.githubFailed', { error: out.github.error || '' }));
+    }
+    return renamed;
 }
 
 // Submit edit project changes
 async function submitEditProject(): Promise<void> {
     if (!currentProjectName) return;
     
-    const displayName = (document.getElementById('edit-display-name') as HTMLInputElement)?.value;
+    let displayName = (document.getElementById('edit-display-name') as HTMLInputElement)?.value;
     const description = (document.getElementById('edit-description') as HTMLInputElement)?.value || '';
     const emoji = (document.getElementById('edit-emoji') as HTMLSelectElement)?.value || '🚀';
     
@@ -8075,7 +8166,26 @@ async function submitEditProject(): Promise<void> {
         showError(descriptionValidation.error!);
         return;
     }
-    
+
+    // A new project name renames it first; the details are then saved under
+    // the name it got.
+    const nameField = document.getElementById('edit-project-name') as HTMLInputElement | null;
+    const wanted = nameField && !nameField.disabled ? nameField.value.trim() : '';
+    if (wanted && wanted !== currentProjectName) {
+        const clean = sanitizeContainerName(wanted);
+        clearFieldErrors();
+        if (!clean) { showFieldError('edit-project-name', tr('flow.validation.nameNoValidChars')); return; }
+        if (clean !== currentProjectName) {
+            const github = (document.getElementById('edit-rename-github') as HTMLInputElement | null)?.checked || false;
+            closeModal();
+            const renamed = await renameProject(currentProjectName, clean, github);
+            if (!renamed) { await loadProjects(); return; }
+            // A display name that was just the old name follows it.
+            if (displayName.trim() === currentProjectName) displayName = renamed;
+            currentProjectName = renamed;
+        }
+    }
+
     try {
         closeModal();
         showLoadingOverlay(tr('flow.edit.overlayTitle'), tr('flow.edit.overlayMessage', { project: displayName }));

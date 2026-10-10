@@ -2230,6 +2230,117 @@ async function run() {
         r.candSelected && /no web server or database/i.test(r.candTag) && r.dbHidden, JSON.stringify({ tag: r.candTag, db: r.dbHidden }));
     }
 
+    // Renaming a project (CLI #115, `zeltro rename`), from Edit. Fed the CLI's
+    // documented JSON, so it runs whether or not the installed CLI has it.
+    {
+      const r = await win.evaluate(async () => {
+        const ipc = require('electron').ipcRenderer;
+        const realInvoke = ipc.invoke;
+        const realConfirm = window.confirm;
+        const saved = projects.slice();
+        const savedSelected = selectedProjectKey;
+        const out = {};
+        const shopJson = { name: 'shop', kind: 'docker', folder_exists: true, docker_running: true, port_mapped: true,
+          external_port: 8001, project_ip: '10.2.0.5', local_url: 'http://localhost:8001', lan_url: null,
+          ping_status: 'ok', http_status: 'ok', metadata: { display_name: 'shop', emoji: '🛒' } };
+        const seed = () => { projects.splice(0, projects.length);
+          parseProjectStatusJSON(JSON.stringify({ projects: [shopJson] }), 'local', true); renderProjects(); };
+        let preview = { action: 'rename', status: 'preview', old_name: 'shop', project_name: null, kind: 'docker', running: true,
+          volumes: [], images: [], github: { repo: 'me/shop', can_rename: true, reason: null }, in_use: [] };
+        let answers = [];
+        const calls = [];
+        const metadata = [];
+        const asked = [];
+        window.confirm = (q) => { asked.push(q); return true; };
+        ipc.invoke = async (ch, ...a) => {
+          if (ch === 'execute-zeltro-on' && a[1] === 'rename') {
+            if (a[2].includes('--dry-run')) return { code: 0, stdout: JSON.stringify(preview) };
+            calls.push(a[2]);
+            return answers.shift();
+          }
+          if (ch === 'update-project-metadata') { metadata.push([a[0], a[1].display_name, a[2]]); return { success: true }; }
+          if (ch === 'execute-zeltro-on' && a[1] === 'status') return { code: 0, stdout: '{"projects":[]}' };
+          return realInvoke.call(ipc, ch, ...a);
+        };
+        const field = () => document.getElementById('edit-project-name');
+        const ok = (name) => ({ code: 0, stdout: JSON.stringify({ action: 'rename', status: 'success', old_name: 'shop', project_name: name,
+          kind: 'docker', path: `/p/${name}`, was_running: true, restarted: true, volumes_moved: [], ai_history_moved: false,
+          github: { repo: null, renamed: false } }) });
+        const notice = () => (typeof currentNotification !== 'undefined' && currentNotification?.textContent) || '';
+        try {
+          // Opening Edit asks the CLI first; the field waits for it.
+          seed();
+          selectedProjectKey = 'local:shop';
+          editProject('shop');
+          out.disabledAtOpen = field().disabled;
+          await new Promise((res) => setTimeout(res, 50));
+          out.enabled = !field().disabled && field().value === 'shop';
+          out.githubShown = getComputedStyle(document.getElementById('edit-rename-github-row')).display !== 'none';
+
+          // A new name renames, then the details are saved under the name it got,
+          // and the display name that was just the old name follows.
+          field().value = 'My Shop';
+          document.getElementById('edit-rename-github').checked = true;
+          answers = [{ code: 0, stdout: JSON.stringify({ ...JSON.parse(ok('my-shop').stdout), github: { repo: 'me/my-shop', renamed: true } }) }];
+          await submitEditProject();
+          out.renameArgs = calls.slice();
+          out.metadata = metadata.slice();
+          out.selected = selectedProjectKey;
+
+          // Something still working inside: asked, then forced.
+          seed(); calls.length = 0; metadata.length = 0;
+          editProject('shop');
+          await new Promise((res) => setTimeout(res, 50));
+          field().value = 'store';
+          answers = [{ code: 1, stdout: JSON.stringify({ action: 'rename', status: 'error', error: 'in_use', message: 'busy',
+            in_use: [{ pid: 4242, name: 'vim' }] }) }, ok('store')];
+          await submitEditProject();
+          out.forceArgs = calls.slice();
+          out.inUseAsked = asked[asked.length - 1] || '';
+
+          // A taken name is a sentence, and nothing else is saved.
+          seed(); calls.length = 0; metadata.length = 0;
+          editProject('shop');
+          await new Promise((res) => setTimeout(res, 50));
+          field().value = 'blog';
+          answers = [{ code: 1, stdout: JSON.stringify({ action: 'rename', status: 'error', error: 'name_taken', message: 'x' }) }];
+          await submitEditProject();
+          out.takenNotice = notice();
+          out.takenMetadata = metadata.length;
+
+          // A CLI without `rename`: the field stays read-only and says why.
+          seed();
+          preview = { status: 'error', error: 'unknown_command' };
+          editProject('shop');
+          await new Promise((res) => setTimeout(res, 50));
+          out.oldCli = { disabled: field().disabled, help: document.getElementById('edit-project-name-help').textContent,
+            github: getComputedStyle(document.getElementById('edit-rename-github-row')).display };
+        } finally {
+          ipc.invoke = realInvoke;
+          window.confirm = realConfirm;
+          projects.splice(0, projects.length, ...saved);
+          selectedProjectKey = savedSelected;
+          closeAllModals();
+          hideLoadingOverlay();
+          renderProjects();
+        }
+        return out;
+      });
+      check('Edit asks the CLI before the project name can be changed, and offers renaming the GitHub repo where it can',
+        r.disabledAtOpen && r.enabled && r.githubShown, JSON.stringify(r));
+      check('…a new name runs zeltro rename (cleaned, with --github when ticked) and saves the details under the new name',
+        JSON.stringify(r.renameArgs) === '[["shop","my-shop","--json-output","--github"]]'
+        && JSON.stringify(r.metadata) === '[["my-shop","my-shop","local"]]' && r.selected === 'local:my-shop',
+        JSON.stringify({ args: r.renameArgs, meta: r.metadata, sel: r.selected }));
+      check('…something still working inside the project is named, and renaming goes ahead only once confirmed',
+        JSON.stringify(r.forceArgs) === '[["shop","store","--json-output"],["shop","store","--json-output","--force"]]'
+        && /vim \(4242\)/.test(r.inUseAsked), JSON.stringify(r.forceArgs) + ' ' + r.inUseAsked);
+      check('…a taken name says so and saves nothing', /already a project called blog/.test(r.takenNotice) && r.takenMetadata === 0,
+        r.takenNotice);
+      check('…a CLI without rename keeps the name read-only and says it needs updating',
+        r.oldCli.disabled && /newer Zeltro CLI/.test(r.oldCli.help) && r.oldCli.github === 'none', JSON.stringify(r.oldCli));
+    }
+
     // Create with AI on a PC with nowhere to run Zeltro (Windows before WSL
     // setup) offered "the Zeltro CLI on local is too old". It now says what's
     // missing, with the way to set it up; and a host whose CLI doesn't answer
