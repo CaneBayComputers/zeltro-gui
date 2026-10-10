@@ -131,6 +131,28 @@ interface Project {
   lanUrl: string;
   port: number | null;
   status: 'running' | 'starting' | 'stopped';
+  /** 'folder': a plain folder with AI sessions, no containers (CLI #113). */
+  kind?: 'docker' | 'folder';
+  /** A folder project made by Zeltro, or an existing folder that was added. */
+  origin?: 'created' | 'added';
+  path?: string;
+  /** An added folder that was moved or deleted. */
+  missing?: boolean;
+}
+
+function isFolder(p: Project): boolean {
+  return p.kind === 'folder';
+}
+
+// A folder's path as a tile shows it: ~ for this computer's home, and the
+// middle cut out of a long one (the full path is in the tooltip).
+function shortPath(full: string, hostId: string): string {
+  let out = full;
+  if (hostId === 'local') {
+    const home = require('os').homedir();
+    if (out === home || out.startsWith(home + '/')) out = '~' + out.slice(home.length);
+  }
+  return out.length > 44 ? `${out.slice(0, 16)}…${out.slice(-27)}` : out;
 }
 
 interface SharedService {
@@ -626,7 +648,8 @@ function parseProjectStatusJSON(statusOutput: string, hostId: string = 'local',
                     name: projectData.name || '',
                     display_name: meta.display_name || projectData.name || '',
                     description: meta.description || '',
-                    emoji: meta.emoji || '🚀',
+                    // A folder project with no emoji of its own looks like a folder.
+                    emoji: meta.emoji || (projectData.kind === 'folder' ? '📁' : '🚀'),
                     type: 'php', // Default type
                     folderExists: projectData.folder_exists === true,
                     dockerRunning: projectData.docker_running === true,
@@ -634,7 +657,11 @@ function parseProjectStatusJSON(statusOutput: string, hostId: string = 'local',
                     localUrl: projectData.local_url || '',
                     lanUrl: projectData.lan_url || '',
                     port: projectData.external_port ? parseInt(projectData.external_port) : null,
-                    status: 'stopped'
+                    status: 'stopped',
+                    kind: projectData.kind === 'folder' ? 'folder' : 'docker',
+                    origin: projectData.origin === 'added' ? 'added' : 'created',
+                    path: String(projectData.path || ''),
+                    missing: projectData.missing === true
                 };
 
                 // Carried for sorting and for the parked check. The CLI passes
@@ -953,6 +980,7 @@ function renderFontSizeControls(): void {
 // boxes. These draw in currentColor, so every theme colours them for free.
 // ---------------------------------------------------------------------------
 const ICON_PATHS: Record<string, string> = {
+    folder: '<path d="M3.5 6.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
     play: '<path d="M7 4.5v15l12-7.5z"/>',
     stop: '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
     'play-all': '<path d="M3 5.5v13l8-6.5z"/><path d="M12 5.5v13l8-6.5z"/>',
@@ -1045,7 +1073,8 @@ function isDisabled(p: Project): boolean {
 // which is why "stopped" has to exclude disabled explicitly rather than just
 // meaning "not running".
 function isStopped(p: Project): boolean {
-    return !p.dockerRunning && !isDisabled(p);
+    // A folder project has nothing to start: it's neither running nor stopped.
+    return !isFolder(p) && !p.dockerRunning && !isDisabled(p);
 }
 
 // The emoji shown on a tile, resolved the same way renderProjects does it —
@@ -1216,6 +1245,22 @@ function clearEmojiFilter(): void {
 // So a remote project gets one link, composed from the address configured for
 // that host plus its port.
 function projectUrls(project: Project): string {
+    // A folder project has no address: show where it is instead.
+    if (isFolder(project)) {
+        const hostId = (project as any).hostId || 'local';
+        const where = escapeHtml(shortPath(project.path || '', hostId));
+        if (project.missing) {
+            return `<div class="url-row folder-missing" data-testid="folder-missing-${escapeHtml(project.name)}">${
+                escapeHtml(tr('dash.projects.folderMissing', { path: project.path || '' }))}</div>`;
+        }
+        const label = `<span class="url-scope">${tr(project.origin === 'added' ? 'dash.projects.folderAdded' : 'dash.projects.folder')}</span>`;
+        return hostId === 'local'
+            ? `<div class="url-row">${label}<a href="#" class="url-link folder-path" data-testid="folder-path-${escapeHtml(project.name)}"
+                   title="${escapeHtml(project.path || '')}"
+                   onclick="event.preventDefault(); openProjectFolder('${escapeHtml(keyOf(project))}'); return false;">${where}</a></div>`
+            : `<div class="url-row">${label}<span class="folder-path" data-testid="folder-path-${escapeHtml(project.name)}"
+                     title="${escapeHtml(project.path || '')}">${where}</span></div>`;
+    }
     if (project.status === 'stopped') return '';
 
     const hostId = (project as any).hostId || 'local';
@@ -1369,8 +1414,11 @@ function renderProjects(): void {
         // does not exist, so docker cannot tell it from stopped and the dot has
         // to come from the metadata.
         const disabled = isDisabled(parsed);
-        const statusClass = disabled ? 'disabled' : project.status === 'running' ? 'running' : 'stopped';
-        const statusLabel = disabled ? tr('dash.projects.statusDisabled')
+        const folder = isFolder(parsed);
+        const statusClass = folder ? (parsed.missing ? 'folder missing' : 'folder')
+            : disabled ? 'disabled' : project.status === 'running' ? 'running' : 'stopped';
+        const statusLabel = folder ? tr(parsed.missing ? 'dash.projects.statusFolderMissing' : 'dash.projects.statusFolder')
+            : disabled ? tr('dash.projects.statusDisabled')
             : project.status === 'running' ? tr('common.running') : tr('common.stopped');
 
         // Which machine, shown only when there is more than one. On a
@@ -1396,7 +1444,19 @@ function renderProjects(): void {
             `<button class="icon-btn ${cls}" title="${label}" aria-label="${label}"
                      ${testid ? `data-testid="${testid}"` : ''} onclick="${handler}">${icon(iconName)}</button>`;
 
-        const actions = disabled
+        // A folder project: no start/stop and no parking (nothing runs), but
+        // its AI session, its details, its folder and removal. A folder that
+        // was moved or deleted can only be forgotten.
+        const folderActions = parsed.missing
+            ? act('trash', tr('dash.projects.forgetFolder'), `removeFolderProject('${name}')`, 'icon-danger', `trash-${name}`)
+            : act('sparkles', tr('dash.projects.actModify'), `modifyWithAI('${name}')`, 'icon-ai', `modify-${name}`)
+              + act('edit', tr('common.edit'), `editProject('${name}')`, '', `edit-${name}`)
+              + (pHost === 'local'
+                  ? act('folder', tr('dash.projects.openFolder'), `openProjectFolder('${key}')`, '', `open-folder-${name}`) : '')
+              + act('trash', parsed.origin === 'added' ? tr('dash.projects.forgetFolder') : tr('common.trash'),
+                    `removeFolderProject('${name}')`, 'icon-danger', `trash-${name}`);
+
+        const actions = folder ? folderActions : disabled
             // Parked. Start, Modify with AI and Edit are gone rather than
             // greyed: the CLI refuses startup on a disabled project outright,
             // so offering the button would only produce an error. Trash stays —
@@ -1861,6 +1921,118 @@ function zeltroFor(projectName: string, subcommand: string, args: string[] = [])
     return ipcRenderer.invoke('execute-zeltro-on', hostOf(projectName), subcommand, args);
 }
 
+// --- Folder projects (CLI #113) ---------------------------------------------------
+//
+// A plain folder with AI sessions: no containers, no address. Made with
+// `zeltro new folder`, or an existing folder registered with `zeltro add`,
+// which links to it and writes nothing inside it.
+
+function parseJsonOut(result: { stdout?: string }): any {
+    try { return JSON.parse(String(result.stdout || '').trim().split('\n').pop() || '{}'); } catch { return {}; }
+}
+
+async function openProjectFolder(key: string): Promise<void> {
+    const project = projects.find((p) => keyOf(p) === key);
+    if (!project?.path) return;
+    const result = await ipcRenderer.invoke('open-local-folder', project.path);
+    if (!result?.ok) showError(tr('dash.projects.openFolderFailed', { path: project.path }));
+}
+
+async function removeFolderProject(projectName: string): Promise<void> {
+    const project = projects.find((p) => p.name === projectName && isFolder(p));
+    if (!project) return;
+    const label = withMetadata(project).display_name || project.name;
+    // An added folder is only forgotten; one Zeltro made goes to the trash.
+    const question = project.origin === 'added'
+        ? tr('dash.projects.forgetFolderConfirm', { name: label, path: project.path || '' })
+        : tr('dash.projects.trashFolderConfirm', { name: label, path: project.path || '' });
+    if (!confirm(question)) return;
+
+    const result = await zeltroFor(projectName, 'remove', [projectName, '--json-output']);
+    const out = parseJsonOut(result);
+    if (result.code === 0 && out.status !== 'error') {
+        showSuccess(out.files_deleted
+            ? tr('dash.projects.folderTrashed', { name: label })
+            : tr('dash.projects.folderForgotten', { name: label }));
+    } else if (out.error === 'trash_unavailable') {
+        showError(tr('dash.projects.folderNoTrash', { name: label }));
+    } else {
+        showError(tr('dash.projects.removeFailed', { error: out.message || result.stderr || result.stdout || '' }));
+    }
+    await loadProjects();
+}
+
+// New Project → "Just a folder".
+async function createFolderProject(): Promise<void> {
+    clearFieldErrors();
+    const value = (id: string) => ((document.getElementById(id) as HTMLInputElement | null)?.value || '').trim();
+    const name = value('folder-name');
+    const description = value('folder-description');
+    const clean = sanitizeContainerName(name);
+    if (!name) { showFieldError('folder-name', tr('flow.validation.nameRequired')); return; }
+    if (!clean) { showFieldError('folder-name', tr('flow.validation.nameNoValidChars')); return; }
+
+    const host = newProjectHost;
+    const result = await ipcRenderer.invoke('execute-zeltro-on', host, 'new', ['folder', clean, '--one-off', '--json-output']);
+    const out = parseJsonOut(result);
+    if (result.code !== 0 || out.status !== 'success') {
+        showFieldError('folder-name', out.error === 'name_taken'
+            ? tr('flow.newProject.folderNameTaken', { name: clean })
+            : (out.message || tr('flow.newProject.failedDetail', { code: result.code })));
+        return;
+    }
+    const projectName = String(out.project_name || clean);
+    await ipcRenderer.invoke('update-project-metadata', projectName, {
+        display_name: sanitizeMetadata(name), description: description ? sanitizeMetadata(description) : '', emoji: '📁'
+    }, host);
+    track('project_created', { method: 'folder' });
+    closeModal();
+    showSuccess(tr('flow.newProject.folderCreated', { name }));
+    await loadProjects();
+    selectProject(projectKey(host, projectName));
+}
+
+// New Project → "Add an existing folder".
+async function browseFolderToAdd(): Promise<void> {
+    const result = await ipcRenderer.invoke('show-directory-dialog', {});
+    const picked = result?.filePaths?.[0];
+    const input = document.getElementById('add-folder-path') as HTMLInputElement | null;
+    if (picked && input) input.value = picked;
+}
+
+async function addExistingFolder(): Promise<void> {
+    clearFieldErrors();
+    const value = (id: string) => ((document.getElementById(id) as HTMLInputElement | null)?.value || '').trim();
+    const folderPath = value('add-folder-path');
+    const name = value('add-folder-name');
+    if (!folderPath) { showFieldError('add-folder-path', tr('flow.newProject.folderPathRequired')); return; }
+
+    const host = newProjectHost;
+    const args = [folderPath, '--json-output'];
+    if (name) args.push('--name', sanitizeContainerName(name) || name);
+    const result = await ipcRenderer.invoke('execute-zeltro-on', host, 'add', args);
+    const out = parseJsonOut(result);
+    if (result.code !== 0 || out.status !== 'success') {
+        const messages: Record<string, string> = {
+            not_found: tr('flow.newProject.addNotFound'),
+            not_a_folder: tr('flow.newProject.addNotFolder'),
+            path_not_allowed: tr('flow.newProject.addNotAllowed'),
+            inside_projects_dir: tr('flow.newProject.addInsideProjects', { project: out.project_name || '' }),
+            already_added: tr('flow.newProject.addAlready', { project: out.project_name || '' }),
+            name_taken: tr('flow.newProject.folderNameTaken', { name: name || '' })
+        };
+        const field = out.error === 'name_taken' ? 'add-folder-name' : 'add-folder-path';
+        showFieldError(field, messages[out.error] || out.message || tr('flow.newProject.failedDetail', { code: result.code }));
+        return;
+    }
+    const projectName = String(out.project_name || name);
+    track('project_created', { method: 'add_folder' });
+    closeModal();
+    showSuccess(tr('flow.newProject.folderAdded', { name: projectName }));
+    await loadProjects();
+    selectProject(projectKey(host, projectName));
+}
+
 async function startProject(projectName: string): Promise<void> {
     try {
         setTileBusy(projectName, tr('dash.busy.starting'));
@@ -2269,12 +2441,48 @@ function showProjectKindStep(): void {
     if (hostEl) hostEl.style.display = 'none';
     if (choice) choice.style.display = 'grid';
     if (form) form.style.display = 'none';
+    for (const id of ['new-folder-form', 'add-folder-form']) {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+    }
+    // Folder projects only where that host's CLI has them.
+    const folderKinds = ['kind-folder', 'kind-existing']
+        .map((t) => document.querySelector<HTMLElement>(`[data-testid="${t}"]`));
+    folderKinds.forEach((el) => { if (el) el.style.display = 'none'; });
+    void ipcRenderer.invoke('host-supports-folders', newProjectHost).then((ok: boolean) => {
+        folderKinds.forEach((el) => { if (el) el.style.display = ok ? '' : 'none'; });
+    }).catch(() => { /* stays hidden */ });
     // The footer's Create button acts on the form; showing it beside the
     // choice would offer to submit a form that is not on screen.
     if (footer) footer.style.display = 'none';
 }
 
-async function chooseProjectKind(kind: 'framework' | 'app'): Promise<void> {
+async function chooseProjectKind(kind: 'framework' | 'app' | 'folder' | 'existing'): Promise<void> {
+    if (kind === 'folder' || kind === 'existing') {
+        // Small forms of their own: no framework, database or GitHub options.
+        clearFieldErrors();
+        const choice = document.getElementById('new-project-choice');
+        if (choice) choice.style.display = 'none';
+        const formId = kind === 'folder' ? 'new-folder-form' : 'add-folder-form';
+        for (const id of ['new-folder-form', 'add-folder-form']) {
+            const el = document.getElementById(id);
+            if (el) el.style.display = id === formId ? '' : 'none';
+        }
+        for (const id of ['folder-name', 'folder-description', 'add-folder-path', 'add-folder-name']) {
+            const el = document.getElementById(id) as HTMLInputElement | null;
+            if (el) el.value = '';
+        }
+        // Browsing only reaches this computer's disk; for a remote host, the
+        // path is typed.
+        const browse = document.getElementById('add-folder-browse');
+        if (browse) browse.style.display = newProjectHost === 'local' ? '' : 'none';
+        const help = document.getElementById('add-folder-path-help');
+        if (help) help.textContent = newProjectHost === 'local'
+            ? tr('page.newProject.addFolder.pathHelp')
+            : tr('page.newProject.addFolder.pathHelpRemote', { host: dashboardHosts.find((h) => h.id === newProjectHost)?.label || newProjectHost });
+        setTimeout(() => (document.getElementById(kind === 'folder' ? 'folder-name' : 'add-folder-path') as HTMLInputElement | null)?.focus(), 50);
+        return;
+    }
     if (kind === 'app') {
         // Unchanged installer flow — only the way into it has moved.
         closeModal();
@@ -3983,11 +4191,14 @@ async function maybeResumeWslSetup(): Promise<void> {
     }
 }
 
-ipcRenderer.on('wsl-setup-event', (_event: any, ev: { type: string; step?: string; status?: string; detail?: string; text?: string }) => {
+ipcRenderer.on('wsl-setup-event', (_event: any, ev: { type: string; step?: string; status?: string; detail?: string; text?: string; reason?: string }) => {
     if (ev.type === 'step' && ev.step) {
         wslSteps[ev.step] = { status: ev.status || 'running', detail: ev.detail || '' };
         if (ev.status === 'done' || ev.status === 'failed' || ev.status === 'skipped') {
-            track('wsl_setup', { step: ev.step, result: ev.status });
+            // A failure says why, as a code (the step alone told us nothing).
+            track('wsl_setup', ev.status === 'failed'
+                ? { step: ev.step, result: ev.status, reason: ev.reason || 'unknown' }
+                : { step: ev.step, result: ev.status });
         }
         renderWslSetup();
     } else if (ev.type === 'log' && ev.text) {
@@ -4864,7 +5075,8 @@ async function saveAiSettings(): Promise<void> {
 // ---------------------------------------------------------------------------
 
 interface ClassifyCandidate {
-    kind: 'app' | 'framework';
+    /** 'folder': a plain folder with an AI session (no web server or database). */
+    kind: 'app' | 'framework' | 'folder';
     slug: string;
     display: string;
     reason: string;
@@ -4878,7 +5090,7 @@ interface Classification {
     /** The CLI's error code, e.g. ai_agent_unavailable when the starter credit is spent. */
     error?: string;
     project_name: string | null;
-    recommended: 'app' | 'framework';
+    recommended: 'app' | 'framework' | 'folder';
     customization_requested: boolean;
     database?: { slug: string; reason: string } | null;
     candidates: ClassifyCandidate[];
@@ -5097,8 +5309,8 @@ function renderClassification(result: Classification): void {
     const recommendedIndex = result.candidates.findIndex((c) => c.kind === result.recommended);
 
     list.innerHTML = result.candidates.map((candidate, index) => {
-        const tag = candidate.kind === 'app'
-            ? tr('panel.createAi.tagApp')
+        const tag = candidate.kind === 'app' ? tr('panel.createAi.tagApp')
+            : candidate.kind === 'folder' ? tr('panel.createAi.tagFolder')
             : tr('panel.createAi.tagFramework');
         const badge = index === recommendedIndex
             ? `<span class="rec-badge">${tr('panel.createAi.recommended')}</span>`
@@ -5149,7 +5361,11 @@ function selectCandidate(index: number): void {
     const fixed = document.getElementById('create-fixed-db');
     const fixedText = document.getElementById('create-fixed-db-text');
 
-    if (candidate.kind === 'app') {
+    if (candidate.kind === 'folder') {
+        // Nothing to run, so no database to choose.
+        if (dbGroup) dbGroup.style.display = 'none';
+        if (fixed) fixed.style.display = 'none';
+    } else if (candidate.kind === 'app') {
         // The installer's compose fixes the engine — never offer a choice here.
         if (dbGroup) dbGroup.style.display = 'none';
         if (fixed) fixed.style.display = 'block';
@@ -5241,12 +5457,16 @@ async function handleCreateFromChoice(): Promise<void> {
     if (title) {
         title.textContent = candidate.kind === 'app'
             ? tr('panel.createAi.installing', { app: candidate.display, name: sanitized })
+            : candidate.kind === 'folder'
+            ? tr('panel.createAi.creatingFolder', { name: sanitized })
             : tr('panel.createAi.creating', { framework: candidate.display, name: sanitized });
     }
 
     // Phase 2 is deterministic and identical to the existing flows — no AI.
     const args = candidate.kind === 'app'
         ? ['install', candidate.slug, sanitized, '--one-off']
+        : candidate.kind === 'folder'
+        ? ['new', 'folder', sanitized, '--one-off']
         : ['new', candidate.slug, sanitized,
            ...((document.getElementById('create-database') as HTMLSelectElement)?.value
                ? ['--database', (document.getElementById('create-database') as HTMLSelectElement).value]
@@ -7655,7 +7875,7 @@ async function submitNewProject(): Promise<void> {
                 display_name: sanitizeMetadata(projectName),
                 description: projectDescription ? sanitizeMetadata(projectDescription) : '',
                 emoji: projectEmoji
-            });
+            }, newProjectHost);
 
             showSuccess(tr('flow.newProject.success', { project: projectName }));
         }
@@ -7909,12 +8129,12 @@ async function submitEditProject(): Promise<void> {
         closeModal();
         showLoadingOverlay(tr('flow.edit.overlayTitle'), tr('flow.edit.overlayMessage', { project: displayName }));
         
-        // Update the docker-compose.yaml file directly
+        // On the project's own host (folder projects keep it outside any compose file).
         const result = await ipcRenderer.invoke('update-project-metadata', currentProjectName, {
             display_name: displayName,
             description: description,
             emoji: emoji
-        });
+        }, hostOf(currentProjectName));
         
         hideLoadingOverlay();
         
@@ -8044,6 +8264,11 @@ async function submitEditProject(): Promise<void> {
 (window as any).__sshCredentials = () => sshCredentials;
 (window as any).configureSshHost = configureSshHost;
 (window as any).installZeltroOnHost = installZeltroOnHost;
+(window as any).addExistingFolder = addExistingFolder;
+(window as any).browseFolderToAdd = browseFolderToAdd;
+(window as any).createFolderProject = createFolderProject;
+(window as any).removeFolderProject = removeFolderProject;
+(window as any).openProjectFolder = openProjectFolder;
 (window as any).__sshProfiles = () => sshProfiles;
 (window as any).applyEndpoint = applyEndpoint;
 (window as any).revealApiBase = revealApiBase;

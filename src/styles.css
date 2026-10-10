@@ -3433,3 +3433,17 @@ body { overflow: hidden; }
 .license-pending { margin: 0 0 1rem; padding: 0.7rem 0.9rem; border: 1px solid var(--border-subtle);
     border-radius: 8px; }
 .license-pending p { margin: 0 0 0.6rem; font-size: 0.92rem; color: var(--text-primary); }
+
+/* Folder projects (no containers): a neutral, hollow dot, neither running nor
+   stopped; the folder's path where a web address would be. */
+.project-status-dot.folder { background: transparent; border: 2px solid var(--text-secondary); box-shadow: none; }
+.project-status-dot.folder.missing { border-color: var(--neon-orange); }
+.folder-path { font-family: var(--font-mono, monospace); font-size: 0.82rem; word-break: break-all; }
+.folder-missing { color: var(--neon-orange); font-size: 0.85rem; }
+#add-folder-form .directory-input { display: flex; gap: 0.5rem; }
+#add-folder-form .directory-input input { flex: 1; }
+#new-folder-form .form-actions, #add-folder-form .form-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
+
+/* Four ways to start a project: two by two, not three and an orphan. */
+#new-project-choice { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 640px) { #new-project-choice { grid-template-columns: 1fr; } }

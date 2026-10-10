@@ -9,7 +9,7 @@ import { scrub, errorEnvelope, parseDsn, usageEvent, ErrorInfo, ReportContext } 
 import {
   WSL_HOST_ID, DEFAULT_DISTRO, CLI_INSTALLER_URL, WslHostRecord, WslFiles, WslStreamDecoder,
   wslExe, wslArgs, shq, stripAnsi, decodeWslOutput, distroListed, linuxUserName, windowsBuild,
-  assessBuild, assessVirtualization, classifyInstallFailure, uacDeclined, wslFiles, readWslHost,
+  assessBuild, assessVirtualization, classifyInstallFailure, uacDeclined, wslReason, wslFiles, readWslHost,
   writeWslHost, readSetupState, writeSetupState, rebootedSince
 } from './wsl';
 import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage } from 'electron';
@@ -4032,6 +4032,29 @@ ipcMain.handle('get-home-directory', async (): Promise<string> => {
 });
 
 // Handler for showing directory dialog (alias for select-directory)
+// Whether a host's CLI has folder projects (`zeltro new folder`, `zeltro add`;
+// zeltro-cli #113). Asked, not assumed: the GUI and CLI ship separately, and
+// an older CLI would fail both. Remembered for ten minutes per host.
+const folderSupport = new Map<string, { ok: boolean; at: number }>();
+ipcMain.handle('host-supports-folders', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => {
+  const cached = folderSupport.get(hostId);
+  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.ok;
+  const help = await executorFor(hostId).exec(['help']);
+  const ok = /zeltro new folder/.test(stripAnsi(help.stdout + help.stderr));
+  folderSupport.set(hostId, { ok, at: Date.now() });
+  return ok;
+});
+
+// A folder project's folder, in the file manager. This machine only: a remote
+// host's folder isn't on this computer's disk.
+ipcMain.handle('open-local-folder', async (_event: IpcMainInvokeEvent, folder: string) => {
+  try {
+    if (!folder || !path.isAbsolute(folder) || !fs.statSync(folder).isDirectory()) return { ok: false };
+  } catch { return { ok: false }; }
+  const err = await shell.openPath(folder);
+  return { ok: !err, error: err || undefined };
+});
+
 ipcMain.handle('show-directory-dialog', async (event: IpcMainInvokeEvent, options: SelectDirectoryOptions = {}): Promise<{ filePaths: string[] } | null> => {
   debugLog('Show directory dialog request', { options, mainWindowExists: !!mainWindow });
   
@@ -5215,16 +5238,22 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   const log = (text: string) => { const clean = stripAnsi(text); if (clean) emit({ type: 'log', text: clean }); };
   const step = (id: WslStep, status: 'running' | 'done' | 'skipped' | 'warning' | 'failed', detail = '') =>
     emit({ type: 'step', step: id, status, detail });
-  const fail = (id: WslStep, message: string) => {
-    step(id, 'failed', message);
-    debugLog('WSL setup failed', { step: id, message });
+  // `reason` is a short code for why, for the usage report (see wslReason):
+  // a failed setup sent only its step, so a real user's failures were blind.
+  const fail = (id: WslStep, message: string, reason = 'unknown') => {
+    emit({ type: 'step', step: id, status: 'failed', detail: message, reason: wslReason(reason) });
+    debugLog('WSL setup failed', { step: id, message, reason });
     return { ok: false, error: message };
   };
+  // What WSL or Windows printed, when it names an error: "Wsl/InstallDistro/
+  // 0x80370102", or a bare HRESULT. Codes only, never other text from the PC.
+  const codeIn = (output: string, fallback: string) =>
+    output.match(/Wsl\/[A-Za-z0-9_/]+|0x[0-9A-Fa-f]{8}/)?.[0] || fallback;
 
   // 1. Can this PC run WSL2 at all? Refused here, before anything is changed.
   step('check', 'running');
   const build = assessBuild(windowsBuild(os.release()));
-  if (!build.ok) return fail('check', t(build.reason!, { edition: build.edition, build: build.build }));
+  if (!build.ok) return fail('check', t(build.reason!, { edition: build.edition, build: build.build }), build.reason!);
   const probe = await powershell([
     '$cs = Get-CimInstance Win32_ComputerSystem',
     '$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1',
@@ -5238,7 +5267,7 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   let facts: any = {};
   try { facts = JSON.parse(probe.stdout.trim()); } catch { /* judged on what there is */ }
   const virt = assessVirtualization({ hypervisor: !!facts.hypervisor, vtFirmware: facts.vtFirmware !== false, slat: facts.slat !== false });
-  if (!virt.ok) return fail('check', t(virt.reason!));
+  if (!virt.ok) return fail('check', t(virt.reason!), virt.reason!);
   step('check', virt.warning ? 'warning' : 'done', virt.warning
     ? t(virt.warning)
     : t('wsl.check.ok', { edition: build.edition, build: build.build }));
@@ -5261,8 +5290,8 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
       '$b = Enable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -All -NoRestart -WarningAction SilentlyContinue',
       '"RESTART=$([bool]($a.RestartNeeded -or $b.RestartNeeded))" | Out-File -Encoding ascii $out'
     ].join('\r\n'));
-    if (enabled.declined) return fail('features', t('wsl.error.uacDeclined'));
-    if (enabled.code !== 0) { log(enabled.output); return fail('features', t('wsl.error.exited', { code: enabled.code })); }
+    if (enabled.declined) return fail('features', t('wsl.error.uacDeclined'), 'uac_declined');
+    if (enabled.code !== 0) { log(enabled.output); return fail('features', t('wsl.error.exited', { code: enabled.code }), codeIn(enabled.output, `exit_${enabled.code}`)); }
     if (/RESTART=True/i.test(enabled.output)) {
       writeSetupState(files, { stage: 'reboot', distro, user, gitName, gitEmail, bootedAt: windowsBootedAt() });
       step('features', 'done', t('wsl.setup.rebootBody'));
@@ -5286,8 +5315,8 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
       'if ($LASTEXITCODE -ne 0) { "EXIT=$LASTEXITCODE" | Out-File -Append -Encoding utf8 $out; exit $LASTEXITCODE }'
     ].join('\r\n'));
     log(updated.output);
-    if (updated.declined) return fail('runtime', t('wsl.error.uacDeclined'));
-    if (updated.code !== 0) return fail('runtime', t('wsl.error.exited', { code: updated.code }));
+    if (updated.declined) return fail('runtime', t('wsl.error.uacDeclined'), 'uac_declined');
+    if (updated.code !== 0) return fail('runtime', t('wsl.error.exited', { code: updated.code }), codeIn(updated.output, `exit_${updated.code}`));
     step('runtime', 'done');
   }
   await wslManage(['--set-default-version', '2']);
@@ -5303,7 +5332,7 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
     const output = installed.stdout + installed.stderr;
     if (installed.code !== 0) {
       const named = classifyInstallFailure(output);
-      return fail('distro', named ? t(named) : t('wsl.error.exited', { code: installed.code }));
+      return fail('distro', named ? t(named) : t('wsl.error.exited', { code: installed.code }), named || codeIn(output, `exit_${installed.code}`));
     }
     if (!distroListed((await wslManage(['-l', '-q'])).stdout, distro)) {
       // Store-packaged distros install without registering under --no-launch;
@@ -5311,7 +5340,7 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
       const launcher = `${distro.toLowerCase().replace(/[^a-z0-9]/g, '')}.exe`;
       await collect(spawn(launcher, ['install', '--root'], { windowsHide: true }), log);
       if (!distroListed((await wslManage(['-l', '-q'])).stdout, distro)) {
-        return fail('distro', t('wsl.error.notRegistered', { distro }));
+        return fail('distro', t('wsl.error.notRegistered', { distro }), 'not_registered');
       }
     }
     step('distro', 'done', distro);
@@ -5332,7 +5361,7 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
     `echo '${user} ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/${user}`,
     `chmod 440 /etc/sudoers.d/${user}`
   ].join('\n'), { user: 'root', onData: log });
-  if (account.code !== 0) return fail('account', t('wsl.error.exited', { code: account.code }));
+  if (account.code !== 0) return fail('account', t('wsl.error.exited', { code: account.code }), `exit_${account.code}`);
   await restartDistro(exec);
   step('account', 'done', user);
 
@@ -5350,8 +5379,8 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
     ].join('\n'), { onData: log });
     // Judged by the exit code and then by looking, never by the installer's text.
     found = await probeZeltro(exec);
-    if (installed.code !== 0) return fail('zeltro', t('wsl.error.exited', { code: installed.code }));
-    if (!found.bin) return fail('zeltro', t('wsl.error.zeltroMissing'));
+    if (installed.code !== 0) return fail('zeltro', t('wsl.error.exited', { code: installed.code }), `exit_${installed.code}`);
+    if (!found.bin) return fail('zeltro', t('wsl.error.zeltroMissing'), 'zeltro_missing');
     step('zeltro', 'done');
   }
 
@@ -5366,8 +5395,8 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
     if (gitName) args.push('--git-name', gitName);
     if (gitEmail) args.push('--git-email', gitEmail);
     const configured = await new WslExecutor({ distro, user, zeltroPath: found.bin }).execStream(args, log);
-    if (configured.code !== 0) return fail('configure', t('wsl.error.exited', { code: configured.code }));
-    if (!(await probeZeltro(exec)).configured) return fail('configure', t('wsl.error.notConfigured'));
+    if (configured.code !== 0) return fail('configure', t('wsl.error.exited', { code: configured.code }), `exit_${configured.code}`);
+    if (!(await probeZeltro(exec)).configured) return fail('configure', t('wsl.error.notConfigured'), 'not_configured');
     step('configure', 'done');
   }
 
@@ -5548,17 +5577,20 @@ function composePathFor(projectName: string): string | null {
 //
 // This was also the last filesystem write, which is what lets a remote host
 // need no file access at all.
+// On the project's own host: this used to run on this machine whatever host
+// the project was created on, so a remote project's name and emoji went astray.
 ipcMain.handle('update-project-metadata', async (
   _event: IpcMainInvokeEvent,
   projectName: string,
-  metadata: ProjectMetadata
+  metadata: ProjectMetadata,
+  hostId: string = 'local'
 ): Promise<{ success: boolean; error?: string }> => {
-  const args = ['set-metadata', projectName, '--json-output'];
+  const args = [projectName, '--json-output'];
   if (metadata.emoji) args.push('--emoji', metadata.emoji);
   if (metadata.display_name) args.push('--name', metadata.display_name);
   if (metadata.description) args.push('--description', metadata.description);
 
-  const result = await runZeltro(args);
+  const result = await executorFor(hostId).exec(['set-metadata', ...args]);
   if (result.code !== 0) {
     return { success: false, error: result.stderr || result.stdout || t('sys.metadata.failed') };
   }

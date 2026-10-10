@@ -145,6 +145,65 @@
                             <span class="kind-note" data-i18n="page.newProject.kind.app.note">Deploy finished software someone else wrote, already
                                 configured and ready to log into.</span>
                         </button>
+                        <!-- A plain folder with AI sessions: no containers, no address
+                             (CLI #113). For scripts, tools, docs and data. -->
+                        <button type="button" class="kind-option" onclick="chooseProjectKind('folder')"
+                                data-testid="kind-folder">
+                            <span class="kind-icon">📁</span>
+                            <strong data-i18n="page.newProject.kind.folder.title">Just a folder</strong>
+                            <span class="kind-note" data-i18n="page.newProject.kind.folder.note">A folder with an AI session, for scripts, tools, docs
+                                and data. No web server or database.</span>
+                        </button>
+                        <button type="button" class="kind-option" onclick="chooseProjectKind('existing')"
+                                data-testid="kind-existing">
+                            <span class="kind-icon">📂</span>
+                            <strong data-i18n="page.newProject.kind.existing.title">Add an existing folder</strong>
+                            <span class="kind-note" data-i18n="page.newProject.kind.existing.note">Work on a folder you already have, with AI sessions.
+                                It stays where it is; nothing is copied or changed.</span>
+                        </button>
+                    </div>
+
+                    <div id="new-folder-form" data-testid="new-folder-form" style="display: none;">
+                        <div class="form-group">
+                            <label for="folder-name" data-i18n="page.newProject.name.label">Project Name</label>
+                            <input type="text" id="folder-name" data-testid="folder-name" maxlength="80">
+                            <small class="form-help" data-i18n="page.newProject.folder.nameHelp">The folder is named after it (lowercase, spaces become dashes).</small>
+                            <div class="field-error" id="folder-name-error"></div>
+                        </div>
+                        <div class="form-group">
+                            <label for="folder-description" data-i18n="page.newProject.description.label">Description</label>
+                            <input type="text" id="folder-description" data-testid="folder-description" maxlength="200">
+                            <div class="field-error" id="folder-description-error"></div>
+                        </div>
+                        <div class="form-actions">
+                            <button class="btn btn-secondary" onclick="showProjectKindStep()" data-i18n="common.back">← Back</button>
+                            <button class="btn btn-primary" onclick="createFolderProject()" data-testid="folder-create"
+                                    data-i18n="page.newProject.folder.create">Create folder</button>
+                        </div>
+                    </div>
+
+                    <div id="add-folder-form" data-testid="add-folder-form" style="display: none;">
+                        <div class="form-group">
+                            <label for="add-folder-path" data-i18n="page.newProject.addFolder.path">Folder</label>
+                            <div class="directory-input">
+                                <input type="text" id="add-folder-path" data-testid="add-folder-path" spellcheck="false">
+                                <button type="button" class="btn btn-secondary" id="add-folder-browse" data-testid="add-folder-browse"
+                                        onclick="browseFolderToAdd()" data-i18n="setup.config.browse">Browse</button>
+                            </div>
+                            <small class="form-help" id="add-folder-path-help"></small>
+                            <div class="field-error" id="add-folder-path-error"></div>
+                        </div>
+                        <div class="form-group">
+                            <label for="add-folder-name" data-i18n="page.newProject.addFolder.name">Project name (optional)</label>
+                            <input type="text" id="add-folder-name" data-testid="add-folder-name" maxlength="80">
+                            <small class="form-help" data-i18n="page.newProject.addFolder.nameHelp">Leave blank to use the folder's own name.</small>
+                            <div class="field-error" id="add-folder-name-error"></div>
+                        </div>
+                        <div class="form-actions">
+                            <button class="btn btn-secondary" onclick="showProjectKindStep()" data-i18n="common.back">← Back</button>
+                            <button class="btn btn-primary" onclick="addExistingFolder()" data-testid="add-folder-submit"
+                                    data-i18n="page.newProject.addFolder.submit">Add folder</button>
+                        </div>
                     </div>
 
                     <form id="new-project-form" style="display: none;">

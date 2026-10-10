@@ -127,7 +127,7 @@ export function errorEnvelope(err: ErrorInfo, ctx: ReportContext, scrubOpts: { h
 const ALLOWED_FIELDS = new Set([
   'version', 'platform', 'arch', 'language', 'theme', 'method', 'framework', 'app', 'database',
   'agent', 'host_kind', 'action', 'step', 'result', 'count', 'hosts_local', 'hosts_ssh', 'hosts_wsl',
-  'licensed', 'event'
+  'licensed', 'event', 'reason'
 ]);
 
 export function usageData(data: Record<string, unknown> = {}): Record<string, string | number | boolean> {
