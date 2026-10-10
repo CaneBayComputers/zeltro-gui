@@ -259,6 +259,7 @@
   "flow.profiles.hostDefaultDetailUnknown": "Selon ce qu'indique `zeltro ai-set` sur l'hôte du projet.",
   "flow.profiles.noAgentHere": "Aucun agent IA n'est configuré ici. Définissez-en un dans Paramètres → Profils IA, ou choisissez un profil.",
   "flow.profiles.noAgentOnHost": "Aucun agent IA n'est configuré sur {host}. Définissez-en un dans Paramètres → Profils IA pour cet hôte, ou choisissez un profil.",
+  "flow.profiles.unreachable": "Zeltro ne répond pas sur {host} : il n'y est peut-être pas encore installé ou configuré, ou la machine est éteinte. Vérifiez dans Paramètres → Distants.",
   "flow.profiles.ownKey": "clé propre",
   "flow.profiles.via": "via {host}",
   "flow.remove.error": "Erreur lors de la suppression du projet : {error}",

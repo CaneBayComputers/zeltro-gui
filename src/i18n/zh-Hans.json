@@ -235,6 +235,7 @@
   "flow.profiles.hostDefaultDetailUnknown": "使用项目所在主机上 `zeltro ai-set` 的设置。",
   "flow.profiles.noAgentHere": "这里没有配置 AI 智能体。请在“设置 → AI 配置”中设置一个，或选择一个配置。",
   "flow.profiles.noAgentOnHost": "{host} 上没有配置 AI 智能体。请在“设置 → AI 配置”中为该主机设置一个，或选择一个配置。",
+  "flow.profiles.unreachable": "{host} 上的 Zeltro 没有响应：可能尚未安装或设置，或者机器已关机。请在 设置 → 远程 中检查。",
   "flow.profiles.ownKey": "自有密钥",
   "flow.profiles.via": "经由 {host}",
   "flow.remove.error": "移除项目时出错：{error}",

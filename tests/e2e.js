@@ -2085,6 +2085,46 @@ async function run() {
         JSON.stringify(credit.status));
     }
 
+    // Create with AI on a PC with nowhere to run Zeltro (Windows before WSL
+    // setup) offered "the Zeltro CLI on local is too old". It now says what's
+    // missing, with the way to set it up; and a host whose CLI doesn't answer
+    // is called unreachable, not old.
+    {
+      const r = await win.evaluate(async () => {
+        const ipc = require('electron').ipcRenderer;
+        const realInvoke = ipc.invoke;
+        const savedHosts = dashboardHosts.slice();
+        const savedCaps = platformCaps;
+        const out = {};
+        try {
+          dashboardHosts.splice(0, dashboardHosts.length);
+          platformCaps = { ...(savedCaps || {}), platform: 'win32', localZeltro: false, remoteOnly: true, wslSupported: true, wsl: false };
+          createProfileId = HOST_DEFAULT_PROFILE; createHost = 'local';
+          await checkCreateReady();
+          const w = document.getElementById('create-no-agent');
+          out.none = { html: w.innerHTML, disabled: document.getElementById('create-classify-btn').disabled };
+
+          dashboardHosts.splice(0, dashboardHosts.length, ...savedHosts);
+          ipc.invoke = async (ch, ...a) => ch === 'get-ai-caps'
+            ? { reachable: false, overrides: false, installed: null, agent: '', gui: false, guiEventAgents: [], sandbox: null }
+            : realInvoke.call(ipc, ch, ...a);
+          hostAiCaps.clear();
+          out.down = await profileProblem('some-profile', savedHosts[0]?.id || 'local');
+        } finally {
+          ipc.invoke = realInvoke;
+          dashboardHosts.splice(0, dashboardHosts.length, ...savedHosts);
+          platformCaps = savedCaps;
+          hostAiCaps.clear();
+          document.getElementById('create-no-agent').style.display = 'none';
+        }
+        return out;
+      });
+      check('Create with AI with no host to run on offers to set Zeltro up, not "CLI too old"',
+        /data-testid="create-setup-wsl"/.test(r.none.html) && !/too old/i.test(r.none.html) && r.none.disabled, r.none.html.slice(0, 160));
+      check('…and a host whose CLI doesn\'t answer is called unreachable, not old',
+        /isn't answering/.test(r.down.message) && !/too old/i.test(r.down.message), r.down.message);
+    }
+
     // A reachable SSH host without Zeltro offers to install it, and the sudo
     // password is asked for in the app, returned once, and not kept.
     {
