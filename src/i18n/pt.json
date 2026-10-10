@@ -558,6 +558,8 @@
   "panel.aiProfiles.hostDefaultDetail": "Usa a configuração do `zeltro ai-set` de cada host. Edite para mudar o que um host usa.",
   "panel.createAi.buildingIdea": "\"{name}\" está pronto — agora construindo sua ideia.",
   "panel.createAi.classifyFailed": "Não foi possível definir uma stack para isso.",
+  "panel.createAi.editProfile": "Editar este perfil",
+  "panel.createAi.openAiSettings": "Abrir as configurações de IA",
   "panel.createAi.createError": "Erro ao criar o projeto: {error}",
   "panel.createAi.createFailed": "Falha ao criar (código {code}). Veja a saída acima.",
   "panel.createAi.createFailedTitle": "A criação de \"{name}\" falhou (código {code}).",

@@ -543,6 +543,8 @@
   "panel.aiProfiles.hostDefaultDetail": "Nutzt die eigene `zeltro ai-set`-Konfiguration jedes Hosts. Bearbeite sie, um zu ändern, was ein Host nutzt.",
   "panel.createAi.buildingIdea": "„{name}“ ist bereit — jetzt wird deine Idee gebaut.",
   "panel.createAi.classifyFailed": "Dafür konnte kein Stack ermittelt werden.",
+  "panel.createAi.editProfile": "Dieses Profil bearbeiten",
+  "panel.createAi.openAiSettings": "KI-Einstellungen öffnen",
   "panel.createAi.createError": "Fehler beim Erstellen des Projekts: {error}",
   "panel.createAi.createFailed": "Erstellen fehlgeschlagen (Exit-Code {code}). Siehe Ausgabe oben.",
   "panel.createAi.createFailedTitle": "Erstellen von „{name}“ fehlgeschlagen (Exit-Code {code}).",

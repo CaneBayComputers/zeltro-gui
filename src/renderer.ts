@@ -5231,6 +5231,19 @@ async function handleClassifyIdea(): Promise<void> {
     if (result.status !== 'success' || result.candidates.length === 0) {
         setCreateStage('idea');
         showFieldError('create-idea', result.message || tr('panel.createAi.classifyFailed'));
+        // The AI itself failed (a rejected key, a model the account can't use):
+        // the message is its own error, and the fix is in the profile, so offer
+        // that rather than a retry. (zeltro-cli e3abeba; "no_stack" is the other
+        // code, for an idea the AI couldn't place.)
+        if (result.error === 'agent_failed') {
+            const host = createProfileId === HOST_DEFAULT_PROFILE;
+            const err = document.getElementById('create-idea-error');
+            if (err) {
+                err.insertAdjacentHTML('beforeend', ` <button class="btn btn-secondary btn-small" data-testid="create-edit-profile"
+                    onclick="closeAllModals(); showSettings('ai').then(() => ${host ? '' : `editAiProfile('${escapeHtml(createProfileId)}')`})">${
+                    tr(host ? 'panel.createAi.openAiSettings' : 'panel.createAi.editProfile')}</button>`);
+            }
+        }
         // No usable agent: look again, so the panel offers choosing an AI
         // instead of a retry that can't work.
         if (result.error === 'ai_agent_unavailable') {

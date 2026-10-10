@@ -528,6 +528,8 @@
   "panel.aiProfiles.hostDefaultDetail": "使用每台主机自己的 `zeltro ai-set` 设置。编辑即可更改主机使用的智能体。",
   "panel.createAi.buildingIdea": "“{name}”已就绪——现在开始构建你的想法。",
   "panel.createAi.classifyFailed": "无法为此确定技术栈。",
+  "panel.createAi.editProfile": "编辑此配置",
+  "panel.createAi.openAiSettings": "打开 AI 设置",
   "panel.createAi.createError": "创建项目时出错：{error}",
   "panel.createAi.createFailed": "创建失败（退出码 {code}）。请查看上方输出。",
   "panel.createAi.createFailedTitle": "创建“{name}”失败（退出码 {code}）。",

@@ -2053,6 +2053,33 @@ async function run() {
       check('…and the switch is remembered', r.savedOn === true && r.savedOff === false, JSON.stringify(r));
     }
 
+    // When the AI itself fails (zeltro-cli "agent_failed"), Create with AI shows
+    // its real error and offers editing the profile, not "couldn't find a stack".
+    {
+      const r = await win.evaluate(async () => {
+        const ipc = require('electron').ipcRenderer;
+        const realInvoke = ipc.invoke;
+        ipc.invoke = async (ch, ...a) => ch === 'classify-idea'
+          ? { status: 'error', error: 'agent_failed', message: "Codex: The 'x' model is not supported when using Codex with a ChatGPT account.",
+              project_name: null, recommended: 'framework', customization_requested: true, candidates: [] }
+          : realInvoke.call(ipc, ch, ...a);
+        try {
+          showCreateWithAI();
+          await new Promise((res) => setTimeout(res, 300));
+          createProfileId = 'some-profile';
+          document.getElementById('create-idea').value = 'A to-do list';
+          await handleClassifyIdea();
+          const err = document.getElementById('create-idea-error');
+          return { text: err.textContent, button: !!err.querySelector('[data-testid="create-edit-profile"]') };
+        } finally {
+          ipc.invoke = realInvoke;
+          closeAllModals();
+        }
+      });
+      check('when the AI itself fails, Create with AI shows its error and offers editing the profile',
+        /not supported when using Codex/.test(r.text) && /Edit this profile/.test(r.text) && r.button, r.text);
+    }
+
     // No complimentary AI credit (Shawn, 2026-10-10): the app never claims or
     // asks for one. With no AI chosen, Create with AI says so and offers
     // choosing one; nothing is set up behind the person's back.

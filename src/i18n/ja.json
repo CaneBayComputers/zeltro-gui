@@ -528,6 +528,8 @@
   "panel.aiProfiles.hostDefaultDetail": "各ホスト自身の `zeltro ai-set` の設定を使います。ホストが使うものを変更するには編集してください。",
   "panel.createAi.buildingIdea": "「{name}」の準備ができました。これからアイデアを構築します。",
   "panel.createAi.classifyFailed": "それに合うスタックを決められませんでした。",
+  "panel.createAi.editProfile": "このプロファイルを編集",
+  "panel.createAi.openAiSettings": "AI 設定を開く",
   "panel.createAi.createError": "プロジェクトの作成中にエラーが発生しました: {error}",
   "panel.createAi.createFailed": "作成に失敗しました（終了コード {code}）。上の出力を確認してください。",
   "panel.createAi.createFailedTitle": "「{name}」の作成に失敗しました（終了コード {code}）。",
