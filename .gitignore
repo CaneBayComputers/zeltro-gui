@@ -111,3 +111,4 @@ CLI_GUI_COMMS.md
 # Built installer packages (deb/rpm/pkg.tar.zst) — attached to GitHub releases,
 # never committed. ~200 MB each; electron-builder output dir.
 release/
+release-out/

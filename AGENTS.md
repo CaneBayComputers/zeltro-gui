@@ -421,13 +421,20 @@ changed and why it is safe — the commit list is already on the PR page.
   (Shawn, 2026-09-28), so a price change is a website change. `package.json` says
   `SEE LICENSE IN LICENSE`. Releases up to 1.0.0-beta.2 were MIT; zeltro-cli
   stays MIT.
+  - **Releases are built on our own machines, not by a CI service.**
+    `scripts/release.sh vX.Y.Z-pre` builds Linux where it runs, macOS (arm64,
+    and x64 under Rosetta) and Windows over ssh, then publishes everything
+    below. The builders and the signing key are named in
+    `~/.config/zeltro-release.env` (see the script's header); `--build` builds
+    only, into `release-out/<tag>/`, and `--publish` publishes that. Flow: merge
+    dev into master, tag the merge, push the tag, run the script.
   - **Public downloads** live in `CaneBayComputers/zeltro-releases` (binaries,
-    release notes and user installers only). CI publishes there, and
-    electron-updater reads from there.
+    release notes and user installers only). The release script publishes
+    there, and electron-updater reads from there.
   - **Linux package repositories** at `packages.zeltro.ai` (apt, dnf,
     pacman; S3 bucket `zeltro-packages` behind an EC2 nginx 302), signed with
-    the Zeltro Packages key (`packaging/repo/zeltro.asc`). CI's `repos` job
-    runs `packaging/repo/publish.sh` after each release. The deb and rpm add
+    the Zeltro Packages key (`packaging/repo/zeltro.asc`). The release
+    script runs `packaging/repo/publish.sh` after each release. The deb and rpm add
     the repo themselves in `packaging/after-install.sh`; the installer in
     zeltro-releases adds it on Arch too. That script REPLACES
     electron-builder's own, so it must keep the chrome-sandbox setuid and the

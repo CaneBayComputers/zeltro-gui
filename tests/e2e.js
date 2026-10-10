@@ -4768,31 +4768,35 @@ async function run() {
       }
       check('the taskbar matches the installed shortcuts', /setAppUserModelId\('com\.canebaycomputers\.zeltro'\)/.test(mainW));
 
-      const wf = fsMod.readFileSync(pathMod.join(ROOT, '.github/workflows/build-packages.yml'), 'utf8');
-      check('releases build the Windows installer on a Windows runner',
-        /windows:\s*\n\s*runs-on: windows-latest/.test(wf) && /--win nsis/.test(wf));
+      // Releases are built on our own machines by scripts/release.sh (Linux
+      // here, macOS and Windows over ssh) and published from here: no CI.
+      const rel = fsMod.readFileSync(pathMod.join(ROOT, 'scripts/release.sh'), 'utf8');
+      const relMac = fsMod.readFileSync(pathMod.join(ROOT, 'scripts/release-mac.sh'), 'utf8');
+      const relWin = fsMod.readFileSync(pathMod.join(ROOT, 'scripts/release-windows.ps1'), 'utf8');
+      check('releases are built locally, with no GitHub Actions workflow',
+        !fsMod.existsSync(pathMod.join(ROOT, '.github/workflows/build-packages.yml')) && /build_linux/.test(rel) && /build_mac/.test(rel) && /build_windows/.test(rel));
+      check('the Windows installer is built on Windows, as NSIS', /--win nsis --x64/.test(relWin));
+      check('macOS builds both architectures, x64 under Rosetta with an x64 Node',
+        /for arch in arm64 x64/.test(rel) && /arch -x86_64/.test(relMac) && /node-\$ARCH/.test(relMac) && /lipo -archs/.test(relMac));
       check('a release carries what installed copies need to update',
-        /artifacts\/\*\*\/latest\.yml/.test(wf) && /artifacts\/\*\*\/\*\.exe\.blockmap/.test(wf) && /artifacts\/\*\*\/\*\.exe/.test(wf));
+        /Zeltro-Setup-\$VERSION\.exe\.blockmap/.test(rel) && /windows\/latest\.yml/.test(rel) && /Zeltro-Setup-\$VERSION\.exe/.test(rel));
       check('every release also carries the installer as Zeltro-Setup.exe, for the website\'s download link',
-        /cp "\$exe" artifacts\/windows-packages\/Zeltro-Setup\.exe/.test(wf)
-        && wf.indexOf('Fixed-name copy') < wf.indexOf('softprops/action-gh-release'));
-      check('each package\'s version is the release tag\'s', (wf.match(/Version from the release tag/g) || []).length >= 2);
-      check('every packaging job ships protected code', (wf.match(/- run: npm run protect/g) || []).length >= 2
+        /cp "\$OUT\/windows\/Zeltro-Setup-\$VERSION\.exe" "\$OUT\/windows\/Zeltro-Setup\.exe"/.test(rel));
+      check('each package\'s version is the release tag\'s',
+        /npm version --no-git-tag-version --allow-same-version "\$VERSION"/.test(rel)
+        && /npm version --no-git-tag-version --allow-same-version "\$VERSION"/.test(relMac) && /allow-same-version \$Version/.test(relWin));
+      check('every build ships protected code', [rel, relMac, relWin].every((x) => /npm run protect/.test(x))
         && /"pack": "npm run build-ts && npm run protect && electron-builder --dir"/.test(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8')));
-      check('releases are published to the public zeltro-releases repo',
-        /repository: CaneBayComputers\/zeltro-releases/.test(wf) && /secrets\.RELEASES_TOKEN/.test(wf));
-      // Artifacts only carry the files from the build jobs to the release jobs.
-      // Kept 90 days, they filled the org's 2 GB of Actions storage (Oct 2026).
-      check('build artifacts are kept a day, and a release run deletes its own',
-        (wf.match(/- uses: actions\/upload-artifact@v4\n\s+with:\n\s+name: [^\n]+\n(?:\s+#[^\n]*\n)*\s+retention-days: 1/g) || []).length === 3
-        && /cleanup:[\s\S]*needs: \[attach, repos, homebrew\][\s\S]*actions: write[\s\S]*-X DELETE/.test(wf));
+      check('releases are published to the public zeltro-releases repo, and only the newest stays',
+        /RELEASES_REPO=CaneBayComputers\/zeltro-releases/.test(rel) && /gh release delete "\$old"/.test(rel) && /--latest/.test(rel));
+      check('nothing is published unless every platform built', /missing \$f/.test(rel) && rel.indexOf('missing $f') < rel.indexOf('publish_all() {'));
       check('no source goes into any platform\'s package',
         ['files', 'linux', 'win'].every((k) => (k === 'files' ? pkg.build.files : pkg.build[k].files).includes('!src/**/*.ts')));
       // A clean Windows machine has no Visual C++ runtime, and onnxruntime
       // (dictation) cannot load without it. It ships app-local, beside the module.
       check('the Windows build ships the Visual C++ runtime beside onnxruntime',
-        /msvcp140\.dll/.test(wf) && /msvcp140_1\.dll/.test(wf) && /vcruntime140\.dll/.test(wf) && /vcruntime140_1\.dll/.test(wf)
-        && /onnxruntime-node\/bin\/napi-v6\/win32\/x64/.test(wf));
+        /msvcp140\.dll/.test(relWin) && /msvcp140_1\.dll/.test(relWin) && /vcruntime140\.dll/.test(relWin) && /vcruntime140_1\.dll/.test(relWin)
+        && /onnxruntime-node\\bin\\napi-v6\\win32\\x64/.test(relWin));
       const pkgU = JSON.parse(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8'));
       check('native libraries are unpacked from the asar so the OS can load them',
         ['node_modules/sharp/**', 'node_modules/@img/**', 'node_modules/onnxruntime-node/**']
