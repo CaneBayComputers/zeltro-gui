@@ -2289,6 +2289,54 @@ async function run() {
       check('…Enter opens the first match', r.selected === 'local:photo-renamer', r.selected);
     }
 
+    // Browse uses Zeltro's own folder picker: the system one could open behind
+    // the window on Linux. Fed a fake listing so it doesn't depend on the disk.
+    {
+      const r = await win.evaluate(async () => {
+        const ipc = require('electron').ipcRenderer;
+        const realInvoke = ipc.invoke;
+        const tree = { '/home/me': ['code', 'notes'], '/home/me/code': ['shop'] };
+        ipc.invoke = async (ch, ...a) => {
+          if (ch !== 'list-folders') return realInvoke.call(ipc, ch, ...a);
+          const p = a[0] || '/home/me';
+          if (!tree[p]) return { path: p, parent: '/home/me', home: '/home/me', sep: '/', folders: [], error: 'ENOENT' };
+          return { path: p, parent: p === '/home/me' ? '/home' : '/home/me', home: '/home/me', sep: '/', folders: tree[p] };
+        };
+        const tick = () => new Promise((res) => setTimeout(res, 50));
+        const out = {};
+        try {
+          const input = document.getElementById('add-folder-path');
+          input.value = '/no/such/place';
+          const done = browseFolderToAdd();
+          await tick();
+          out.startedHome = document.querySelector('[data-testid="folder-picker-path"]')?.value;
+          document.querySelector('[data-testid="folder-picker-row-code"]').dispatchEvent(new MouseEvent('dblclick'));
+          await tick();
+          document.querySelector('[data-testid="folder-picker-row-shop"]').click();
+          out.chosen = document.querySelector('[data-testid="folder-picker-chosen"]')?.textContent;
+          document.querySelector('[data-testid="folder-picker-use"]').click();
+          await done;
+          out.field = input.value;
+          out.gone = !document.querySelector('[data-testid="folder-picker"]');
+          const again = browseFolderToAdd();
+          await tick();
+          document.querySelector('[data-testid="folder-picker-list"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+          await again;
+          out.afterCancel = input.value;
+          input.value = '';
+        } finally {
+          ipc.invoke = realInvoke;
+          document.querySelectorAll('[data-testid="folder-picker"]').forEach((m) => m.remove());
+        }
+        return out;
+      });
+      check('Browse opens Zeltro\'s own folder picker, at home when the typed path is gone',
+        r.startedHome === '/home/me', JSON.stringify(r));
+      check('…double-click opens a folder, click picks one, and the chosen path fills the field',
+        r.chosen === 'Selected: /home/me/code/shop' && r.field === '/home/me/code/shop' && r.gone, JSON.stringify(r));
+      check('…Esc cancels and leaves the field alone', r.afterCancel === '/home/me/code/shop', r.afterCancel);
+    }
+
     // Renaming a project (CLI #115, `zeltro rename`), from Edit. Fed the CLI's
     // documented JSON, so it runs whether or not the installed CLI has it.
     {

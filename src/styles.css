@@ -3457,3 +3457,51 @@ body { overflow: hidden; }
 /* Four ways to start a project: two by two, not three and an orphan. */
 #new-project-choice { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (max-width: 640px) { #new-project-choice { grid-template-columns: 1fr; } }
+
+/* In-app folder picker (folder-picker.ts) */
+.folder-picker .modal-content { max-width: 620px; }
+.folder-picker-bar { display: flex; gap: 0.4rem; align-items: center; margin-bottom: 0.6rem; }
+.folder-picker-bar .btn-small { min-width: 2.2rem; }
+.folder-picker-bar .btn-small:disabled { opacity: 0.4; cursor: default; }
+.folder-picker-path {
+    flex: 1 1 auto;
+    min-width: 0;
+    background: var(--card-bg);
+    color: var(--text-primary);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 0.4rem 0.55rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.85rem;
+}
+.folder-picker-list {
+    height: 320px;
+    overflow-y: auto;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    background: var(--bg-secondary);
+    padding: 0.25rem;
+    outline: none;
+}
+.folder-picker-list:focus-visible { border-color: var(--neon-cyan); }
+.folder-picker-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.3rem 0.5rem;
+    border-radius: 4px;
+    cursor: pointer;
+    user-select: none;
+    color: var(--text-primary);
+}
+.folder-picker-row:hover { background: var(--card-hover); }
+.folder-picker-row.selected { background: var(--border-accent); }
+.folder-picker-icon { flex: none; }
+.folder-picker-note { color: var(--text-muted); padding: 0.6rem; margin: 0; }
+.folder-picker-hidden { margin-top: 0.6rem; }
+.folder-picker-chosen {
+    margin-top: 0.4rem;
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    word-break: break-all;
+}

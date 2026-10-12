@@ -3953,32 +3953,6 @@ function parseSize(sizeStr: string): number {
   }
 }
 
-interface SelectDirectoryOptions {
-  title?: string;
-  defaultPath?: string;
-}
-
-ipcMain.handle('select-directory', async (event: IpcMainInvokeEvent, options: SelectDirectoryOptions = {}): Promise<string | null> => {
-  if (!mainWindow) return null;
-  
-  const dialogOptions: Electron.OpenDialogOptions = {
-    properties: ['openDirectory'],
-    title: options.title || t('sys.dialogs.selectDirectory')
-  };
-  
-  if (options.defaultPath) {
-    dialogOptions.defaultPath = options.defaultPath;
-  }
-  
-  const result = await dialog.showOpenDialog(mainWindow, dialogOptions);
-  
-  if (!result.canceled && result.filePaths.length > 0) {
-    return result.filePaths[0] || null;
-  }
-  
-  return null;
-});
-
 // Handler for getting home directory
 ipcMain.handle('get-home-directory', async (): Promise<string> => {
   const homeDir = os.homedir();
@@ -3986,7 +3960,6 @@ ipcMain.handle('get-home-directory', async (): Promise<string> => {
   return homeDir;
 });
 
-// Handler for showing directory dialog (alias for select-directory)
 // Whether a host's CLI has folder projects (`zeltro new folder`, `zeltro add`;
 // zeltro-cli #113). Asked, not assumed: the GUI and CLI ship separately, and
 // an older CLI would fail both. Remembered for ten minutes per host.
@@ -4010,37 +3983,35 @@ ipcMain.handle('open-local-folder', async (_event: IpcMainInvokeEvent, folder: s
   return { ok: !err, error: err || undefined };
 });
 
-ipcMain.handle('show-directory-dialog', async (event: IpcMainInvokeEvent, options: SelectDirectoryOptions = {}): Promise<{ filePaths: string[] } | null> => {
-  debugLog('Show directory dialog request', { options, mainWindowExists: !!mainWindow });
-  
-  if (!mainWindow) {
-    debugLog('Show directory dialog failed - no main window');
-    return null;
-  }
-  
-  const dialogOptions: Electron.OpenDialogOptions = {
-    properties: ['openDirectory'],
-    title: options.title || t('sys.dialogs.selectProjectsDir')
-  };
-  
-  if (options.defaultPath) {
-    dialogOptions.defaultPath = options.defaultPath;
-  }
-  
-  debugLog('Opening directory dialog with options', dialogOptions);
-  
+// The folders inside one folder, for the in-app folder picker (folder-picker.ts).
+//
+// Zeltro draws its own picker because the system one is a separate window,
+// and on Linux it can open BEHIND Zeltro: Cinnamon's focus-stealing prevention
+// stacked it under the main window and only flagged it in the taskbar (seen on
+// Mint 22, two monitors). Electron 28 doesn't mark it as belonging to Zeltro,
+// so nothing tells the window manager to keep it on top.
+ipcMain.handle('list-folders', async (_event: IpcMainInvokeEvent, dir: string = '', showHidden = false) => {
+  const home = os.homedir();
+  let target = (dir || '').trim() || home;
+  if (target === '~' || target.startsWith('~/')) target = path.join(home, target.slice(1));
+  target = path.resolve(target);
+  const parentOf = (p: string) => (path.dirname(p) === p ? null : path.dirname(p));
   try {
-    const result = await dialog.showOpenDialog(mainWindow, dialogOptions);
-    debugLog('Directory dialog result', { canceled: result.canceled, filePaths: result.filePaths });
-    
-    if (!result.canceled) {
-      return { filePaths: result.filePaths };
+    const entries = await fs.promises.readdir(target, { withFileTypes: true });
+    const folders: string[] = [];
+    for (const e of entries) {
+      if (!showHidden && e.name.startsWith('.')) continue;
+      let isDir = e.isDirectory();
+      // A link to a folder counts as one; a broken link is skipped.
+      if (!isDir && e.isSymbolicLink()) {
+        try { isDir = (await fs.promises.stat(path.join(target, e.name))).isDirectory(); } catch { isDir = false; }
+      }
+      if (isDir) folders.push(e.name);
     }
-    
-    return null;
+    folders.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }));
+    return { path: target, parent: parentOf(target), home, sep: path.sep, folders };
   } catch (error) {
-    debugLog('Directory dialog error', { error: (error as Error).message });
-    throw error;
+    return { path: target, parent: parentOf(target), home, sep: path.sep, folders: [], error: (error as Error).message };
   }
 });
 

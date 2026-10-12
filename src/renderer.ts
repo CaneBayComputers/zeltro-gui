@@ -19,6 +19,7 @@ const { ipcRenderer, shell } = require('electron');
 // require resolves from the HTML's directory, where ./i18n is the catalogue
 // folder rather than the module.
 const i18n = require('../dist/i18n.js');
+const { pickFolder } = require('../dist/folder-picker.js');
 
 interface I18nState {
     language: string;
@@ -2029,12 +2030,8 @@ async function createFolderProject(): Promise<void> {
 // New Project → "Add an existing folder".
 async function browseFolderToAdd(): Promise<void> {
     const input = document.getElementById('add-folder-path') as HTMLInputElement | null;
-    // Its own title: the default is the setup screen's "Select Projects Directory".
-    const result = await ipcRenderer.invoke('show-directory-dialog', {
-        title: tr('page.newProject.addFolder.browseTitle'),
-        ...(input?.value.trim().startsWith('/') ? { defaultPath: input.value.trim() } : {})
-    });
-    const picked = result?.filePaths?.[0];
+    // Zeltro's own picker, not the system dialog: see folder-picker.ts.
+    const picked = await pickFolder({ title: tr('page.newProject.addFolder.browseTitle'), start: input?.value.trim(), tr });
     if (picked && input) input.value = picked;
 }
 
