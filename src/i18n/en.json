@@ -310,6 +310,7 @@
   "flow.updates.commitsBehind_other": "{count} commits behind",
   "flow.updates.cliBehind": "An update is available",
   "flow.updates.dirty": "Some of Zeltro's own files here were edited by hand, so it won't update over them.",
+  "flow.updates.dirtyDev": "Uncommitted changes — commit or stash before updating.",
   "flow.updates.noCheckouts": "No Zeltro checkouts found to update.",
   "flow.updates.restartInstall": "Restart and install",
   "flow.updates.restartToUse": "{detail} Restart Zeltro to use it.",

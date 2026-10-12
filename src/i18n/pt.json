@@ -323,6 +323,7 @@
   "flow.updates.commitsBehind_other": "{count} commits atrás",
   "flow.updates.cliBehind": "Há uma atualização disponível",
   "flow.updates.dirty": "Alguns arquivos do próprio Zeltro foram editados à mão aqui, então ele não vai atualizar por cima deles.",
+  "flow.updates.dirtyDev": "Alterações não commitadas — faça commit ou stash antes de atualizar.",
   "flow.updates.noCheckouts": "Nenhum checkout do Zeltro encontrado para atualizar.",
   "flow.updates.restartInstall": "Reiniciar e instalar",
   "flow.updates.restartToUse": "{detail} Reinicie o Zeltro para usá-la.",

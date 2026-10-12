@@ -8633,7 +8633,7 @@ function renderUpdates(): void {
                 <span class="update-branch">${escapeHtml(r.branch)} @ ${escapeHtml(r.local || '?')}</span>
             </div>
             <p class="ssh-status ${cls}" data-testid="update-state-${escapeHtml(r.id)}">${escapeHtml(state)}</p>
-            ${r.dirty ? `<p class="settings-note">${tr('flow.updates.dirty')}</p>` : ''}
+            ${r.dirty ? `<p class="settings-note">${tr('flow.updates.dirtyDev')}</p>` : ''}
             ${r.behind > 0 && !r.dirty
                 ? `<button class="btn btn-primary btn-small" data-testid="update-run-${escapeHtml(r.id)}"
                            onclick="runUpdate('${escapeHtml(r.id)}')">${tr('common.update')}</button>`
