@@ -1691,7 +1691,9 @@ const CLI_STATUS_SCRIPT = [
   'echo KIND=git',
   'g() { git -c safe.directory="$d" -C "$d" "$@"; }',
   'echo "LOCAL=$(g rev-parse --short HEAD 2>/dev/null)"',
-  'echo "DIRTY=$(g status --porcelain --untracked-files=no 2>/dev/null | head -1 | wc -l)"',
+  // core.fileMode=false: a file that only gained the executable bit (the
+  // installers chmod +x every script) isn't an edit, and must not block updates.
+  'echo "DIRTY=$(g -c core.fileMode=false status --porcelain --untracked-files=no 2>/dev/null | head -1 | wc -l)"',
   'if [ -w "$d/.git" ]; then',
   '  g fetch --quiet origin 2>/dev/null || echo FETCH=failed',
   '  echo "REMOTE=$(g rev-parse --short @{u} 2>/dev/null)"',
@@ -1732,9 +1734,28 @@ ipcMain.handle('cli-host-status', async (_event: IpcMainInvokeEvent, hostId: str
     behind: Number(field('BEHIND')) || 0, behindUnknown: field('BEHIND_UNKNOWN') === '1', dirty: field('DIRTY') === '1' };
 });
 
+// The installers chmod +x every script, and one (classify.sh) is committed
+// without the bit, so every installed checkout shows it as changed. git then
+// refuses any pull that touches that file, and older `zeltro update`s can't get
+// past it. When file modes are the ONLY difference, putting them back to what's
+// committed loses nothing, so it's done before every update. Real edits are
+// left alone (the status check reports them).
+const CLI_RESET_MODES_SCRIPT = [
+  'z=$(command -v zeltro || echo /usr/local/bin/zeltro)',
+  'd=$(dirname "$(dirname "$(readlink -f "$z")")")',
+  '[ -d "$d/.git" ] || exit 0',
+  'g() { git -c safe.directory="$d" -C "$d" "$@"; }',
+  '[ -z "$(g -c core.fileMode=false status --porcelain --untracked-files=no 2>/dev/null)" ] || exit 0',
+  'files=$(g diff --summary 2>/dev/null | sed -n "s/^ mode change [0-7]* => [0-7]* //p")',
+  '[ -n "$files" ] || exit 0',
+  'if [ -w "$d/.git" ]; then s=""; else s="sudo -n"; fi',
+  'printf "%s\\n" "$files" | while IFS= read -r f; do $s git -c safe.directory="$d" -C "$d" checkout -- "$f"; done'
+].join('\n');
+
 // `zeltro update` without --full: the pull only. --full re-runs the platform
 // installer and re-pulls images, which stops projects — never done unasked.
 ipcMain.handle('cli-host-update', async (_event: IpcMainInvokeEvent, hostId: string) => {
+  await ghOn(hostId, CLI_RESET_MODES_SCRIPT);
   const result = await executorFor(hostId).exec(['update', '--no-colors']);
   return { ok: result.code === 0, output: `${result.stdout}\n${result.stderr}`.trim().split('\n').slice(-3).join('\n') };
 });

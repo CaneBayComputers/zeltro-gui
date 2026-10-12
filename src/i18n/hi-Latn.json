@@ -309,7 +309,7 @@
   "flow.updates.commitsBehind_one": "{count} commit peeche",
   "flow.updates.commitsBehind_other": "{count} commits peeche",
   "flow.updates.cliBehind": "Ek update uplabdh hai",
-  "flow.updates.dirty": "Uncommitted changes hain — update se pehle commit ya stash karein.",
+  "flow.updates.dirty": "Yahan Zeltro ki kuch apni files haath se badli gayi hain, isliye update unke upar nahin hoga.",
   "flow.updates.noCheckouts": "Update karne ke liye koi Zeltro checkout nahi mila.",
   "flow.updates.restartInstall": "Restart karke install karein",
   "flow.updates.restartToUse": "{detail} Ise use karne ke liye Zeltro restart karein.",

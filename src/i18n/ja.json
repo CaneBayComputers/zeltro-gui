@@ -296,7 +296,7 @@
   "flow.updates.checking": "確認しています…",
   "flow.updates.commitsBehind_other": "{count} コミット遅れています",
   "flow.updates.cliBehind": "アップデートがあります",
-  "flow.updates.dirty": "未コミットの変更があります — 更新する前にコミットまたはスタッシュしてください。",
+  "flow.updates.dirty": "ここにある Zeltro 自体のファイルの一部が手作業で編集されているため、上書き更新はしません。",
   "flow.updates.noCheckouts": "更新する Zeltro のチェックアウトが見つかりません。",
   "flow.updates.restartInstall": "再起動してインストール",
   "flow.updates.restartToUse": "{detail} 使用するには Zeltro を再起動してください。",
