@@ -2810,6 +2810,19 @@ body { overflow: hidden; }
 .project-sidebar .project-filters .filter-group { flex-wrap: wrap; gap: 0.35rem; }
 .project-sidebar .project-filters select { font-size: 0.78rem; padding: 0.25rem 0.4rem; }
 .project-sidebar .emoji-chip { padding: 0.15rem 0.45rem; font-size: 0.85rem; }
+.project-search { padding: 0.6rem 0.6rem 0; }
+.project-search input {
+    width: 100%;
+    box-sizing: border-box;
+    background: var(--card-bg);
+    color: var(--text-primary);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 0.35rem 0.55rem;
+    font-family: inherit;
+    font-size: 0.85rem;
+}
+.project-search + .project-filters { padding-top: 0.45rem; }
 
 .project-list {
     flex: 1 1 auto;

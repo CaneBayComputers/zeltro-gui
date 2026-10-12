@@ -76,6 +76,14 @@
                                 onclick="showSettings('license')" data-i18n="license.panel.enterKey">Enter key</button>
                     </div>
                 </div>
+                <!-- Outside #project-filters on purpose: that bar is rebuilt on every
+                     render, which would take the cursor out of the box mid-word. -->
+                <div class="project-search">
+                    <input type="search" id="project-search" data-testid="project-search" autocomplete="off" spellcheck="false"
+                           placeholder="Search projects" aria-label="Search projects"
+                           data-i18n-placeholder="dash.filters.search" data-i18n-aria-label="dash.filters.search"
+                           oninput="setProjectSearch(this.value)" onkeydown="projectSearchKey(event)">
+                </div>
                 <div id="project-filters" class="project-filters" data-testid="project-filters"></div>
 
                 <div id="projects-grid" data-testid="projects-grid" class="project-list">

@@ -1149,16 +1149,18 @@ async function run() {
       console.log('\nfilters');
       const tiles = () => win.locator('#projects-grid .project-card:not(.placeholder)').count();
       const allTiles = await tiles();
+      // A folder project has nothing to start, so it is neither (isStopped).
+      const folderTiles = await win.evaluate(() => window.__visibleProjects().filter((p) => p.kind === 'folder').length);
 
       await win.evaluate(() => window.setRunFilter('running'));
       const runningTiles = await tiles();
       await win.evaluate(() => window.setRunFilter('stopped'));
       const stoppedTiles = await tiles();
-      // Every project is one or the other, so the two halves must account for
-      // the whole — a tile lost by both filters would be invisible everywhere.
-      check('running and stopped partition the project list',
-        runningTiles + stoppedTiles === allTiles,
-        `${runningTiles} + ${stoppedTiles} != ${allTiles}`);
+      // Every project but a folder is one or the other, so the two halves must
+      // account for the rest — a tile lost by both filters would be invisible.
+      check('running and stopped partition the project list (folders aside)',
+        runningTiles + stoppedTiles + folderTiles === allTiles,
+        `${runningTiles} + ${stoppedTiles} + ${folderTiles} folders != ${allTiles}`);
       // `running` above is the LOCAL host's list. With several hosts the grid
       // legitimately shows more, so compare against what the app holds — which
       // the union check above has already tied back to the hosts themselves.
@@ -2193,6 +2195,23 @@ async function run() {
           out.addError = document.getElementById('add-folder-path-error').textContent;
           closeAllModals();
 
+          // Opening New Project again, with two machines to choose from: the
+          // add-folder form must not stay open under the chooser, and the kinds
+          // must not flash while the capabilities load.
+          const shown = (id) => getComputedStyle(document.getElementById(id)).display !== 'none';
+          const noFolders = ipc.invoke;
+          ipc.invoke = async (ch, ...a) => {
+            if (ch === 'get-platform-capabilities') {
+              return { ...(await realInvoke.call(ipc, ch, ...a)), localZeltro: true, wsl: true };
+            }
+            return noFolders.call(ipc, ch, ...a);
+          };
+          const reopening = showCreateProject();
+          out.reopenNow = { kinds: shown('new-project-choice'), addForm: shown('add-folder-form') };
+          await reopening;
+          out.reopenDone = { hosts: shown('new-project-host'), kinds: shown('new-project-choice'), addForm: shown('add-folder-form') };
+          closeAllModals();
+
           // Create with AI: a folder candidate has no database to choose.
           renderClassification({ status: 'success', project_name: 'photo-renamer', recommended: 'folder', customization_requested: true,
             candidates: [{ kind: 'folder', slug: 'folder', display: 'Just a folder', reason: 'A script, not a website.' },
@@ -2226,8 +2245,48 @@ async function run() {
         r.kindsOldCli.join(',') === 'kind-framework,kind-app', r.kindsOldCli.join(','));
       check('…adding one browses this computer, and turns the CLI\'s error code into a sentence',
         r.addFormShown && r.browseShown && /already added, as “old-scripts”/.test(r.addError), r.addError);
+      check('…and opening New Project again shows only the machine choice, not the last form or the kinds',
+        !r.reopenNow.kinds && !r.reopenNow.addForm && r.reopenDone.hosts && !r.reopenDone.kinds && !r.reopenDone.addForm,
+        JSON.stringify({ now: r.reopenNow, done: r.reopenDone }));
       check('Create with AI can recommend just a folder, with no database to choose',
         r.candSelected && /no web server or database/i.test(r.candTag) && r.dbHidden, JSON.stringify({ tag: r.candTag, db: r.dbHidden }));
+    }
+
+    // Searching the sidebar: filters as you type, by name or display name.
+    {
+      const r = await win.evaluate(async () => {
+        const saved = projects.slice();
+        const folder = (name, display) => ({ name, kind: 'folder', origin: 'created', path: `/home/me/${name}`,
+          folder_exists: true, docker_running: false, metadata: { display_name: display, emoji: '📁' } });
+        const shown = () => window.__visibleProjects().map((p) => p.name).sort().join(',');
+        const box = document.getElementById('project-search');
+        const type = (v) => { box.value = v; box.dispatchEvent(new Event('input')); return shown(); };
+        try {
+          resetFilters();
+          projects.splice(0, projects.length);
+          parseProjectStatusJSON(JSON.stringify({ projects: [folder('shop-invoices', 'Shop Invoices'),
+            folder('shop-website', 'Storefront'), folder('photo-renamer', 'Photo Renamer')] }), 'local', true);
+          renderProjects();
+          const out = { shop: type('SHOP'), twoWords: type('shop web'), display: type('storefront'), none: type('zzz') };
+          out.noMatchCard = !!document.querySelector('[data-testid="no-matches"]');
+          box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+          out.afterEsc = shown(); out.boxAfterEsc = box.value;
+          type('photo');
+          box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+          out.selected = window.__selectedProject();
+          return out;
+        } finally {
+          type('');
+          projects.splice(0, projects.length, ...saved);
+          renderProjects();
+        }
+      });
+      check('the sidebar search filters by name, ignoring case', r.shop === 'shop-invoices,shop-website', r.shop);
+      check('…every word has to match', r.twoWords === 'shop-website', r.twoWords);
+      check('…the display name counts too', r.display === 'shop-website', r.display);
+      check('…no match says so', r.none === '' && r.noMatchCard, JSON.stringify(r));
+      check('…Esc clears it', r.boxAfterEsc === '' && r.afterEsc === 'photo-renamer,shop-invoices,shop-website', r.afterEsc);
+      check('…Enter opens the first match', r.selected === 'local:photo-renamer', r.selected);
     }
 
     // Renaming a project (CLI #115, `zeltro rename`), from Edit. Fed the CLI's
@@ -4194,6 +4253,8 @@ async function run() {
       await win.waitForTimeout(400);
       const unbracketed = async (label) => win.evaluate((lbl) => {
         const data = new Set(window.__allProjects().flatMap((p) => [p.name, p.display_name, p.description].filter(Boolean)));
+        // A folder tile shows its path (shortened, ~ for home): data too.
+        const isPath = (t) => /^(~|\/|[A-Za-z]:\\)/.test(t);
         window.__dashboardHosts().forEach((h) => data.add(h.label));
         const bad = [];
         const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -4206,7 +4267,7 @@ async function run() {
           if (el.closest('script, style, code, .xterm, #theme-bg, [data-no-i18n], .session-viewport')) continue;
           if (!el.offsetParent && getComputedStyle(el).position !== 'fixed') continue;
           if (text.includes('⟦') || text.includes('⟧')) continue;
-          if (data.has(text) || /^(https?:|[\w.-]+@[\w.-]+|\d)/.test(text)) continue;
+          if (data.has(text) || isPath(text) || /^(https?:|[\w.-]+@[\w.-]+|\d)/.test(text)) continue;
           // The brand, and the copyright holder's name, are the same in every language.
           if (/^(Zeltro|GitHub)$/.test(text) || text.includes('©')) continue;
           bad.push(`${lbl}: "${text.slice(0, 60)}"`);
