@@ -4516,6 +4516,23 @@ async function run() {
         W.classifyInstallFailure(decoded) === 'wsl.error.hypervisor' && W.distroListed(decoded, 'ubuntu-24.04')
         && !decoded.includes('\0'), JSON.stringify(decoded.slice(0, 40)));
       check('a Linux program\'s UTF-8 output is left as it is', W.decodeWslOutput(Buffer.from('héllo')) === 'héllo');
+      // Two of the first three real Windows users stopped at the Ubuntu
+      // download or the admin prompt (Oct 2026).
+      check('a blocked or failed Ubuntu download is named as one, not as this PC',
+        W.classifyInstallFailure('Error code: Wsl/InstallDistro/WININET_E_NAME_NOT_RESOLVED') === 'wsl.error.download'
+        && W.classifyInstallFailure('Error: 0x80072efd') === 'wsl.error.download'
+        && W.classifyInstallFailure('Error: 0x80070422') === 'wsl.error.download'
+        && W.classifyInstallFailure('Error: 0x80370102 HCS_E_HYPERV_NOT_INSTALLED') === 'wsl.error.hypervisor'
+        && W.classifyInstallFailure('Error code: Wsl/InstallDistro/E_UNEXPECTED') === null);
+      {
+        const mainW = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
+        const htmlW = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/index.html'), 'utf8');
+        check('a failed Ubuntu install is tried again with --web-download, except when WSL can\'t start a VM',
+          /'--install', '--web-download', '-d', distro, '--no-launch'/.test(mainW)
+          && /!== 'wsl\.error\.hypervisor'\) \{\s*log\(/.test(mainW));
+        check('setup says up front that Windows will ask for admin, and offers a first project when done',
+          /id="wsl-setup-intro"/.test(htmlW) && /id="wsl-first-project"[^>]*showCreateProject\(\)/.test(htmlW));
+      }
       // A failed WSL setup reports why, as a code: the step alone left a real
       // user's two failures unexplained (Oct 2026).
       check('a WSL setup failure reports a usable reason code',

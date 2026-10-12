@@ -4088,6 +4088,8 @@ let wslStatus: WslStatus | null = null;
 let wslSteps: Record<string, { status: string; detail: string }> = {};
 let wslPhase: 'idle' | 'running' | 'reboot' | 'done' | 'failed' = 'idle';
 let wslMessage = '';
+/** Why the last run stopped, as its reason code ('uac_declined', …). */
+let wslFailReason = '';
 
 async function loadWslStatus(): Promise<WslStatus> {
     wslStatus = await ipcRenderer.invoke('wsl-status');
@@ -4148,6 +4150,10 @@ function renderWslSetup(): void {
         }).join('');
     }
 
+    // Said before the admin prompt appears, and again after it was declined:
+    // a prompt nobody expected is easy to say No to.
+    const intro = document.getElementById('wsl-setup-intro');
+    if (intro) intro.style.display = wslPhase === 'idle' || (wslPhase === 'failed' && wslFailReason === 'uac_declined') ? '' : 'none';
     const remote = document.getElementById('wsl-remote-instead');
     if (remote) remote.style.display = wslPhase === 'idle' || wslPhase === 'failed' ? '' : 'none';
     const message = document.getElementById('wsl-setup-message');
@@ -4165,6 +4171,9 @@ function renderWslSetup(): void {
     }
     const restart = document.getElementById('wsl-restart-btn');
     if (restart) restart.style.display = wslPhase === 'reboot' ? '' : 'none';
+    // Straight on to a project: a real user finished setup and then did nothing.
+    const first = document.getElementById('wsl-first-project');
+    if (first) first.style.display = wslPhase === 'done' ? '' : 'none';
 }
 
 async function showWslSetup(): Promise<void> {
@@ -4179,6 +4188,7 @@ async function startWslSetup(): Promise<void> {
     wslPhase = 'running';
     wslSteps = {};
     wslMessage = '';
+    wslFailReason = '';
     const log = document.getElementById('wsl-setup-log');
     if (log) log.textContent = '';
     renderWslSetup();
@@ -4233,6 +4243,7 @@ async function maybeResumeWslSetup(): Promise<void> {
 ipcRenderer.on('wsl-setup-event', (_event: any, ev: { type: string; step?: string; status?: string; detail?: string; text?: string; reason?: string }) => {
     if (ev.type === 'step' && ev.step) {
         wslSteps[ev.step] = { status: ev.status || 'running', detail: ev.detail || '' };
+        if (ev.status === 'failed') wslFailReason = ev.reason || 'unknown';
         if (ev.status === 'done' || ev.status === 'failed' || ev.status === 'skipped') {
             // A failure says why, as a code (the step alone told us nothing).
             track('wsl_setup', ev.status === 'failed'

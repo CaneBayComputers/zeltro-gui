@@ -5250,8 +5250,18 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   } else {
     // --no-launch: the first launch asks for a username interactively, and
     // nobody is there to answer. The account is made in the next step instead.
-    const installed = await wslManage(['--install', '-d', distro, '--no-launch'], log);
-    const output = installed.stdout + installed.stderr;
+    let installed = await wslManage(['--install', '-d', distro, '--no-launch'], log);
+    let output = installed.stdout + installed.stderr;
+    // The default route goes through the Microsoft Store, which is blocked,
+    // disabled or just slow in places. --web-download fetches the same distro
+    // straight from Microsoft's servers instead. No second try when WSL can't
+    // start a VM at all: that fails either way.
+    if (installed.code !== 0 && classifyInstallFailure(output) !== 'wsl.error.hypervisor') {
+      log(`\n${t('wsl.setup.webDownload')}\n`);
+      const first = output;
+      installed = await wslManage(['--install', '--web-download', '-d', distro, '--no-launch'], log);
+      output = installed.stdout + installed.stderr + first;
+    }
     if (installed.code !== 0) {
       const named = classifyInstallFailure(output);
       return fail('distro', named ? t(named) : t('wsl.error.exited', { code: installed.code }), named || codeIn(output, `exit_${installed.code}`));

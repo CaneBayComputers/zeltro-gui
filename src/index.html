@@ -1036,6 +1036,7 @@
                     <button class="modal-close" onclick="closeModal()">&times;</button>
                 </div>
                 <div class="modal-body">
+                    <p id="wsl-setup-intro" class="form-help" data-testid="wsl-setup-intro" data-i18n="wsl.setup.intro">Setup turns on WSL in Windows, installs Ubuntu, then installs Zeltro in it. It takes 10 to 30 minutes and may need one restart. Windows will ask for administrator permission to turn on and update WSL: choose Yes.</p>
                     <ol id="wsl-setup-steps" class="wsl-steps" data-testid="wsl-setup-steps"></ol>
                     <div id="wsl-setup-message" class="agent-warning" data-testid="wsl-setup-message" style="display: none;"></div>
                     <details class="wsl-log">
@@ -1052,6 +1053,8 @@
                             onclick="restartForWsl()" style="display: none;" data-i18n="wsl.card.restartNow">Restart now</button>
                     <button class="btn btn-primary" id="wsl-setup-start" data-testid="wsl-setup-start"
                             onclick="startWslSetup()" data-i18n="wsl.setup.start">Start setup</button>
+                    <button class="btn btn-primary" id="wsl-first-project" data-testid="wsl-first-project"
+                            onclick="closeModal(); showCreateProject()" style="display: none;" data-i18n="wsl.setup.firstProject">Create your first project</button>
                 </div>
             </div>
         </div>
