@@ -685,41 +685,12 @@ async function loadConfiguration(): Promise<void> {
 
 
 async function browseProjectsDir(): Promise<void> {
-    console.log('🔄 Browse projects directory button clicked');
-    try {
-        console.log('🔄 Invoking show-directory-dialog...');
-
-        const { ipcRenderer } = require('electron');
-        const result = await ipcRenderer.invoke('show-directory-dialog');
-        console.log('📁 Directory dialog result:', result);
-        
-        if (result && result.filePaths && result.filePaths.length > 0) {
-            const selectedPath = result.filePaths[0];
-            console.log('✅ Selected path:', selectedPath);
-            
-            const projectsDirInput = document.getElementById('projects-dir') as HTMLInputElement;
-            console.log('🔍 Projects dir input element:', projectsDirInput);
-            
-            if (projectsDirInput) {
-                projectsDirInput.value = selectedPath;
-                console.log('✅ Set projects directory input value to:', selectedPath);
-                console.log('🔍 Input value after setting:', projectsDirInput.value);
-            } else {
-                console.error('❌ Projects directory input element not found!');
-            }
-        } else {
-            console.log('❌ No directory selected or dialog cancelled');
-        }
-    } catch (error) {
-        console.error('❌ Error browsing for directory:', error);
-        console.error('❌ Error details:', {
-            name: (error as Error).name,
-            message: (error as Error).message,
-            stack: (error as Error).stack
-        });
-        // Fallback: show error message to user
-        showErrorMessage(tr('setup.errors.browseFailed'));
-    }
+    // Zeltro's own picker, not the system dialog, which on Linux can open
+    // behind this window (see folder-picker.ts).
+    const { pickFolder } = require('../dist/folder-picker.js');
+    const input = document.getElementById('projects-dir') as HTMLInputElement | null;
+    const picked = await pickFolder({ title: tr('sys.dialogs.selectProjectsDir'), start: input?.value.trim(), tr });
+    if (picked && input) input.value = picked;
 }
 
 function showErrorMessage(message: string): void {

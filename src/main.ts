@@ -1691,7 +1691,9 @@ const CLI_STATUS_SCRIPT = [
   'echo KIND=git',
   'g() { git -c safe.directory="$d" -C "$d" "$@"; }',
   'echo "LOCAL=$(g rev-parse --short HEAD 2>/dev/null)"',
-  'echo "DIRTY=$(g status --porcelain --untracked-files=no 2>/dev/null | head -1 | wc -l)"',
+  // core.fileMode=false: a file that only gained the executable bit (the
+  // installers chmod +x every script) isn't an edit, and must not block updates.
+  'echo "DIRTY=$(g -c core.fileMode=false status --porcelain --untracked-files=no 2>/dev/null | head -1 | wc -l)"',
   'if [ -w "$d/.git" ]; then',
   '  g fetch --quiet origin 2>/dev/null || echo FETCH=failed',
   '  echo "REMOTE=$(g rev-parse --short @{u} 2>/dev/null)"',
@@ -1732,9 +1734,28 @@ ipcMain.handle('cli-host-status', async (_event: IpcMainInvokeEvent, hostId: str
     behind: Number(field('BEHIND')) || 0, behindUnknown: field('BEHIND_UNKNOWN') === '1', dirty: field('DIRTY') === '1' };
 });
 
+// The installers chmod +x every script, and one (classify.sh) is committed
+// without the bit, so every installed checkout shows it as changed. git then
+// refuses any pull that touches that file, and older `zeltro update`s can't get
+// past it. When file modes are the ONLY difference, putting them back to what's
+// committed loses nothing, so it's done before every update. Real edits are
+// left alone (the status check reports them).
+const CLI_RESET_MODES_SCRIPT = [
+  'z=$(command -v zeltro || echo /usr/local/bin/zeltro)',
+  'd=$(dirname "$(dirname "$(readlink -f "$z")")")',
+  '[ -d "$d/.git" ] || exit 0',
+  'g() { git -c safe.directory="$d" -C "$d" "$@"; }',
+  '[ -z "$(g -c core.fileMode=false status --porcelain --untracked-files=no 2>/dev/null)" ] || exit 0',
+  'files=$(g diff --summary 2>/dev/null | sed -n "s/^ mode change [0-7]* => [0-7]* //p")',
+  '[ -n "$files" ] || exit 0',
+  'if [ -w "$d/.git" ]; then s=""; else s="sudo -n"; fi',
+  'printf "%s\\n" "$files" | while IFS= read -r f; do $s git -c safe.directory="$d" -C "$d" checkout -- "$f"; done'
+].join('\n');
+
 // `zeltro update` without --full: the pull only. --full re-runs the platform
 // installer and re-pulls images, which stops projects — never done unasked.
 ipcMain.handle('cli-host-update', async (_event: IpcMainInvokeEvent, hostId: string) => {
+  await ghOn(hostId, CLI_RESET_MODES_SCRIPT);
   const result = await executorFor(hostId).exec(['update', '--no-colors']);
   return { ok: result.code === 0, output: `${result.stdout}\n${result.stderr}`.trim().split('\n').slice(-3).join('\n') };
 });
@@ -3953,32 +3974,6 @@ function parseSize(sizeStr: string): number {
   }
 }
 
-interface SelectDirectoryOptions {
-  title?: string;
-  defaultPath?: string;
-}
-
-ipcMain.handle('select-directory', async (event: IpcMainInvokeEvent, options: SelectDirectoryOptions = {}): Promise<string | null> => {
-  if (!mainWindow) return null;
-  
-  const dialogOptions: Electron.OpenDialogOptions = {
-    properties: ['openDirectory'],
-    title: options.title || t('sys.dialogs.selectDirectory')
-  };
-  
-  if (options.defaultPath) {
-    dialogOptions.defaultPath = options.defaultPath;
-  }
-  
-  const result = await dialog.showOpenDialog(mainWindow, dialogOptions);
-  
-  if (!result.canceled && result.filePaths.length > 0) {
-    return result.filePaths[0] || null;
-  }
-  
-  return null;
-});
-
 // Handler for getting home directory
 ipcMain.handle('get-home-directory', async (): Promise<string> => {
   const homeDir = os.homedir();
@@ -3986,7 +3981,6 @@ ipcMain.handle('get-home-directory', async (): Promise<string> => {
   return homeDir;
 });
 
-// Handler for showing directory dialog (alias for select-directory)
 // Whether a host's CLI has folder projects (`zeltro new folder`, `zeltro add`;
 // zeltro-cli #113). Asked, not assumed: the GUI and CLI ship separately, and
 // an older CLI would fail both. Remembered for ten minutes per host.
@@ -4010,37 +4004,35 @@ ipcMain.handle('open-local-folder', async (_event: IpcMainInvokeEvent, folder: s
   return { ok: !err, error: err || undefined };
 });
 
-ipcMain.handle('show-directory-dialog', async (event: IpcMainInvokeEvent, options: SelectDirectoryOptions = {}): Promise<{ filePaths: string[] } | null> => {
-  debugLog('Show directory dialog request', { options, mainWindowExists: !!mainWindow });
-  
-  if (!mainWindow) {
-    debugLog('Show directory dialog failed - no main window');
-    return null;
-  }
-  
-  const dialogOptions: Electron.OpenDialogOptions = {
-    properties: ['openDirectory'],
-    title: options.title || t('sys.dialogs.selectProjectsDir')
-  };
-  
-  if (options.defaultPath) {
-    dialogOptions.defaultPath = options.defaultPath;
-  }
-  
-  debugLog('Opening directory dialog with options', dialogOptions);
-  
+// The folders inside one folder, for the in-app folder picker (folder-picker.ts).
+//
+// Zeltro draws its own picker because the system one is a separate window,
+// and on Linux it can open BEHIND Zeltro: Cinnamon's focus-stealing prevention
+// stacked it under the main window and only flagged it in the taskbar (seen on
+// Mint 22, two monitors). Electron 28 doesn't mark it as belonging to Zeltro,
+// so nothing tells the window manager to keep it on top.
+ipcMain.handle('list-folders', async (_event: IpcMainInvokeEvent, dir: string = '', showHidden = false) => {
+  const home = os.homedir();
+  let target = (dir || '').trim() || home;
+  if (target === '~' || target.startsWith('~/')) target = path.join(home, target.slice(1));
+  target = path.resolve(target);
+  const parentOf = (p: string) => (path.dirname(p) === p ? null : path.dirname(p));
   try {
-    const result = await dialog.showOpenDialog(mainWindow, dialogOptions);
-    debugLog('Directory dialog result', { canceled: result.canceled, filePaths: result.filePaths });
-    
-    if (!result.canceled) {
-      return { filePaths: result.filePaths };
+    const entries = await fs.promises.readdir(target, { withFileTypes: true });
+    const folders: string[] = [];
+    for (const e of entries) {
+      if (!showHidden && e.name.startsWith('.')) continue;
+      let isDir = e.isDirectory();
+      // A link to a folder counts as one; a broken link is skipped.
+      if (!isDir && e.isSymbolicLink()) {
+        try { isDir = (await fs.promises.stat(path.join(target, e.name))).isDirectory(); } catch { isDir = false; }
+      }
+      if (isDir) folders.push(e.name);
     }
-    
-    return null;
+    folders.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }));
+    return { path: target, parent: parentOf(target), home, sep: path.sep, folders };
   } catch (error) {
-    debugLog('Directory dialog error', { error: (error as Error).message });
-    throw error;
+    return { path: target, parent: parentOf(target), home, sep: path.sep, folders: [], error: (error as Error).message };
   }
 });
 

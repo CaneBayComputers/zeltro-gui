@@ -19,6 +19,7 @@ const { ipcRenderer, shell } = require('electron');
 // require resolves from the HTML's directory, where ./i18n is the catalogue
 // folder rather than the module.
 const i18n = require('../dist/i18n.js');
+const { pickFolder } = require('../dist/folder-picker.js');
 
 interface I18nState {
     language: string;
@@ -1036,6 +1037,9 @@ let emojiFilter: Set<string> = new Set();
 // CURRENT host list on load — a filter naming a host whose profile was deleted
 // would hide every project with no visible reason.
 let hostFilter = '';
+// What's typed in the sidebar's search box. Not persisted: a search left over
+// from last time would hide projects at launch with no obvious reason.
+let projectSearch = '';
 
 function loadFilterState(): void {
     try {
@@ -1110,6 +1114,16 @@ function visibleProjects(): Project[] {
         else if (runFilter === 'stopped') list = list.filter(p => isStopped(p) || pinned(p));
 
         if (emojiFilter.size) list = list.filter(p => emojiFilter.has(projectEmoji(p)) || pinned(p));
+    }
+
+    // The search narrows everything, sessions included: the words are right
+    // there in the box, so nothing looks lost. Every word must match.
+    const words = projectSearch.toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length) {
+        list = list.filter((p) => {
+            const hay = `${withMetadata(p).display_name || ''} ${p.name}`.toLowerCase();
+            return words.every((w) => hay.includes(w));
+        });
     }
 
     const nameOf = (p: Project) => (withMetadata(p).display_name || p.name).toLowerCase();
@@ -1202,7 +1216,28 @@ function renderFilterBar(): void {
 
 function resetFilters(): void {
     runFilter = 'all'; sortKey = 'name'; emojiFilter.clear(); hostFilter = '';
+    projectSearch = '';
+    const box = document.getElementById('project-search') as HTMLInputElement | null;
+    if (box) box.value = '';
     saveFilterState(); renderProjects(); renderFilterBar();
+}
+
+function setProjectSearch(v: string): void {
+    projectSearch = v;
+    renderProjects();
+}
+
+// Esc clears the search; Enter opens the first project it found.
+function projectSearchKey(e: KeyboardEvent): void {
+    const box = e.target as HTMLInputElement;
+    if (e.key === 'Escape' && box.value) {
+        e.preventDefault();
+        box.value = '';
+        setProjectSearch('');
+    } else if (e.key === 'Enter') {
+        const first = visibleProjects()[0];
+        if (first) { e.preventDefault(); selectProject(keyOf(first)); }
+    }
 }
 
 function setHostFilter(v: string): void {
@@ -1994,9 +2029,9 @@ async function createFolderProject(): Promise<void> {
 
 // New Project → "Add an existing folder".
 async function browseFolderToAdd(): Promise<void> {
-    const result = await ipcRenderer.invoke('show-directory-dialog', {});
-    const picked = result?.filePaths?.[0];
     const input = document.getElementById('add-folder-path') as HTMLInputElement | null;
+    // Zeltro's own picker, not the system dialog: see folder-picker.ts.
+    const picked = await pickFolder({ title: tr('page.newProject.addFolder.browseTitle'), start: input?.value.trim(), tr });
     if (picked && input) input.value = picked;
 }
 
@@ -2358,8 +2393,14 @@ async function showProjectHostStep(): Promise<void> {
     const footer = document.getElementById('new-project-footer');
     if (!hostEl) return;
 
-    if (form) form.style.display = 'none';
-    if (footer) footer.style.display = 'none';
+    // Clear whatever step the modal was left on before awaiting anything. The
+    // kind choice used to show while the capabilities loaded, and an "Add an
+    // existing folder" form from the last run stayed open under the hosts.
+    for (const el of [choice, form, footer, hostEl,
+                      document.getElementById('new-folder-form'),
+                      document.getElementById('add-folder-form')]) {
+        if (el) el.style.display = 'none';
+    }
 
     const caps = await ipcRenderer.invoke('get-platform-capabilities');
     await loadSshProfiles();
@@ -8245,6 +8286,8 @@ async function submitEditProject(): Promise<void> {
 (window as any).toggleEmojiFilter = toggleEmojiFilter;
 (window as any).clearEmojiFilter = clearEmojiFilter;
 (window as any).resetFilters = resetFilters;
+(window as any).setProjectSearch = setProjectSearch;
+(window as any).projectSearchKey = projectSearchKey;
 (window as any).closeProjectSession = closeProjectSession;
 (window as any).selectProject = selectProject;
 (window as any).__selectedProject = () => selectedProjectKey;
