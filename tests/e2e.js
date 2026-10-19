@@ -4743,6 +4743,14 @@ async function run() {
       }
       check('usage events carry only listed, plain fields',
         JSON.stringify(TEL.usageData({ framework: 'laravel', project: 'acme-corp', app: 'has space', count: 3 })) === '{"framework":"laravel","count":3}');
+      // Umami's session id rotates; the install id is what tells one returning
+      // install from several new ones (Oct 2026).
+      {
+        const ev = TEL.usageEvent('app_start', { days_since_install: 4 }, 'site',
+          { installId: '0f0e0d0c-0b0a-4908-8706-050403020100', release: '1', platform: 'linux', arch: 'x64', osVersion: '6', language: 'en' });
+        check('every usage event carries the install id, and app_start can say how old the install is',
+          ev?.payload?.data?.install_id === '0f0e0d0c-0b0a-4908-8706-050403020100' && ev.payload.data.days_since_install === 4);
+      }
 
       // The app itself, against the stand-in servers.
       await win.waitForTimeout(1500);

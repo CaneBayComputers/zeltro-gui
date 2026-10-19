@@ -898,7 +898,7 @@
   "terms.title": "Avant de commencer",
   "terms.personal": "Zeltro est gratuit pour un usage personnel.",
   "terms.commercial": "L'utiliser dans une entreprise ou pour un travail rémunéré nécessite une licence commerciale à vie : une par entreprise, payée une seule fois.",
-  "terms.telemetry": "L'application envoie des statistiques d'utilisation (quelles fonctions sont utilisées) et des rapports d'erreur, pour trouver et corriger les problèmes, et nos serveurs enregistrent l'adresse IP d'où ils proviennent. C'est obligatoire et ne peut pas être désactivé.",
+  "terms.telemetry": "L'application envoie des statistiques d'utilisation (quelles fonctions sont utilisées) et des rapports d'erreur, avec un identifiant aléatoire créé pour cette installation, pour trouver et corriger les problèmes ; nos serveurs enregistrent aussi l'adresse IP d'où ils proviennent. C'est obligatoire et ne peut pas être désactivé.",
   "terms.never": "Votre code, vos prompts, vos fichiers, les noms de vos projets et vos clés ne sont jamais envoyés à Zeltro. Les chemins, noms d'utilisateur, noms d'ordinateur et jetons sont retirés des rapports d'erreur avant qu'ils quittent votre ordinateur.",
   "terms.readTerms": "Lire les conditions complètes",
   "terms.readPrivacy": "Lire la politique de confidentialité",

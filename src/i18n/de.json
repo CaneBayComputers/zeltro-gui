@@ -882,7 +882,7 @@
   "terms.title": "Bevor es losgeht",
   "terms.personal": "Zeltro ist für die private Nutzung kostenlos.",
   "terms.commercial": "Für die Nutzung in einem Unternehmen oder für bezahlte Arbeit brauchst du eine lebenslange kommerzielle Lizenz: eine pro Unternehmen, einmal bezahlt.",
-  "terms.telemetry": "Die App sendet Nutzungszahlen (welche Funktionen genutzt werden) und Fehlerberichte, damit Probleme gefunden und behoben werden, und unsere Server speichern die IP-Adresse, von der sie kommen. Das ist Pflicht und lässt sich nicht abschalten.",
+  "terms.telemetry": "Die App sendet Nutzungszahlen (welche Funktionen genutzt werden) und Fehlerberichte mit einer zufälligen ID für diese Installation, damit Probleme gefunden und behoben werden; unsere Server speichern außerdem die IP-Adresse, von der sie kommen. Das ist Pflicht und lässt sich nicht abschalten.",
   "terms.never": "Dein Code, deine Prompts, deine Dateien, Projektnamen und Schlüssel gehen nie an Zeltro. Aus Fehlerberichten werden Pfade, Benutzernamen, Rechnernamen und Tokens entfernt, bevor sie deinen Computer verlassen.",
   "terms.readTerms": "Die vollständigen Bedingungen lesen",
   "terms.readPrivacy": "Die Datenschutzerklärung lesen",

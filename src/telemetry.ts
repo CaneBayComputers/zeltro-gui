@@ -8,7 +8,8 @@
 //   errors  uncaught errors from both processes: type, message and stack,
 //           with the app version, OS and language. Sent to Bugsink in the
 //           Sentry envelope format.
-// Both carry an install id, a random UUID made on first run.
+// Both carry an install id, a random UUID made on first run (never derived
+// from the hardware, the username or the hostname).
 //
 // What never goes out: project names, file contents, prompts, keys, hostnames,
 // paths, usernames. Everything that leaves is passed through scrub() first,
@@ -127,7 +128,7 @@ export function errorEnvelope(err: ErrorInfo, ctx: ReportContext, scrubOpts: { h
 const ALLOWED_FIELDS = new Set([
   'version', 'platform', 'arch', 'language', 'theme', 'method', 'framework', 'app', 'database',
   'agent', 'host_kind', 'action', 'step', 'result', 'count', 'hosts_local', 'hosts_ssh', 'hosts_wsl',
-  'licensed', 'event', 'reason'
+  'licensed', 'event', 'reason', 'days_since_install'
 ]);
 
 export function usageData(data: Record<string, unknown> = {}): Record<string, string | number | boolean> {
@@ -154,7 +155,9 @@ export function usageEvent(name: string, data: Record<string, unknown>, site: st
       url: `/app/${name}`,
       title: 'Zeltro',
       name,
-      data: { ...usageData(data), version: ctx.release, platform: ctx.platform }
+      // install_id: Umami's own session id rotates, so without it one person
+      // coming back looks like several strangers.
+      data: { ...usageData(data), version: ctx.release, platform: ctx.platform, install_id: ctx.installId }
     }
   };
 }

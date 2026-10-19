@@ -4666,8 +4666,10 @@ function services(): Services {
 // A random id for this install, made once. It ties usage counts and error
 // reports from one install together, and lets the license server see how many
 // installs a key is on. It says nothing about who or where.
+const installIdFile = () => path.join(app.getPath('userData'), 'install-id');
+
 function installId(): string {
-  const file = path.join(app.getPath('userData'), 'install-id');
+  const file = installIdFile();
   try {
     const id = fs.readFileSync(file, 'utf8').trim();
     if (/^[0-9a-f-]{36}$/.test(id)) return id;
@@ -4675,6 +4677,11 @@ function installId(): string {
   const id = crypto.randomUUID();
   try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, id); } catch { /* read-only */ }
   return id;
+}
+
+/** Whole days since the install id was made, which is when this install first ran. */
+function daysSinceInstall(): number | undefined {
+  try { return Math.max(0, Math.floor((Date.now() - fs.statSync(installIdFile()).mtimeMs) / 86400000)); } catch { return undefined; }
 }
 
 function termsAccepted(): boolean {
@@ -4762,6 +4769,10 @@ async function reportUsage(name: string, data: Record<string, unknown> = {}): Pr
   if (!termsAccepted()) return;
   const s = services();
   if (!s.usageUrl || !s.usageSite) return;
+  if (name === 'app_start') {
+    const days = daysSinceInstall();
+    if (days !== undefined) data = { ...data, days_since_install: days };
+  }
   const body = usageEvent(name, data, s.usageSite, reportContext());
   if (!body) return;
   // Umami reads the OS from the user agent; nothing else about the machine.
