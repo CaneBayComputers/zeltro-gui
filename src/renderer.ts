@@ -4079,6 +4079,10 @@ interface WslStatus {
     rebooted: boolean;
     running: boolean;
     distro: string;
+    /** Restarted into the firmware settings to turn on virtualization. */
+    afterFirmware?: boolean;
+    /** The firmware is UEFI, so Windows can restart into its settings. */
+    uefi?: boolean;
 }
 
 // The host id main.ts gives Zeltro in WSL (wsl.ts WSL_HOST_ID).
@@ -4090,6 +4094,8 @@ let wslPhase: 'idle' | 'running' | 'reboot' | 'done' | 'failed' = 'idle';
 let wslMessage = '';
 /** Why the last run stopped, as its reason code ('uac_declined', …). */
 let wslFailReason = '';
+/** Said under the BIOS help when restarting into the firmware didn't happen. */
+let wslBiosNote = '';
 
 async function loadWslStatus(): Promise<WslStatus> {
     wslStatus = await ipcRenderer.invoke('wsl-status');
@@ -4154,6 +4160,22 @@ function renderWslSetup(): void {
     // a prompt nobody expected is easy to say No to.
     const intro = document.getElementById('wsl-setup-intro');
     if (intro) intro.style.display = wslPhase === 'idle' || (wslPhase === 'failed' && wslFailReason === 'uac_declined') ? '' : 'none';
+    // Virtualization off in the firmware: the top reason real Windows users
+    // stopped (Oct 2026). Windows can't change it, but can restart into it.
+    const bios = document.getElementById('wsl-bios-help');
+    const vtOff = wslPhase === 'failed' && wslFailReason === 'wsl.check.vtDisabled';
+    if (bios) {
+        bios.style.display = vtOff ? '' : 'none';
+        bios.innerHTML = vtOff ? `
+            <h4>${tr('wsl.bios.title')}</h4>
+            <p>${tr('wsl.bios.body')}</p>
+            ${wslStatus?.uefi !== false ? `<button class="btn btn-primary btn-small" data-testid="wsl-bios-restart"
+                onclick="restartIntoFirmware()">${tr('wsl.bios.restart')}</button>` : ''}
+            ${wslBiosNote ? `<p class="ssh-status bad" data-testid="wsl-bios-note">${escapeHtml(wslBiosNote)}</p>` : ''}
+            <p>${tr('wsl.bios.what')}</p>
+            <p class="form-help">${tr('wsl.bios.keysTitle')}</p>
+            <ul class="wsl-bios-keys">${tr('wsl.bios.keys').split('\n').map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>` : '';
+    }
     const remote = document.getElementById('wsl-remote-instead');
     if (remote) remote.style.display = wslPhase === 'idle' || wslPhase === 'failed' ? '' : 'none';
     const message = document.getElementById('wsl-setup-message');
@@ -4167,6 +4189,7 @@ function renderWslSetup(): void {
         start.style.display = wslPhase === 'done' || wslPhase === 'reboot' ? 'none' : '';
         start.disabled = wslPhase === 'running';
         start.textContent = wslPhase === 'running' ? tr('wsl.setup.running')
+            : vtOff ? tr('wsl.bios.checkAgain')
             : wslPhase === 'failed' ? tr('wsl.setup.retry') : tr('wsl.setup.start');
     }
     const restart = document.getElementById('wsl-restart-btn');
@@ -4189,6 +4212,7 @@ async function startWslSetup(): Promise<void> {
     wslSteps = {};
     wslMessage = '';
     wslFailReason = '';
+    wslBiosNote = '';
     const log = document.getElementById('wsl-setup-log');
     if (log) log.textContent = '';
     renderWslSetup();
@@ -4215,6 +4239,17 @@ async function restartForWsl(): Promise<void> {
     await ipcRenderer.invoke('wsl-restart-windows');
 }
 
+async function restartIntoFirmware(): Promise<void> {
+    if (!confirm(tr('wsl.bios.restartConfirm'))) return;
+    wslBiosNote = '';
+    const result = await ipcRenderer.invoke('wsl-restart-firmware').catch(() => ({ ok: false, declined: false }));
+    track('wsl_bios_restart', { result: result?.ok ? 'done' : result?.declined ? 'declined' : 'failed' });
+    if (!result?.ok) {
+        wslBiosNote = result?.declined ? tr('wsl.bios.declined') : tr('wsl.bios.restartFailed');
+        renderWslSetup();
+    }
+}
+
 async function forgetWsl(): Promise<void> {
     if (!confirm(tr('wsl.card.forgetConfirm'))) return;
     await ipcRenderer.invoke('wsl-forget');
@@ -4232,6 +4267,12 @@ async function forgetWsl(): Promise<void> {
 async function maybeResumeWslSetup(): Promise<void> {
     const s = await loadWslStatus();
     if (!s.supported || s.host || s.running) return;
+    // Back from the firmware settings: see whether virtualization is on now.
+    if (s.afterFirmware) {
+        await showWslSetup();
+        await startWslSetup();
+        return;
+    }
     if (s.pendingReboot && s.rebooted) {
         await showWslSetup();
         await startWslSetup();
@@ -8489,6 +8530,7 @@ async function submitEditProject(): Promise<void> {
 (window as any).startAutoRefresh = startAutoRefresh;
 (window as any).stopAutoRefresh = stopAutoRefresh;
 (window as any).showCreateProject = showCreateProject;
+(window as any).restartIntoFirmware = restartIntoFirmware;
 (window as any).onFrameworkChange = onFrameworkChange;
 (window as any).onRuntimeChange = onRuntimeChange;
 (window as any).sendCompose = sendCompose;

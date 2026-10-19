@@ -4532,6 +4532,13 @@ async function run() {
           && /!== 'wsl\.error\.hypervisor'\) \{\s*log\(/.test(mainW));
         check('setup says up front that Windows will ask for admin, and offers a first project when done',
           /id="wsl-setup-intro"/.test(htmlW) && /id="wsl-first-project"[^>]*showCreateProject\(\)/.test(htmlW));
+        // The top blocker for real Windows users (Oct 2026): virtualization off
+        // in the firmware, which Windows can't change but can restart into.
+        const rendW = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
+        check('virtualization off offers a restart into the firmware settings, and setup checks again after it',
+          /shutdown\.exe \/r \/fw/.test(mainW) && /id="wsl-bios-help"/.test(htmlW)
+          && /wslFailReason === 'wsl\.check\.vtDisabled'/.test(rendW) && /if \(s\.afterFirmware\)/.test(rendW)
+          && /wslAfterFirmware: false/.test(mainW));
       }
       // A failed WSL setup reports why, as a code: the step alone left a real
       // user's two failures unexplained (Oct 2026).

@@ -672,6 +672,9 @@ interface UiSettings {
   /** Keep this computer's own Zeltro CLI updated at startup. Unset: on for the
    *  installed app, off when running from source (a dev checkout). */
   autoUpdateLocalCli?: boolean;
+  /** Restarted into the firmware settings to turn on virtualization; WSL setup
+   *  checks again by itself on the next launch. */
+  wslAfterFirmware?: boolean;
 }
 
 function uiSettingsPath(): string {
@@ -5166,6 +5169,7 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   const gitName = (input.gitName ?? saved?.gitName ?? fromWindows.name).trim();
   const gitEmail = (input.gitEmail ?? saved?.gitEmail ?? fromWindows.email).trim();
   const exec = new WslExecutor({ distro, user });
+  if (readUiSettings().wslAfterFirmware) writeUiSettings({ wslAfterFirmware: false });
 
   const emit = (payload: any) => { if (!sender.isDestroyed()) sender.send('wsl-setup-event', payload); };
   const log = (text: string) => { const clean = stripAnsi(text); if (clean) emit({ type: 'log', text: clean }); };
@@ -5360,7 +5364,11 @@ ipcMain.handle('wsl-status', async () => {
     pendingReboot: !!pending,
     rebooted: !!pending && rebootedSince(pending, windowsBootedAt()),
     running: wslSetupRunning,
-    distro: pending?.distro || DEFAULT_DISTRO
+    distro: pending?.distro || DEFAULT_DISTRO,
+    afterFirmware: wslSupported() && readUiSettings().wslAfterFirmware === true,
+    // Windows sets firmware_type to UEFI or Legacy; only UEFI can be restarted
+    // into its settings. Unknown counts as UEFI and the restart just fails.
+    uefi: !/legacy/i.test(process.env.firmware_type || '')
   };
 });
 
@@ -5409,6 +5417,24 @@ ipcMain.handle('wsl-restart-windows', async () => {
   if (process.platform !== 'win32') return { ok: false };
   spawn('shutdown.exe', ['/r', '/t', '5'], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
   return { ok: true };
+});
+
+// Virtualization is a firmware setting, and Windows can't change it. It can
+// restart straight into the firmware's own settings screen, though, which
+// spares people finding the right key to press during startup. Needs admin.
+ipcMain.handle('wsl-restart-firmware', async () => {
+  if (process.platform !== 'win32') return { ok: false, declined: false };
+  writeUiSettings({ wslAfterFirmware: true });
+  const result = await powershellElevated([
+    '$o = (& shutdown.exe /r /fw /t 5 2>&1 | Out-String)',
+    '$o | Out-File -Append -Encoding utf8 $out',
+    'if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }'
+  ].join('\r\n'));
+  if (result.code !== 0) {
+    writeUiSettings({ wslAfterFirmware: false });
+    debugLog('Restart into firmware failed', { code: result.code, output: result.output });
+  }
+  return { ok: result.code === 0, declined: result.declined };
 });
 
 // Stops Zeltro using the distro. Ubuntu, Zeltro and the projects in it are
