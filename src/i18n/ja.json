@@ -156,6 +156,7 @@
   "flow.attach.composeLead": "{files} を添付しました — ",
   "flow.attach.failed": "ファイルを添付できませんでした。",
   "flow.pick.lead": "ページのこの部分について ({page}):",
+  "flow.pick.source": "ソース",
   "flow.pick.element": "要素",
   "flow.pick.text": "テキスト",
   "flow.pick.inside": "含まれる場所",

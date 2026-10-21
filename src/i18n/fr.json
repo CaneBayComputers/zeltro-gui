@@ -178,6 +178,7 @@
   "flow.attach.composeLead": "J'ai joint {files} — ",
   "flow.attach.failed": "Impossible de joindre les fichiers.",
   "flow.pick.lead": "À propos de cette partie de la page ({page}) :",
+  "flow.pick.source": "Source",
   "flow.pick.element": "Élément",
   "flow.pick.text": "Texte",
   "flow.pick.inside": "Dans",

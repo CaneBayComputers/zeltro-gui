@@ -178,6 +178,7 @@
   "flow.attach.composeLead": "Adjunté {files} — ",
   "flow.attach.failed": "No se pudieron adjuntar los archivos.",
   "flow.pick.lead": "Sobre esta parte de la página ({page}):",
+  "flow.pick.source": "Archivo",
   "flow.pick.element": "Elemento",
   "flow.pick.text": "Texto",
   "flow.pick.inside": "Dentro de",

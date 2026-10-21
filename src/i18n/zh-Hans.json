@@ -156,6 +156,7 @@
   "flow.attach.composeLead": "我附加了 {files}——",
   "flow.attach.failed": "无法附加文件。",
   "flow.pick.lead": "关于页面的这一部分({page}):",
+  "flow.pick.source": "源文件",
   "flow.pick.element": "元素",
   "flow.pick.text": "文本",
   "flow.pick.inside": "位于",

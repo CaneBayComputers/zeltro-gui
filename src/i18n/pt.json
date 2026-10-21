@@ -178,6 +178,7 @@
   "flow.attach.composeLead": "Anexei {files} — ",
   "flow.attach.failed": "Não foi possível anexar os arquivos.",
   "flow.pick.lead": "Sobre esta parte da página ({page}):",
+  "flow.pick.source": "Arquivo",
   "flow.pick.element": "Elemento",
   "flow.pick.text": "Texto",
   "flow.pick.inside": "Dentro de",

@@ -4556,14 +4556,14 @@ async function run() {
         // "Chat about element": the picker runs in a world of its own inside
         // the page, only in a preview this window owns, and freezes the page.
         const P = require(pathW.join(R, 'dist/element-picker.js'));
-        const tr = (k, v) => ({ 'flow.pick.lead': `About ({page}):`, 'flow.pick.element': 'Element', 'flow.pick.text': 'Text',
+        const tr = (k, v) => ({ 'flow.pick.lead': `About ({page}):`, 'flow.pick.source': 'Source', 'flow.pick.element': 'Element', 'flow.pick.text': 'Text',
           'flow.pick.inside': 'Inside', 'flow.pick.path': 'CSS path', 'flow.pick.screenshot': 'Screenshot' }[k] || k)
           .replace('{page}', v?.page ?? '');
         const note = P.describePick({ page: '/pricing', tag: '<button class="cta">', text: 'Buy now', inside: 'section#pricing',
-          path: '#pricing > div > button', rect: { x: 0, y: 0, width: 1, height: 1 }, viewport: { width: 1, height: 1 } }, tr, '.zeltro-uploads/pick-1.png');
+          path: '#pricing > div > button', source: 'resources/views/pricing.blade.php', rect: { x: 0, y: 0, width: 1, height: 1 }, viewport: { width: 1, height: 1 } }, tr, '.zeltro-uploads/pick-1.png');
         const script = P.pickerScript({ hint: 'Click' });
-        check('a pick becomes a readable note with the text, section, path and screenshot',
-          note === 'About (/pricing):\n- Element: <button class="cta">\n- Text: “Buy now”\n- Inside: section#pricing'
+        check('a pick becomes a readable note with the source file, text, section, path and screenshot',
+          note === 'About (/pricing):\n- Source: resources/views/pricing.blade.php\n- Element: <button class="cta">\n- Text: “Buy now”\n- Inside: section#pricing'
             + '\n- CSS path: #pricing > div > button\n- Screenshot: .zeltro-uploads/pick-1.png', note);
         check('the picker runs isolated from the page, only in this window\'s preview, and freezes it',
           /executeJavaScriptInIsolatedWorld\(PICKER_WORLD/.test(mainP) && /guest\.hostWebContents === event\.sender/.test(mainP)

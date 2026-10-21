@@ -167,6 +167,7 @@
   "flow.attach.composeLead": "Maine {files} attach ki hai — ",
   "flow.attach.failed": "Files attach nahi ho paayin.",
   "flow.pick.lead": "Page ke is hisse ke baare mein ({page}):",
+  "flow.pick.source": "Source",
   "flow.pick.element": "Element",
   "flow.pick.text": "Text",
   "flow.pick.inside": "Iske andar",

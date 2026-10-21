@@ -28,6 +28,12 @@ export interface PickedElement {
     inside: string;
     /** A CSS selector that finds it, from the nearest unique id down. */
     path: string;
+    /**
+     * The file that renders it, from the nearest data-zeltro-src at or above
+     * it ('' when none). Projects add these in dev, per the projects'
+     * AGENTS.md: a path relative to the project, optionally with :line.
+     */
+    source: string;
     /** Where it is in the page's viewport, in CSS pixels, for the screenshot. */
     rect: { x: number; y: number; width: number; height: number };
     viewport: { width: number; height: number };
@@ -198,6 +204,7 @@ function runPicker(labels: PickerLabels): Promise<PickedElement | null> {
             text: words(el),
             inside,
             path: cssPath(el),
+            source: clip((el.closest('[data-zeltro-src]')?.getAttribute('data-zeltro-src') || '').trim(), 300),
             // The outline's box, so the screenshot shows it.
             rect: { x: r.left - 5, y: r.top - 5, width: r.width + 10, height: r.height + 10 },
             viewport: { width: innerWidth, height: innerHeight }
@@ -238,11 +245,13 @@ export const clearMarkScript = 'window.__zeltroMark && window.__zeltroMark.remov
 type Translate = (key: string, vars?: Record<string, string | number>) => string;
 
 // The note the pick becomes in the message box: what the agent needs to find
-// it in the code (its text above all, then the tag, the section and the path),
-// and the screenshot when there is one. Plain text the person can read and edit.
+// it in the code (the source file when the project marks it, otherwise its
+// text above all, then the tag, the section and the path), and the screenshot
+// when there is one. Plain text the person can read and edit.
 export function describePick(pick: PickedElement, tr: Translate, screenshot = ''): string {
     const line = (key: string, value: string) => (value ? `\n- ${tr(key)}: ${value}` : '');
     return tr('flow.pick.lead', { page: pick.page || '/' })
+        + line('flow.pick.source', pick.source || '')
         + line('flow.pick.element', pick.tag)
         + line('flow.pick.text', pick.text ? `“${pick.text}”` : '')
         + line('flow.pick.inside', pick.inside)

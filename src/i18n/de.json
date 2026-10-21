@@ -167,6 +167,7 @@
   "flow.attach.composeLead": "Ich habe {files} angehängt — ",
   "flow.attach.failed": "Die Dateien konnten nicht angehängt werden.",
   "flow.pick.lead": "Zu diesem Teil der Seite ({page}):",
+  "flow.pick.source": "Quelle",
   "flow.pick.element": "Element",
   "flow.pick.text": "Text",
   "flow.pick.inside": "Innerhalb von",
