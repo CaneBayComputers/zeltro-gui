@@ -85,6 +85,9 @@ function createWindow(): void {
     webPreferences: {
       nodeIntegration: true,
       contextIsolation: false,
+      // The app preview above each session's terminal (renderer.ts). Locked
+      // down by the will-attach-webview handler below.
+      webviewTag: true,
       additionalArguments: process.argv.includes('--dev') ? ['--debug-mode'] : []
     },
     icon: path.join(__dirname, '../assets/icon.png'),
@@ -2355,6 +2358,26 @@ function checkZeltroStatus(): ZeltroStatus {
 
 // The language has to be known before the menu is built or a page paints.
 app.whenReady().then(() => { applyStoredLanguage(); createWindow(); });
+
+// The app preview is someone's project, i.e. any web page: it gets no Node, no
+// preload and a sandbox, whatever the markup asked for, and only http(s). Links
+// that open a new window go to the real browser instead of a bare Electron one.
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('will-attach-webview', (attach, prefs, params) => {
+    delete prefs.preload;
+    prefs.nodeIntegration = false;
+    prefs.nodeIntegrationInSubFrames = false;
+    prefs.contextIsolation = true;
+    prefs.sandbox = true;
+    if (params.src && !/^https?:\/\//i.test(params.src)) attach.preventDefault();
+  });
+  if (contents.getType() === 'webview') {
+    contents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+      return { action: 'deny' };
+    });
+  }
+});
 
 app.on('window-all-closed', (): void => {
   if (process.platform !== 'darwin') {

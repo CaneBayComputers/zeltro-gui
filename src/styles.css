@@ -3078,6 +3078,86 @@ body { overflow: hidden; }
     inset: 6px 4px 4px 8px;
 }
 
+/* The app preview above the terminal, and the bar between them. The two split
+   whatever height the other bars leave, in the ratio the bar was dragged to. */
+.session-preview {
+    flex: var(--preview-grow, 0.5) 1 0;
+    min-height: 90px;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-secondary);
+}
+.session-view .session-viewport { flex: var(--terminal-grow, 0.5) 1 0; min-height: 80px; }
+.preview-hidden .session-view .session-viewport,
+.session-view.no-preview .session-viewport { flex: 1 1 auto; }
+.preview-hidden .session-preview,
+.preview-hidden .preview-splitter,
+.session-view.no-preview .session-preview,
+.session-view.no-preview .preview-splitter,
+.session-view.no-preview .preview-toggle { display: none; }
+.preview-toggle[aria-pressed="true"] { color: var(--neon-cyan); }
+
+.preview-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.25rem 0.5rem;
+    border-bottom: 1px solid var(--border-subtle);
+}
+.preview-bar .icon-btn { width: 28px; height: 26px; }
+.preview-bar .icon-btn:disabled { opacity: 0.35; cursor: default; }
+.preview-loading .preview-reload .icon { animation: preview-spin 0.9s linear infinite; }
+@keyframes preview-spin { to { transform: rotate(360deg); } }
+.preview-address {
+    flex: 1 1 auto;
+    min-width: 0;
+    font: 0.76rem 'JetBrains Mono', ui-monospace, monospace;
+    color: var(--text-primary);
+    background: var(--card-bg);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 0.2rem 0.5rem;
+}
+.preview-address:focus { outline: none; border-color: var(--neon-cyan); }
+.preview-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+    background: #fff;
+}
+.preview-page { position: absolute; inset: 0; display: flex; }
+.preview-message {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem 2rem;
+    text-align: center;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    background: var(--bg-primary);
+}
+.preview-message.shown { display: flex; }
+
+.preview-splitter {
+    flex: 0 0 7px;
+    cursor: ns-resize;
+    touch-action: none;
+    background: radial-gradient(circle, var(--border-accent) 1.2px, transparent 1.4px) center / 8px 4px repeat-x,
+        var(--bg-secondary);
+    background-size: 8px 4px, auto;
+    border-top: 1px solid var(--border-subtle);
+    border-bottom: 1px solid var(--border-subtle);
+    opacity: 0.85;
+}
+.preview-splitter:hover, .preview-splitter:focus-visible { opacity: 1; outline: none; border-color: var(--neon-cyan); }
+/* Mid-drag, the page under the pointer must not take it. */
+.preview-resizing, .preview-resizing * { cursor: ns-resize !important; user-select: none !important; }
+.preview-resizing webview { pointer-events: none; }
+
 .session-view .tile-compose { flex: 0 0 auto; }
 .session-view .tile-compose-input { resize: none; }
 .tile-compose-actions { align-items: center; }

@@ -4540,6 +4540,20 @@ async function run() {
           && /wslFailReason === 'wsl\.check\.vtDisabled'/.test(rendW) && /if \(s\.afterFirmware\)/.test(rendW)
           && /wslAfterFirmware: false/.test(mainW));
       }
+      {
+        // The app preview shows whatever page a project serves, inside an app
+        // whose own window runs Node: the page must get none of that.
+        const R = require('./helpers').ROOT;
+        const mainP = fsW.readFileSync(pathW.join(R, 'src/main.ts'), 'utf8');
+        const rendP = fsW.readFileSync(pathW.join(R, 'src/renderer.ts'), 'utf8');
+        check('the app preview gets no Node, no preload and a sandbox, and opens new windows in the browser',
+          /webviewTag: true/.test(mainP) && /will-attach-webview/.test(mainP) && /delete prefs\.preload/.test(mainP)
+          && /prefs\.nodeIntegration = false/.test(mainP) && /prefs\.sandbox = true/.test(mainP)
+          && /setWindowOpenHandler[\s\S]{0,160}action: 'deny'/.test(mainP));
+        check('the preview sits above the terminal with a draggable bar between them, and folder projects get none',
+          /view\.appendChild\(preview\);\s*view\.appendChild\(splitter\);\s*view\.appendChild\(viewport\);/.test(rendP)
+          && /if \(isFolder\(project\)\) return null;/.test(rendP) && /wirePreviewSplitter\(splitter, view\)/.test(rendP));
+      }
       // A failed WSL setup reports why, as a code: the step alone left a real
       // user's two failures unexplained (Oct 2026).
       check('a WSL setup failure reports a usable reason code',

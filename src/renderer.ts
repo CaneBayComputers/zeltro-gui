@@ -230,6 +230,7 @@ document.addEventListener('DOMContentLoaded', (): void => {
     loadTerminalFontSize();
     loadUiZoom();
     loadComposeLayout();
+    loadPreviewLayout();
     hydrateIcons();
     // Once, on the container: rows are rebuilt on every poll.
     document.getElementById('projects-grid')?.addEventListener('click', onProjectListClick);
@@ -913,6 +914,224 @@ function wireComposeResize(bar: HTMLElement): void {
     });
 }
 
+// The app preview above each terminal: shown or not, and how the height is
+// shared between it and the terminal. One layout for every session, like the
+// message box, and remembered.
+const PREVIEW_KEY = 'zeltro-gui-preview';
+const PREVIEW_SHARE_MIN = 0.1;
+const PREVIEW_SHARE_MAX = 0.9;
+const PREVIEW_SHARE_DEFAULT = 0.5;
+
+const previewLayout = { shown: true, share: PREVIEW_SHARE_DEFAULT };
+
+function loadPreviewLayout(): void {
+    try {
+        const saved = JSON.parse(localStorage.getItem(PREVIEW_KEY) || '{}');
+        previewLayout.shown = saved.shown !== false;
+        const share = Number(saved.share);
+        if (share >= PREVIEW_SHARE_MIN && share <= PREVIEW_SHARE_MAX) previewLayout.share = share;
+    } catch { /* defaults */ }
+    applyPreviewSize();
+    applyPreviewLayout();
+}
+
+function savePreviewLayout(): void {
+    try { localStorage.setItem(PREVIEW_KEY, JSON.stringify(previewLayout)); } catch { /* not persisted */ }
+}
+
+// Flex-grow ratios on the root: the preview and the terminal split whatever the
+// bars and the message box leave, so a session opened later fits the same way.
+function applyPreviewSize(): void {
+    const root = document.documentElement;
+    root.style.setProperty('--preview-grow', String(previewLayout.share));
+    root.style.setProperty('--terminal-grow', String(1 - previewLayout.share));
+    requestAnimationFrame(() => {
+        const active = terminalSessions.get(activeTerminalId);
+        if (active) fitTerminal(active);
+    });
+}
+
+function applyPreviewLayout(): void {
+    document.documentElement.classList.toggle('preview-hidden', !previewLayout.shown);
+    document.querySelectorAll<HTMLElement>('.preview-toggle').forEach((b) => {
+        b.setAttribute('aria-pressed', String(previewLayout.shown));
+    });
+    for (const session of terminalSessions.values()) syncSessionPreview(session);
+    applyPreviewSize();
+}
+
+function togglePreview(): void {
+    previewLayout.shown = !previewLayout.shown;
+    savePreviewLayout();
+    applyPreviewLayout();
+}
+
+function setPreviewShare(share: number): void {
+    previewLayout.share = Math.min(PREVIEW_SHARE_MAX, Math.max(PREVIEW_SHARE_MIN, share));
+    applyPreviewSize();
+}
+
+// The bar between the preview and the terminal: drag it, or arrow keys when it
+// has focus. A double-click splits the height evenly again.
+function wirePreviewSplitter(splitter: HTMLElement, view: HTMLElement): void {
+    splitter.addEventListener('pointerdown', (e: PointerEvent) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const preview = view.querySelector('.session-preview') as HTMLElement;
+        const viewport = view.querySelector('.session-viewport') as HTMLElement;
+        const top = preview.getBoundingClientRect().top;
+        const total = preview.offsetHeight + viewport.offsetHeight;
+        if (total <= 0) return;
+        splitter.setPointerCapture(e.pointerId);
+        // The page in the preview would otherwise take the pointer the moment
+        // the bar moves over it.
+        document.documentElement.classList.add('preview-resizing');
+
+        const move = (ev: PointerEvent) => setPreviewShare((ev.clientY - top) / total);
+        const end = (ev: PointerEvent) => {
+            splitter.releasePointerCapture(ev.pointerId);
+            splitter.removeEventListener('pointermove', move);
+            splitter.removeEventListener('pointerup', end);
+            splitter.removeEventListener('pointercancel', end);
+            document.documentElement.classList.remove('preview-resizing');
+            savePreviewLayout();
+        };
+        splitter.addEventListener('pointermove', move);
+        splitter.addEventListener('pointerup', end);
+        splitter.addEventListener('pointercancel', end);
+    });
+    splitter.addEventListener('dblclick', () => {
+        setPreviewShare(PREVIEW_SHARE_DEFAULT);
+        savePreviewLayout();
+    });
+    splitter.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        setPreviewShare(previewLayout.share + (e.key === 'ArrowUp' ? -0.05 : 0.05));
+        savePreviewLayout();
+    });
+}
+
+// Where a session's preview points: the address the project's own link opens.
+// null: the project has no web side at all (a folder project), so no preview.
+// '': it has one, but not right now (stopped, or its status isn't in yet).
+function previewUrlFor(hostId: string, name: string): string | null {
+    const project = projects.find((p) => ((p as any).hostId || 'local') === hostId && p.name === name);
+    if (!project) return '';
+    if (isFolder(project)) return null;
+    if (project.status === 'stopped') return '';
+    if (hostId === 'local') return project.localUrl || (project.portMapped ? project.lanUrl : '') || '';
+    if (hostId === WSL_HOST) return project.port ? `http://localhost:${project.port}` : '';
+    const profile = sshProfiles.find((p) => p.id === hostId);
+    return profile && project.port ? `http://${profile.host}:${project.port}` : '';
+}
+
+function previewMessage(session: TerminalSession, text: string): void {
+    const message = session.view.querySelector('.preview-message') as HTMLElement | null;
+    if (!message) return;
+    message.textContent = text;
+    message.classList.toggle('shown', text !== '');
+}
+
+// Puts the page up once there is one to show, and takes it down when the
+// preview is hidden: each page is a whole Chromium renderer, so a hidden one
+// would be memory spent on nothing. A page already up is left to navigate on
+// its own, so a status poll never reloads what someone is looking at.
+function syncSessionPreview(session: TerminalSession): void {
+    const url = previewUrlFor(session.hostId, session.project);
+    session.view.classList.toggle('no-preview', url === null);
+    const page = session.view.querySelector('webview');
+    if (!previewLayout.shown || url === null) {
+        page?.remove();
+        return;
+    }
+    if (page) return;
+    if (!url) {
+        previewMessage(session, tr('panel.preview.notRunning'));
+        return;
+    }
+    showPreviewPage(session, url);
+}
+
+function showPreviewPage(session: TerminalSession, url: string): void {
+    const body = session.view.querySelector('.preview-body');
+    const address = session.view.querySelector('.preview-address') as HTMLInputElement | null;
+    if (!body || !address) return;
+    session.view.querySelector('webview')?.remove();
+
+    const page = document.createElement('webview') as any;
+    page.className = 'preview-page';
+    page.dataset.testid = `preview-page-${session.project}`;
+    // Its own cookie jar, kept between runs, so logging in to the app once
+    // lasts, and nothing it stores mixes with Zeltro's own.
+    page.setAttribute('partition', 'persist:zeltro-preview');
+    page.setAttribute('src', url);
+    address.value = url;
+    previewMessage(session, '');
+
+    const back = session.view.querySelector('.preview-back') as HTMLButtonElement;
+    const forward = session.view.querySelector('.preview-forward') as HTMLButtonElement;
+    const navigated = () => {
+        address.value = page.getURL();
+        back.disabled = !page.canGoBack();
+        forward.disabled = !page.canGoForward();
+    };
+    page.addEventListener('did-navigate', navigated);
+    page.addEventListener('did-navigate-in-page', navigated);
+    page.addEventListener('did-start-loading', () => {
+        previewMessage(session, '');
+        session.view.classList.add('preview-loading');
+    });
+    page.addEventListener('did-stop-loading', () => session.view.classList.remove('preview-loading'));
+    // -3 is a load cut short by another one, not a failure.
+    page.addEventListener('did-fail-load', (e: any) => {
+        if (!e.isMainFrame || e.errorCode === -3) return;
+        previewMessage(session, tr('panel.preview.failed', { url: e.validatedURL || url }));
+    });
+    body.appendChild(page);
+}
+
+function previewPage(project: string): any {
+    return sessionForProject(hostOf(project), project)?.view.querySelector('webview') || null;
+}
+
+function previewBack(project: string): void { previewPage(project)?.goBack(); }
+function previewForward(project: string): void { previewPage(project)?.goForward(); }
+
+// With no page up yet, Reload asks for fresh status: the project may have
+// been started since.
+function previewReload(project: string): void {
+    const session = sessionForProject(hostOf(project), project);
+    if (!session) return;
+    const page = session.view.querySelector('webview') as any;
+    if (page) {
+        previewMessage(session, '');
+        page.reload();
+    } else {
+        syncSessionPreview(session);
+        void loadProjects();
+    }
+}
+
+// Typed into the address box: http(s) only, and a bare host:port is taken as http.
+function previewGo(project: string, typed: string): void {
+    const session = sessionForProject(hostOf(project), project);
+    let url = typed.trim();
+    if (!session || !url) return;
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) url = `http://${url}`;
+    if (!/^https?:\/\//i.test(url)) return;
+    const page = session.view.querySelector('webview') as any;
+    if (page) page.loadURL(url);
+    else showPreviewPage(session, url);
+}
+
+function previewOpenExternal(project: string): void {
+    const session = sessionForProject(hostOf(project), project);
+    const page = session?.view.querySelector('webview') as any;
+    const url = page?.getURL() || (session?.view.querySelector('.preview-address') as HTMLInputElement | null)?.value || '';
+    if (/^https?:\/\//i.test(url)) openUrl(url);
+}
+
 // Terminal text size.
 //
 // On top of the interface size, for the terminal alone: A−/A+ on a session's
@@ -999,7 +1218,11 @@ const ICON_PATHS: Record<string, string> = {
     close: '<path d="M18 6 6 18M6 6l12 12"/>',
     terminal: '<path d="m4.5 17 6-5-6-5"/><path d="M12.5 19h7"/>',
     send: '<path d="M21 3 3 10.5l7 3 3 7z"/><path d="M21 3 10 13.5"/>',
-    server: '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/>'
+    server: '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+    back: '<path d="M15 18l-6-6 6-6"/>',
+    forward: '<path d="M9 18l6-6-6-6"/>',
+    reload: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+    external: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'
 };
 
 function icon(name: string): string {
@@ -5681,6 +5904,8 @@ function renderWorkspace(): void {
 
     for (const session of terminalSessions.values()) {
         session.view.classList.toggle('active', session.id === activeTerminalId);
+        // A project started, stopped or reloaded since: its preview follows.
+        syncSessionPreview(session);
     }
 
     const placeholder = document.getElementById('workspace-placeholder');
@@ -5812,6 +6037,8 @@ function buildSessionView(session: TerminalSession): HTMLElement {
         ${session.profileLabel ? `<span class="session-profile" data-testid="session-profile-${project}"
             title="${tr('panel.session.aiProfile')}" data-i18n-title="panel.session.aiProfile">${escapeHtml(session.profileLabel)}</span>` : ''}
         <span class="session-status">${escapeHtml(session.status)}</span>
+        <button class="icon-btn preview-toggle" data-testid="preview-toggle-${project}" aria-pressed="${previewLayout.shown}"
+                title="${tr('panel.preview.toggle')}" data-i18n-title="panel.preview.toggle" aria-label="${tr('panel.preview.toggle')}" data-i18n-aria-label="panel.preview.toggle">${icon('globe')}</button>
         <div class="font-size-control" title="${tr('panel.session.textSize')}" data-i18n-title="panel.session.textSize">
             <button class="icon-btn font-smaller" data-testid="font-smaller" aria-label="${tr('panel.session.smallerText')}" data-i18n-aria-label="panel.session.smallerText">A−</button>
             <span class="font-size-readout">${terminalFontSize}px</span>
@@ -5824,6 +6051,45 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     bar.querySelector('.font-smaller')!.addEventListener('click', () => nudgeTerminalFontSize(-1));
     bar.querySelector('.font-larger')!.addEventListener('click', () => nudgeTerminalFontSize(1));
     bar.querySelector('.session-close')!.addEventListener('click', () => killTerminal(session.id));
+    bar.querySelector('.preview-toggle')!.addEventListener('click', togglePreview);
+
+    // The app itself, above the terminal: whatever the agent just changed,
+    // without leaving Zeltro. The page goes in once the project has an address
+    // (syncSessionPreview).
+    const preview = document.createElement('div');
+    preview.className = 'session-preview';
+    preview.innerHTML = `
+        <div class="preview-bar">
+            <button class="icon-btn preview-back" disabled data-testid="preview-back-${project}" onclick="previewBack('${project}')"
+                    title="${tr('panel.preview.back')}" data-i18n-title="panel.preview.back" aria-label="${tr('panel.preview.back')}" data-i18n-aria-label="panel.preview.back">${icon('back')}</button>
+            <button class="icon-btn preview-forward" disabled data-testid="preview-forward-${project}" onclick="previewForward('${project}')"
+                    title="${tr('panel.preview.forward')}" data-i18n-title="panel.preview.forward" aria-label="${tr('panel.preview.forward')}" data-i18n-aria-label="panel.preview.forward">${icon('forward')}</button>
+            <button class="icon-btn preview-reload" data-testid="preview-reload-${project}" onclick="previewReload('${project}')"
+                    title="${tr('panel.preview.reload')}" data-i18n-title="panel.preview.reload" aria-label="${tr('panel.preview.reload')}" data-i18n-aria-label="panel.preview.reload">${icon('reload')}</button>
+            <input class="preview-address" type="text" spellcheck="false" data-testid="preview-address-${project}"
+                   aria-label="${tr('panel.preview.address')}" data-i18n-aria-label="panel.preview.address">
+            <button class="icon-btn preview-external" data-testid="preview-external-${project}" onclick="previewOpenExternal('${project}')"
+                    title="${tr('panel.preview.openExternal')}" data-i18n-title="panel.preview.openExternal" aria-label="${tr('panel.preview.openExternal')}" data-i18n-aria-label="panel.preview.openExternal">${icon('external')}</button>
+        </div>
+        <div class="preview-body">
+            <div class="preview-message" data-testid="preview-message-${project}"></div>
+        </div>`;
+    const address = preview.querySelector('.preview-address') as HTMLInputElement;
+    address.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        previewGo(session.project, address.value);
+    });
+
+    const splitter = document.createElement('div');
+    splitter.className = 'preview-splitter';
+    splitter.tabIndex = 0;
+    splitter.setAttribute('role', 'separator');
+    splitter.setAttribute('aria-orientation', 'horizontal');
+    splitter.dataset.testid = `preview-splitter-${session.project}`;
+    splitter.dataset.i18nTitle = 'panel.preview.resize';
+    splitter.title = tr('panel.preview.resize');
+    wirePreviewSplitter(splitter, view);
 
     const viewport = document.createElement('div');
     viewport.className = 'session-viewport';
@@ -5894,6 +6160,8 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     });
 
     view.appendChild(bar);
+    view.appendChild(preview);
+    view.appendChild(splitter);
     view.appendChild(viewport);
     view.appendChild(compose);
     // Tagged above, so a language change relabels the parts that stay put.
@@ -8534,6 +8802,11 @@ async function submitEditProject(): Promise<void> {
 (window as any).onFrameworkChange = onFrameworkChange;
 (window as any).onRuntimeChange = onRuntimeChange;
 (window as any).sendCompose = sendCompose;
+(window as any).previewBack = previewBack;
+(window as any).previewForward = previewForward;
+(window as any).previewReload = previewReload;
+(window as any).previewOpenExternal = previewOpenExternal;
+(window as any).togglePreview = togglePreview;
 (window as any).toggleDictation = toggleDictation;
 (window as any).attachFiles = attachFiles;
 (window as any).dismissTileNotice = dismissTileNotice;
