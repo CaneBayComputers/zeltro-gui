@@ -3096,6 +3096,9 @@ body { overflow: hidden; }
 .session-view.no-preview .preview-splitter,
 .session-view.no-preview .preview-toggle { display: none; }
 .preview-toggle[aria-pressed="true"] { color: var(--neon-cyan); }
+.preview-pick { display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; }
+.preview-pick .icon { width: 15px; height: 15px; }
+.preview-pick[aria-pressed="true"] { color: var(--bg-primary); background: var(--neon-cyan); border-color: var(--neon-cyan); }
 
 .preview-bar {
     flex: 0 0 auto;

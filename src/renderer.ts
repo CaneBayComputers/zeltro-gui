@@ -20,6 +20,7 @@ const { ipcRenderer, shell } = require('electron');
 // folder rather than the module.
 const i18n = require('../dist/i18n.js');
 const { pickFolder } = require('../dist/folder-picker.js');
+const { describePick } = require('../dist/element-picker.js');
 
 interface I18nState {
     language: string;
@@ -1125,6 +1126,79 @@ function previewGo(project: string, typed: string): void {
     else showPreviewPage(session, url);
 }
 
+// "Chat about element": the page freezes, and the next left-click picks what
+// was clicked and outlines it. The pick becomes a note in the message box
+// (what it is, what it says, where it is) with a screenshot of it attached, and
+// the person writes what to change underneath. Pressed again while frozen, the
+// button cancels. See element-picker.ts for what a click can land on: content,
+// cards and named sections, never the layout divs around them.
+async function previewPick(project: string): Promise<void> {
+    const session = sessionForProject(hostOf(project), project);
+    const page = session?.view.querySelector('webview') as any;
+    const button = session?.view.querySelector('.preview-pick') as HTMLButtonElement | null;
+    if (!session || !page || !button) return;
+    const contentsId = page.getWebContentsId();
+    if (button.getAttribute('aria-pressed') === 'true') {
+        await ipcRenderer.invoke('preview-pick-cancel', contentsId);
+        return;
+    }
+
+    button.setAttribute('aria-pressed', 'true');
+    session.view.classList.add('preview-picking');
+    page.focus();
+    let pick: any = null;
+    try {
+        pick = await ipcRenderer.invoke('preview-pick', contentsId, { hint: tr('panel.preview.pickHint') });
+    } finally {
+        button.setAttribute('aria-pressed', 'false');
+        session.view.classList.remove('preview-picking');
+    }
+    if (!pick) return;
+    track('preview_pick', {});
+
+    // Best effort: the note is useful without it.
+    let screenshot = '';
+    const file = await pickScreenshot(page, pick).catch(() => '');
+    if (file) {
+        const result = await ipcRenderer.invoke('attach-files', session.hostId, session.project, [file]).catch(() => null);
+        if (result?.ok) screenshot = result.attached[0] || '';
+        try { require('fs').unlinkSync(file); } catch { /* temp file */ }
+    }
+
+    const box = session.view.querySelector('.tile-compose-input') as HTMLTextAreaElement | null;
+    if (!box) return;
+    if (composeLayout.collapsed) setComposeCollapsed(false);
+    const lead = box.value.trim() ? `${box.value.replace(/\s*$/, '')}\n\n` : '';
+    box.value = `${lead}${describePick(pick, tr, screenshot)}\n\n`;
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+    box.scrollTop = box.scrollHeight;
+}
+
+// The picked element as the page shows it, a few pixels around it, cut to
+// what is on screen. Written to a temp file for attach-files to put in the
+// project. The page's rectangle is in CSS pixels; the capture wants device-
+// independent ones, which differ by the preview's own zoom.
+async function pickScreenshot(page: any, pick: any): Promise<string> {
+    // A moment for the frozen-page note to go and the outline to be drawn.
+    await new Promise((r) => setTimeout(r, 120));
+    const zoom = page.getZoomFactor?.() || 1;
+    const pad = 6;
+    const left = Math.max(0, pick.rect.x - pad);
+    const top = Math.max(0, pick.rect.y - pad);
+    const right = Math.min(pick.viewport.width, pick.rect.x + pick.rect.width + pad);
+    const bottom = Math.min(pick.viewport.height, pick.rect.y + pick.rect.height + pad);
+    if (right - left < 4 || bottom - top < 4) return '';
+    const image = await page.capturePage({
+        x: Math.round(left * zoom), y: Math.round(top * zoom),
+        width: Math.round((right - left) * zoom), height: Math.round((bottom - top) * zoom)
+    });
+    if (!image || image.isEmpty()) return '';
+    const file = require('path').join(require('os').tmpdir(), `pick-${Date.now()}.png`);
+    require('fs').writeFileSync(file, image.toPNG());
+    return file;
+}
+
 function previewOpenExternal(project: string): void {
     const session = sessionForProject(hostOf(project), project);
     const page = session?.view.querySelector('webview') as any;
@@ -1222,6 +1296,7 @@ const ICON_PATHS: Record<string, string> = {
     back: '<path d="M15 18l-6-6 6-6"/>',
     forward: '<path d="M9 18l6-6-6-6"/>',
     reload: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+    pick: '<path d="M5 3.5l6.5 16 2.3-6.7 6.7-2.3z"/><path d="M14 14l5 5"/>',
     external: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'
 };
 
@@ -6066,6 +6141,8 @@ function buildSessionView(session: TerminalSession): HTMLElement {
                     title="${tr('panel.preview.forward')}" data-i18n-title="panel.preview.forward" aria-label="${tr('panel.preview.forward')}" data-i18n-aria-label="panel.preview.forward">${icon('forward')}</button>
             <button class="icon-btn preview-reload" data-testid="preview-reload-${project}" onclick="previewReload('${project}')"
                     title="${tr('panel.preview.reload')}" data-i18n-title="panel.preview.reload" aria-label="${tr('panel.preview.reload')}" data-i18n-aria-label="panel.preview.reload">${icon('reload')}</button>
+            <button class="btn btn-secondary btn-small preview-pick" aria-pressed="false" data-testid="preview-pick-${project}" onclick="previewPick('${project}')"
+                    title="${tr('panel.preview.pickTitle')}" data-i18n-title="panel.preview.pickTitle">${icon('pick')}<span data-i18n="panel.preview.pick">${tr('panel.preview.pick')}</span></button>
             <input class="preview-address" type="text" spellcheck="false" data-testid="preview-address-${project}"
                    aria-label="${tr('panel.preview.address')}" data-i18n-aria-label="panel.preview.address">
             <button class="icon-btn preview-external" data-testid="preview-external-${project}" onclick="previewOpenExternal('${project}')"
@@ -6927,6 +7004,9 @@ function sendCompose(project: string): void {
 
     typeIntoSession(session, text);
     noteTurnStarted(session.id);
+    // The outline in the preview was for this message.
+    const page = session.view.querySelector('webview') as any;
+    if (page) void ipcRenderer.invoke('preview-pick-clear', page.getWebContentsId()).catch(() => null);
     input.value = '';
     input.focus();
 }
@@ -8806,6 +8886,7 @@ async function submitEditProject(): Promise<void> {
 (window as any).previewForward = previewForward;
 (window as any).previewReload = previewReload;
 (window as any).previewOpenExternal = previewOpenExternal;
+(window as any).previewPick = previewPick;
 (window as any).togglePreview = togglePreview;
 (window as any).toggleDictation = toggleDictation;
 (window as any).attachFiles = attachFiles;

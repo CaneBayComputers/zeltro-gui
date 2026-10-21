@@ -4553,6 +4553,21 @@ async function run() {
         check('the preview sits above the terminal with a draggable bar between them, and folder projects get none',
           /view\.appendChild\(preview\);\s*view\.appendChild\(splitter\);\s*view\.appendChild\(viewport\);/.test(rendP)
           && /if \(isFolder\(project\)\) return null;/.test(rendP) && /wirePreviewSplitter\(splitter, view\)/.test(rendP));
+        // "Chat about element": the picker runs in a world of its own inside
+        // the page, only in a preview this window owns, and freezes the page.
+        const P = require(pathW.join(R, 'dist/element-picker.js'));
+        const tr = (k, v) => ({ 'flow.pick.lead': `About ({page}):`, 'flow.pick.element': 'Element', 'flow.pick.text': 'Text',
+          'flow.pick.inside': 'Inside', 'flow.pick.path': 'CSS path', 'flow.pick.screenshot': 'Screenshot' }[k] || k)
+          .replace('{page}', v?.page ?? '');
+        const note = P.describePick({ page: '/pricing', tag: '<button class="cta">', text: 'Buy now', inside: 'section#pricing',
+          path: '#pricing > div > button', rect: { x: 0, y: 0, width: 1, height: 1 }, viewport: { width: 1, height: 1 } }, tr, '.zeltro-uploads/pick-1.png');
+        const script = P.pickerScript({ hint: 'Click' });
+        check('a pick becomes a readable note with the text, section, path and screenshot',
+          note === 'About (/pricing):\n- Element: <button class="cta">\n- Text: “Buy now”\n- Inside: section#pricing'
+            + '\n- CSS path: #pricing > div > button\n- Screenshot: .zeltro-uploads/pick-1.png', note);
+        check('the picker runs isolated from the page, only in this window\'s preview, and freezes it',
+          /executeJavaScriptInIsolatedWorld\(PICKER_WORLD/.test(mainP) && /guest\.hostWebContents === event\.sender/.test(mainP)
+          && /'submit'\]/.test(script) && /stopImmediatePropagation/.test(script) && !/addEventListener\('mousemove'/.test(script));
       }
       // A failed WSL setup reports why, as a code: the step alone left a real
       // user's two failures unexplained (Oct 2026).

@@ -13,6 +13,11 @@
 //                  module-local and every button would stop working.
 //   i18n.js        shared by both sides (the pages require it), so obfuscated
 //                  only, like the pages.
+//   element-picker.js  its picker function's SOURCE is injected into the app
+//                  preview's page (runPicker.toString()), so it is obfuscated
+//                  without the string table: that lives at module level, and
+//                  the injected copy would call into nothing. Bytecode would
+//                  leave no source to inject at all.
 //
 // Source maps are deleted, and package.json's build.files keeps src/*.ts out.
 //
@@ -31,6 +36,7 @@ const JavaScriptObfuscator = require('javascript-obfuscator');
 const DIST = path.join(__dirname, '..', 'dist');
 const MAIN_PROCESS = ['main', 'wsl', 'userdata', 'branding', 'license', 'services', 'telemetry'];
 const PAGES = ['renderer', 'installer', 'i18n'];
+const INJECTED = ['element-picker'];
 
 const common = {
   compact: true,
@@ -57,10 +63,10 @@ const common = {
   sourceMap: false
 };
 
-function obfuscate(name, target) {
+function obfuscate(name, target, extra = {}) {
   const file = path.join(DIST, `${name}.js`);
   const code = fs.readFileSync(file, 'utf8');
-  const out = JavaScriptObfuscator.obfuscate(code, { ...common, target }).getObfuscatedCode();
+  const out = JavaScriptObfuscator.obfuscate(code, { ...common, target, ...extra }).getObfuscatedCode();
   fs.writeFileSync(file, out);
   console.log(`obfuscated  dist/${name}.js  (${Math.round(code.length / 1024)} → ${Math.round(out.length / 1024)} KB)`);
 }
@@ -80,6 +86,7 @@ function main() {
   }
 
   for (const name of PAGES) obfuscate(name, 'browser');
+  for (const name of INJECTED) obfuscate(name, 'node', { stringArray: false, splitStrings: false });
   for (const name of MAIN_PROCESS) obfuscate(name, 'node');
 
   // Compiled by Electron, so the bytecode matches the V8 it will run on.

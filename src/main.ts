@@ -5,6 +5,7 @@ import { loadServices, Services } from './services';
 import {
   looksLikeKey, normaliseKey, verifyAnswer, licenseState, dueForCheck, SignedAnswer, LicenseState
 } from './license';
+import { pickerScript, cancelPickScript, clearMarkScript, PickerLabels, PickedElement } from './element-picker';
 import { scrub, errorEnvelope, parseDsn, usageEvent, ErrorInfo, ReportContext } from './telemetry';
 import {
   WSL_HOST_ID, DEFAULT_DISTRO, CLI_INSTALLER_URL, WslHostRecord, WslFiles, WslStreamDecoder,
@@ -12,7 +13,7 @@ import {
   assessBuild, assessVirtualization, classifyInstallFailure, uacDeclined, wslReason, wslFiles, readWslHost,
   writeWslHost, readSetupState, writeSetupState, rebootedSince
 } from './wsl';
-import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage, webContents } from 'electron';
 import * as path from 'path';
 import { spawn, spawnSync, ChildProcess, execSync } from 'child_process';
 import * as fs from 'fs';
@@ -2377,6 +2378,50 @@ app.on('web-contents-created', (_event, contents) => {
       return { action: 'deny' };
     });
   }
+});
+
+// "Chat about element" in the app preview (element-picker.ts). The script runs in a
+// world of its own inside the page, so the page can't see it or answer for it,
+// and only in a preview this window owns. A page that navigates away or goes
+// mid-pick ends the pick with nothing, rather than leaving the button stuck.
+const PICKER_WORLD = 1001;
+
+function previewGuest(event: IpcMainInvokeEvent, contentsId: number): Electron.WebContents | null {
+  const guest = webContents.fromId(contentsId);
+  return guest && guest.getType() === 'webview' && guest.hostWebContents === event.sender ? guest : null;
+}
+
+ipcMain.handle('preview-pick', async (event: IpcMainInvokeEvent, contentsId: number, labels: PickerLabels) => {
+  const guest = previewGuest(event, contentsId);
+  if (!guest) return null;
+  return new Promise<PickedElement | null>((resolve) => {
+    const done = (value: PickedElement | null) => {
+      guest.off('destroyed', gone);
+      guest.off('did-start-navigation', navigated);
+      resolve(value);
+    };
+    const gone = () => done(null);
+    // Electron 28 passes a details object first and the old positional
+    // arguments after it.
+    const navigated = (details: any, _url?: string, inPlace?: boolean, mainFrame?: boolean) => {
+      if ((details?.isMainFrame ?? mainFrame) && !(details?.isSameDocument ?? inPlace)) done(null);
+    };
+    guest.once('destroyed', gone);
+    guest.on('did-start-navigation', navigated);
+    guest.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [{ code: pickerScript(labels) }], true)
+      .then((value) => done(value || null), () => done(null));
+  });
+});
+
+ipcMain.handle('preview-pick-cancel', async (event: IpcMainInvokeEvent, contentsId: number) => {
+  const guest = previewGuest(event, contentsId);
+  if (guest) await guest.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [{ code: cancelPickScript }]).catch(() => null);
+});
+
+// The outline on the last pick, taken off once the message about it is sent.
+ipcMain.handle('preview-pick-clear', async (event: IpcMainInvokeEvent, contentsId: number) => {
+  const guest = previewGuest(event, contentsId);
+  if (guest) await guest.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [{ code: clearMarkScript }]).catch(() => null);
 });
 
 app.on('window-all-closed', (): void => {
