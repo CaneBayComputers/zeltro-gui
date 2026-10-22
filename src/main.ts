@@ -1530,9 +1530,20 @@ async function installLinuxUpdate(): Promise<{ ok: boolean; error?: string }> {
     return { ok: false, error: result.code === 126 ? t('sys.update.cancelled')
       : (result.stderr.trim().split('\n').pop() || t('sys.update.installFailed', { code: result.code })) };
   }
-  app.relaunch();
-  app.exit(0);
+  restartLinuxApp();
   return { ok: true };
+}
+
+// Start a fresh Zeltro once this one has quit. Not app.relaunch(): on Linux
+// Electron restarts through a helper with "no new privileges" set, the new
+// copy inherits it, and sudo and pkexec can then never run in it. After an
+// update, creating a project failed with "Could not authenticate for the hosts
+// file change" until Zeltro was started by hand (Shawn, Oct 2026). A copy
+// started from this process has this process's privileges.
+function restartLinuxApp(): void {
+  const script = `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.2; done; exec "$0" "$@"`;
+  spawn('/bin/sh', ['-c', script, process.execPath, ...process.argv.slice(1)], { detached: true, stdio: 'ignore' }).unref();
+  app.exit(0);
 }
 
 // --- macOS ---------------------------------------------------------------------------

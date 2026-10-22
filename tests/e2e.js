@@ -4553,6 +4553,13 @@ async function run() {
           && /appRow\?\.appState === 'available' && autoUpdateCheckEnabled\(\)\) void downloadAppUpdate\(true\)/.test(rendU)
           && /data-testid="update-banner-restart"/.test(rendU)
           && /macBrewPending = brew;/.test(mainU) && !/spawn\(brew, \['upgrade'/.test(mainU));
+        // app.relaunch() on Linux starts the new copy with "no new privileges"
+        // (Electron restarts through a helper that has it), so sudo could never
+        // run in it again: creating a project failed after an update (Oct 2026).
+        const linuxInstall = mainU.slice(mainU.indexOf('async function installLinuxUpdate'), mainU.indexOf('function restartLinuxApp'));
+        check('after a Linux update Zeltro restarts itself, not through app.relaunch, so sudo still works in it',
+          /restartLinuxApp\(\);/.test(linuxInstall) && !/app\.relaunch\(/.test(linuxInstall)
+          && /spawn\('\/bin\/sh', \['-c', script, process\.execPath, \.\.\.process\.argv\.slice\(1\)\], \{ detached: true/.test(mainU));
         check('a Linux update installs with sudo when it needs no password, and asks through pkexec only when it does',
           /spawn\('sudo', \['-n', \.\.\.pkg\.install\(linuxUpdateFile\)\]/.test(mainU)
           && /password is required\|[^\n]*\.test\(result\.stderr\)\) \{\s*result = await collect\(spawn\('pkexec'/.test(mainU));
