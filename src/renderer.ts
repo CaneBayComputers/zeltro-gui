@@ -940,6 +940,40 @@ function setSessionTab(session: TerminalSession, tab: SessionTab): void {
     else syncSessionPreview(session);
 }
 
+// The panel beside the message box: what the agent is on and what it last
+// said, since the terminal is behind its tab now (Shawn, Oct 2026).
+function renderAgentSummary(session: TerminalSession): void {
+    const panel = session.view.querySelector('.agent-summary');
+    if (!panel) return;
+    const title = panel.querySelector('.agent-summary-title') as HTMLElement;
+    const text = panel.querySelector('.agent-summary-text') as HTMLElement;
+    const empty = panel.querySelector('.agent-summary-empty') as HTMLElement;
+    title.textContent = session.activityTitle || '';
+    text.textContent = session.summary?.text || '';
+    title.style.display = session.activityTitle ? '' : 'none';
+    text.style.display = session.summary?.text ? '' : 'none';
+    empty.style.display = session.activityTitle || session.summary?.text ? 'none' : '';
+}
+
+function setAgentSummary(session: TerminalSession | undefined, text: string): void {
+    if (!session) return;
+    const clean = String(text || '').replace(/\s+\n/g, '\n').trim().slice(0, 2000);
+    if (!clean) return;
+    session.summary = { text: clean, at: Date.now() };
+    renderAgentSummary(session);
+}
+
+// "Working": the agent's screen is changing. Agents redraw while they think
+// (Claude Code's spinner) and go still when they wait for the person, so
+// recent output is a sign that holds for every agent, with or without hooks.
+const WORKING_QUIET_MS = 2500;
+setInterval(() => {
+    for (const session of terminalSessions.values()) {
+        const working = !session.exited && !!session.lastOutputAt && Date.now() - session.lastOutputAt < WORKING_QUIET_MS;
+        session.view.classList.toggle('agent-busy', working);
+    }
+}, 500);
+
 // Something happened on the tab not showing: the agent printed, or the app
 // was reloaded after a change. A dot says so until the tab is opened.
 function flagSessionTab(session: TerminalSession, tab: SessionTab): void {
@@ -5972,6 +6006,11 @@ interface TerminalSession {
     agent: string;
     startedAt: string;
     view: HTMLElement;
+    /** When the pty last printed: the "working" sign under the App tab. */
+    lastOutputAt?: number;
+    /** What the agent says it is doing: its terminal title, and its latest summary. */
+    activityTitle?: string;
+    summary?: { text: string; at: number };
 }
 
 // Sessions outlive selection: choosing another project hides a terminal, it
@@ -6261,12 +6300,20 @@ function buildSessionView(session: TerminalSession): HTMLElement {
             <button class="compose-toggle" data-testid="compose-toggle-${project}"
                     aria-label="${tr('panel.session.hideMessageBox')}" title="${tr('panel.session.hideMessageBox')}">
                 <span class="compose-chevron">▾</span> <span data-i18n="panel.session.messageAgent">${tr('panel.session.messageAgent')}</span></button>
+            <span class="agent-working" data-testid="agent-working-${project}" role="status">
+                <span class="agent-working-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span data-i18n="panel.session.working">${tr('panel.session.working')}</span></span>
             <span class="compose-grip" aria-hidden="true"></span>
         </div>
         <div class="compose-body">
         <textarea class="tile-compose-input" rows="3"
                   data-testid="compose-input-${project}"
                   placeholder="${tr('panel.session.composePlaceholder')}" data-i18n-placeholder="panel.session.composePlaceholder"></textarea>
+        <div class="agent-summary" data-testid="agent-summary-${project}" aria-live="polite">
+            <div class="agent-summary-title"></div>
+            <div class="agent-summary-text"></div>
+            <div class="agent-summary-empty" data-i18n="panel.session.summaryEmpty">${tr('panel.session.summaryEmpty')}</div>
+        </div>
         <div class="tile-compose-actions">
             <button class="btn btn-secondary btn-small"
                     data-testid="compose-attach-${project}"
@@ -7163,6 +7210,7 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
         view: document.createElement('div')
     };
     session.view = buildSessionView(session);
+    renderAgentSummary(session);
     terminalSessions.set(id, session);
     workspace.appendChild(session.view);
 
@@ -7178,6 +7226,12 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     term.onData((data: string) => {
         if (data.includes('\r')) noteTurnStarted(id);
         ipcRenderer.invoke('pty-input', id, data);
+    });
+    // Agents name what they are on in the terminal's title (Claude Code keeps
+    // it to a few words). Shown in the summary panel, without the spinner.
+    term.onTitleChange((title: string) => {
+        session.activityTitle = String(title || '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
+        renderAgentSummary(session);
     });
     watchWorkspaceSize();
     renderProjects();
@@ -7513,7 +7567,7 @@ async function openBuildTerminal(projectName: string, idea: string, host: string
 
 ipcRenderer.on('pty-data', (_event: any, payload: { sessionId: string; data: string }) => {
     const session = terminalSessions.get(payload.sessionId);
-    if (session) { session.term.write(payload.data); flagSessionTab(session, 'terminal'); }
+    if (session) { session.term.write(payload.data); session.lastOutputAt = Date.now(); flagSessionTab(session, 'terminal'); }
     noteOutput(payload.sessionId);
 });
 
@@ -9777,8 +9831,17 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
             return;
         }
         case 'event':
+            // A finished turn can carry the agent's last message (the CLI's
+            // hook reads it), which is the summary until the next one.
+            if (a.event === 'turn-done' && typeof a.message === 'string') setAgentSummary(src.session, a.message);
             handleGuiEvent(src, String(a.event));
             return;
+        case 'status': {
+            // `zeltro gui status "<what I'm doing / what changed>"`: a line for
+            // the panel beside the message box. Does not wait, like notify.
+            setAgentSummary(src.session, String(a.text || ''));
+            return;
+        }
         case 'preview': {
             // `zeltro gui preview [--path /page]`: the agent changed the app and
             // wants the user to see it. Does not wait, like notify.

@@ -620,6 +620,8 @@
   "panel.session.hideMessageBox": "Nachrichtenfeld ausblenden",
   "panel.session.largerText": "Größerer Text",
   "panel.session.messageAgent": "Nachricht an den Agent",
+  "panel.session.working": "Arbeitet…",
+  "panel.session.summaryEmpty": "Was der Agent gerade macht, steht hier.",
   "panel.session.sendTitle": "Senden (Ctrl+Enter)",
   "panel.session.smallerText": "Kleinerer Text",
   "panel.session.terminalInput": "Terminal-Eingabe",

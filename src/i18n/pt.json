@@ -635,6 +635,8 @@
   "panel.session.hideMessageBox": "Ocultar a caixa de mensagem",
   "panel.session.largerText": "Texto maior",
   "panel.session.messageAgent": "Enviar mensagem ao agente",
+  "panel.session.working": "Trabalhando…",
+  "panel.session.summaryEmpty": "O que o agente está fazendo aparece aqui.",
   "panel.session.sendTitle": "Enviar (Ctrl+Enter)",
   "panel.session.smallerText": "Texto menor",
   "panel.session.terminalInput": "Entrada do terminal",

@@ -4605,6 +4605,12 @@ async function run() {
         check('the agent can refresh the preview, and a finished turn refreshes it',
           /case 'preview': \{[^]*?refreshSessionPreview\(src\.session, path\)/.test(rendP)
           && /if \(event === 'turn-done' \|\| event === 'build-done'\) refreshSessionPreview\(src\.session\);/.test(rendP));
+        // With the terminal behind its tab, the message box says the agent is
+        // working and shows what it says it is doing (Shawn, Oct 2026).
+        check('the message box shows when the agent is working, and a panel beside it with what it is doing',
+          /session\.view\.classList\.toggle\('agent-busy', working\)/.test(rendP)
+          && /term\.onTitleChange\(/.test(rendP) && /case 'status': \{[^]*?setAgentSummary\(src\.session/.test(rendP)
+          && /a\.event === 'turn-done' && typeof a\.message === 'string'\) setAgentSummary/.test(rendP));
         check('an agent\'s question can be answered by typing, not only by its options',
           /const allowText = a\.allow_text === true \|\| options\.length === 0;/.test(rendP));
         // "Chat about element": the picker runs in a world of its own inside
