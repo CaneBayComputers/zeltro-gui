@@ -4542,6 +4542,28 @@ async function run() {
           [wslLogText, wslLastLine, wslPendingCr] = saved;
           return ok;
         }));
+      {
+        // Updates (Shawn, Oct 2026): checked at launch and every few hours,
+        // downloaded straight away, put in with one restart, never restarted
+        // for the person; a brew upgrade waits for Zeltro to quit.
+        const rendU = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
+        const mainU = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
+        check('a new Zeltro is found every few hours, downloaded by itself, and installed with one restart',
+          /setInterval\(\(\) => \{ if \(autoUpdateCheckEnabled\(\)\) void checkUpdatesInBackground\(\); \}, UPDATE_RECHECK_MS\)/.test(rendU)
+          && /appRow\?\.appState === 'available' && autoUpdateCheckEnabled\(\)\) void downloadAppUpdate\(true\)/.test(rendU)
+          && /data-testid="update-banner-restart"/.test(rendU)
+          && /macBrewPending = brew;/.test(mainU) && !/spawn\(brew, \['upgrade'/.test(mainU));
+        // app.relaunch() on Linux starts the new copy with "no new privileges"
+        // (Electron restarts through a helper that has it), so sudo could never
+        // run in it again: creating a project failed after an update (Oct 2026).
+        const linuxInstall = mainU.slice(mainU.indexOf('async function installLinuxUpdate'), mainU.indexOf('// Start a fresh Zeltro once this one has quit'));
+        check('after a Linux update Zeltro restarts itself, not through app.relaunch, so sudo still works in it',
+          /restartLinuxApp\(\);/.test(linuxInstall) && !/app\.relaunch\(/.test(linuxInstall)
+          && /spawn\('\/bin\/sh', \['-c', script, process\.execPath, \.\.\.process\.argv\.slice\(1\)\], \{ detached: true/.test(mainU));
+        check('a Linux update installs with sudo when it needs no password, and asks through pkexec only when it does',
+          /spawn\('sudo', \['-n', \.\.\.pkg\.install\(linuxUpdateFile\)\]/.test(mainU)
+          && /password is required\|[^\n]*\.test\(result\.stderr\)\) \{\s*result = await collect\(spawn\('pkexec'/.test(mainU));
+      }
       check('a distro WSL can\'t find is named as one',
         W.classifyInstallFailure('Error code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND') === 'wsl.error.distroNotFound');
       {

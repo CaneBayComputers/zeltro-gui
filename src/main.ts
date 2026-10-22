@@ -1516,16 +1516,34 @@ async function downloadLinuxUpdate(sender: Electron.WebContents): Promise<void> 
 async function installLinuxUpdate(): Promise<{ ok: boolean; error?: string }> {
   const pkg = linuxPackage();
   if (!pkg || !linuxUpdateFile) return { ok: false, error: t('sys.update.linuxUnsupported') };
-  const child = spawn('pkexec', pkg.install(linuxUpdateFile), { stdio: ['ignore', 'pipe', 'pipe'] });
-  const result = await collect(child);
+  // sudo first, without a prompt (-n): where it needs no password, nothing is
+  // asked. pkexec goes through polkit, which ignores sudo's NOPASSWD and asked
+  // for the password every time (Shawn, Oct 2026). It is the fallback only
+  // when sudo wants a password (or is missing), never after a real failure,
+  // which would just run the install twice.
+  let result = await collect(spawn('sudo', ['-n', ...pkg.install(linuxUpdateFile)], { stdio: ['ignore', 'pipe', 'pipe'] }));
+  if (result.code !== 0 && /password is required|a terminal is required|must have a tty|not in the sudoers|not allowed to execute|ENOENT|not found/i.test(result.stderr)) {
+    result = await collect(spawn('pkexec', pkg.install(linuxUpdateFile), { stdio: ['ignore', 'pipe', 'pipe'] }));
+  }
   if (result.code !== 0) {
     // 126/127: the password prompt was dismissed or pkexec is missing.
     return { ok: false, error: result.code === 126 ? t('sys.update.cancelled')
       : (result.stderr.trim().split('\n').pop() || t('sys.update.installFailed', { code: result.code })) };
   }
-  app.relaunch();
-  app.exit(0);
+  restartLinuxApp();
   return { ok: true };
+}
+
+// Start a fresh Zeltro once this one has quit. Not app.relaunch(): on Linux
+// Electron restarts through a helper with "no new privileges" set, the new
+// copy inherits it, and sudo and pkexec can then never run in it. After an
+// update, creating a project failed with "Could not authenticate for the hosts
+// file change" until Zeltro was started by hand (Shawn, Oct 2026). A copy
+// started from this process has this process's privileges.
+function restartLinuxApp(): void {
+  const script = `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.2; done; exec "$0" "$@"`;
+  spawn('/bin/sh', ['-c', script, process.execPath, ...process.argv.slice(1)], { detached: true, stdio: 'ignore' }).unref();
+  app.exit(0);
 }
 
 // --- macOS ---------------------------------------------------------------------------
@@ -1541,6 +1559,8 @@ async function installLinuxUpdate(): Promise<{ ok: boolean; error?: string }> {
 
 const MAC_CASK = 'canebaycomputers/zeltro/zeltro';
 let macUpdateBundle = '';
+// brew's path, when the update is a `brew upgrade` waiting for Zeltro to quit.
+let macBrewPending = '';
 
 function macBrew(): string | null {
   for (const p of ['/opt/homebrew/bin/brew', '/usr/local/bin/brew']) {
@@ -1562,12 +1582,11 @@ async function downloadMacUpdate(sender: Electron.WebContents): Promise<void> {
   const send = () => { if (!sender.isDestroyed()) sender.send('app-update-progress', appUpdate); };
   const brew = macBrew();
   if (brew && spawnSync(brew, ['list', '--cask', 'zeltro'], { stdio: 'ignore' }).status === 0) {
-    const child = spawn(brew, ['upgrade', '--cask', MAC_CASK], {
-      stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, HOMEBREW_NO_ENV_HINTS: '1' }
-    });
-    const result = await collect(child);
-    if (result.code !== 0) throw new Error(result.stderr.trim().split('\n').pop() || `brew exited ${result.code}`);
+    // brew replaces the bundle when it upgrades, so it runs once this Zeltro
+    // has quit (installMacUpdate), not now: updates download in the background
+    // since Oct 2026, and the running app must not be swapped out under it.
     macUpdateBundle = '';
+    macBrewPending = brew;
     appUpdate = { ...appUpdate, state: 'ready', percent: 100 };
     send();
     return;
@@ -1603,7 +1622,18 @@ function installMacUpdate(): { ok: boolean; error?: string } {
     app.exit(0);
     return { ok: true };
   }
-  // brew has already put the new version in place.
+  if (macBrewPending) {
+    // Upgraded once this process has gone, then opened again; if brew fails,
+    // the old version opens, which still works. Its output is kept for a look.
+    const target = macAppBundle();
+    const log = path.join(os.tmpdir(), 'zeltro-brew-upgrade.log');
+    const script = `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.2; done; `
+      + `HOMEBREW_NO_ENV_HINTS=1 ${JSON.stringify(macBrewPending)} upgrade --cask ${MAC_CASK} > ${JSON.stringify(log)} 2>&1; `
+      + `open ${JSON.stringify(target)}`;
+    spawn('/bin/sh', ['-c', script], { detached: true, stdio: 'ignore' }).unref();
+    app.exit(0);
+    return { ok: true };
+  }
   app.relaunch();
   app.exit(0);
   return { ok: true };
