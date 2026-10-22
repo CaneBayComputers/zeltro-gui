@@ -4595,11 +4595,13 @@ async function run() {
           && /prefs\.nodeIntegration = false/.test(mainP) && /prefs\.sandbox = true/.test(mainP)
           && /setWindowOpenHandler[\s\S]{0,160}action: 'deny'/.test(mainP));
         // Tabs since Oct 2026 (Shawn): App and Terminal, one at a time, the
-        // message box under both; a build opens on the terminal.
+        // message box under both; every session opens on the app, after the
+        // terminal has measured itself, and is never fitted while hidden.
         check('the preview and the terminal are tabs of the session, and folder projects get only the terminal',
           /view\.appendChild\(tabs\);\s*view\.appendChild\(preview\);\s*view\.appendChild\(viewport\);\s*view\.appendChild\(compose\);/.test(rendP)
           && /if \(isFolder\(project\)\) return null;/.test(rendP)
-          && /session\.key\.startsWith\('build-'\) \? 'terminal' : previewLayout\.tab/.test(rendP));
+          && /if \(!session\.view\.classList\.contains\('no-preview'\)\) setSessionTab\(session, 'preview'\);/.test(rendP)
+          && /sessionTab\(session\) !== 'terminal'\) return;/.test(rendP));
         check('the agent can refresh the preview, and a finished turn refreshes it',
           /case 'preview': \{[^]*?refreshSessionPreview\(src\.session, path\)/.test(rendP)
           && /if \(event === 'turn-done' \|\| event === 'build-done'\) refreshSessionPreview\(src\.session\);/.test(rendP));

@@ -231,7 +231,6 @@ document.addEventListener('DOMContentLoaded', (): void => {
     loadTerminalFontSize();
     loadUiZoom();
     loadComposeLayout();
-    loadPreviewLayout();
     hydrateIcons();
     // Once, on the container: rows are rebuilt on every poll.
     document.getElementById('projects-grid')?.addEventListener('click', onProjectListClick);
@@ -919,30 +918,17 @@ function wireComposeResize(bar: HTMLElement): void {
 }
 
 // The app preview and the terminal are tabs of a session (Shawn, Oct 2026),
-// with the message box under both. Each session keeps its own tab; a new one
-// opens on the tab chosen last, except a build, which opens on the terminal
-// so the agent can be seen getting started.
-const PREVIEW_KEY = 'zeltro-gui-preview';
+// with the message box under both. Every session opens on the app (Shawn:
+// "it should default show app tab"); a project with no app has only the
+// terminal. Each session then keeps whichever tab it was switched to.
 type SessionTab = 'preview' | 'terminal';
-const previewLayout: { tab: SessionTab } = { tab: 'terminal' };
-
-function loadPreviewLayout(): void {
-    try {
-        const saved = JSON.parse(localStorage.getItem(PREVIEW_KEY) || '{}');
-        if (saved.tab === 'preview' || saved.tab === 'terminal') previewLayout.tab = saved.tab;
-    } catch { /* defaults */ }
-}
-
-function savePreviewLayout(): void {
-    try { localStorage.setItem(PREVIEW_KEY, JSON.stringify(previewLayout)); } catch { /* not persisted */ }
-}
 
 function sessionTab(session: TerminalSession): SessionTab {
     // A project with no web side (a folder) has only the terminal.
     return session.view.classList.contains('no-preview') ? 'terminal' : (session.view.dataset.tab as SessionTab) || 'terminal';
 }
 
-function setSessionTab(session: TerminalSession, tab: SessionTab, remember = true): void {
+function setSessionTab(session: TerminalSession, tab: SessionTab): void {
     session.view.dataset.tab = tab;
     session.view.querySelectorAll<HTMLElement>('.session-tab').forEach((b) => {
         const on = b.dataset.tab === tab;
@@ -950,7 +936,6 @@ function setSessionTab(session: TerminalSession, tab: SessionTab, remember = tru
         b.setAttribute('aria-selected', String(on));
         if (on) b.classList.remove('attention');
     });
-    if (remember) { previewLayout.tab = tab; savePreviewLayout(); }
     if (tab === 'terminal') requestAnimationFrame(() => { fitTerminal(session); session.term.focus(); });
     else syncSessionPreview(session);
 }
@@ -6128,8 +6113,10 @@ async function loadProjectIdea(hostId: string, name: string, key: string): Promi
 // Tile terminals resize when a tile expands or the window changes, so the pty
 // has to be told the new size or its output wraps at the old width.
 function fitTerminal(session: TerminalSession): void {
-    // A hidden view measures as zero and would resize the pty to nothing.
-    if (!session.view.classList.contains('active')) return;
+    // A hidden view measures as zero and would resize the pty to nothing; so
+    // does the terminal while the App tab is showing. It is fitted again when
+    // its tab comes back (setSessionTab).
+    if (!session.view.classList.contains('active') || sessionTab(session) !== 'terminal') return;
     try {
         session.fit.fit();
         ipcRenderer.invoke('pty-resize', session.id, session.term.cols, session.term.rows);
@@ -6320,9 +6307,9 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     view.appendChild(preview);
     view.appendChild(viewport);
     view.appendChild(compose);
-    // A build opens on the terminal, so the agent can be seen starting; any
-    // other session on the tab chosen last.
-    const first: SessionTab = session.key.startsWith('build-') ? 'terminal' : previewLayout.tab;
+    // Built on the terminal so xterm can measure itself; openAgentTerminal
+    // turns to the app once the agent has started at that size.
+    const first: SessionTab = 'terminal';
     view.dataset.tab = first;
     tabs.querySelectorAll<HTMLElement>('.session-tab').forEach((b) => {
         b.classList.toggle('active', b.dataset.tab === first);
@@ -7203,6 +7190,9 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     const started = await ipcRenderer.invoke('pty-start-on', hostId,
         id, options.cwd, options.command, options.args, options.profileId || '',
         term.cols, term.rows);
+    // Every session opens on the app (Shawn, Oct 2026). Only now: a terminal
+    // opened hidden measures zero rows, and the agent would start with no size.
+    if (!session.view.classList.contains('no-preview')) setSessionTab(session, 'preview');
     if (started.ok) {
         const profile = aiProfiles.find((p) => p.id === options.profileId);
         track('ai_session_opened', {
