@@ -4555,7 +4555,7 @@ async function run() {
           && /macBrewPending = brew;/.test(mainU) && !/spawn\(brew, \['upgrade'/.test(mainU));
         check('a Linux update installs with sudo when it needs no password, and asks through pkexec only when it does',
           /spawn\('sudo', \['-n', \.\.\.pkg\.install\(linuxUpdateFile\)\]/.test(mainU)
-          && /password is required\|[^/]*\.test\(result\.stderr\)\) \{\s*result = await collect\(spawn\('pkexec'/.test(mainU));
+          && /password is required\|[^\n]*\.test\(result\.stderr\)\) \{\s*result = await collect\(spawn\('pkexec'/.test(mainU));
       }
       check('a distro WSL can\'t find is named as one',
         W.classifyInstallFailure('Error code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND') === 'wsl.error.distroNotFound');
