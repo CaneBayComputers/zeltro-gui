@@ -4373,6 +4373,13 @@ async function run() {
         w.destroy();
         return res;
       }, pathL.join(ROOTL, 'src/installer.html'));
+      {
+        const instSrc = require('fs').readFileSync(pathL.join(ROOTL, 'src/installer.ts'), 'utf8');
+        const instHtml = require('fs').readFileSync(pathL.join(ROOTL, 'src/installer.html'), 'utf8');
+        check('first-run setup shows the time going by and the latest output line, so a quiet minute is not a hang',
+          /id="progress-live"/.test(instHtml) && /const ticker = setInterval\(showLive, 1000\)/.test(instSrc)
+          && /clearInterval\(ticker\)/.test(instSrc));
+      }
       check('the first-run setup page leads with a language choice',
         setupPage.visible && setupPage.options === i18nMod.LANGUAGES.length && setupPage.value === 'de' && setupPage.lang === 'de',
         JSON.stringify(setupPage));
@@ -4565,9 +4572,17 @@ async function run() {
           /webviewTag: true/.test(mainP) && /will-attach-webview/.test(mainP) && /delete prefs\.preload/.test(mainP)
           && /prefs\.nodeIntegration = false/.test(mainP) && /prefs\.sandbox = true/.test(mainP)
           && /setWindowOpenHandler[\s\S]{0,160}action: 'deny'/.test(mainP));
-        check('the preview sits above the terminal with a draggable bar between them, and folder projects get none',
-          /view\.appendChild\(preview\);\s*view\.appendChild\(splitter\);\s*view\.appendChild\(viewport\);/.test(rendP)
-          && /if \(isFolder\(project\)\) return null;/.test(rendP) && /wirePreviewSplitter\(splitter, view\)/.test(rendP));
+        // Tabs since Oct 2026 (Shawn): App and Terminal, one at a time, the
+        // message box under both; a build opens on the terminal.
+        check('the preview and the terminal are tabs of the session, and folder projects get only the terminal',
+          /view\.appendChild\(tabs\);\s*view\.appendChild\(preview\);\s*view\.appendChild\(viewport\);\s*view\.appendChild\(compose\);/.test(rendP)
+          && /if \(isFolder\(project\)\) return null;/.test(rendP)
+          && /session\.key\.startsWith\('build-'\) \? 'terminal' : previewLayout\.tab/.test(rendP));
+        check('the agent can refresh the preview, and a finished turn refreshes it',
+          /case 'preview': \{[^]*?refreshSessionPreview\(src\.session, path\)/.test(rendP)
+          && /if \(event === 'turn-done' \|\| event === 'build-done'\) refreshSessionPreview\(src\.session\);/.test(rendP));
+        check('an agent\'s question can be answered by typing, not only by its options',
+          /const allowText = a\.allow_text === true \|\| options\.length === 0;/.test(rendP));
         // "Chat about element": the picker runs in a world of its own inside
         // the page, only in a preview this window owns, and freezes the page.
         const P = require(pathW.join(R, 'dist/element-picker.js'));

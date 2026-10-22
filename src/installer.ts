@@ -570,10 +570,24 @@ async function runZeltroConfig(): Promise<void> {
             updateProgress(20, tr('setup.progress.configuringAndStarting'));
             const log = document.getElementById('installation-log') as HTMLElement | null;
             if (log) { log.textContent = ''; log.style.display = 'block'; }
+            // A minute can pass with the progress text unchanged (Shawn, Oct
+            // 2026: "just looks like it hangs"), so show the time going by and
+            // the latest line of output under it.
+            const live = document.getElementById('progress-live');
+            const started = Date.now();
+            let lastLine = '';
+            const showLive = () => {
+                const secs = Math.floor((Date.now() - started) / 1000);
+                if (live) live.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}${lastLine ? ` · ${lastLine}` : ''}`;
+            };
+            const ticker = setInterval(showLive, 1000);
+            showLive();
             const onData = (_event: any, payload: { hostId: string; text: string }) => {
                 if (payload.hostId !== 'local' || !log) return;
                 log.textContent += payload.text.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
                 log.scrollTop = log.scrollHeight;
+                const lines = payload.text.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').split(/\r?\n|\r/).map((l) => l.trim()).filter(Boolean);
+                if (lines.length) { lastLine = lines[lines.length - 1]!.slice(0, 120); showLive(); }
             };
             ipcRenderer.on('host-setup-data', onData);
             
@@ -604,6 +618,8 @@ async function runZeltroConfig(): Promise<void> {
                 result = await ipcRenderer.invoke('host-setup', 'local', { password, projectsDir });
             } finally {
                 clearInterval(progressInterval);
+                clearInterval(ticker);
+                if (live) live.textContent = '';
                 ipcRenderer.removeListener('host-setup-data', onData);
                 if (passwordInput) passwordInput.value = '';
             }

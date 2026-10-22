@@ -207,6 +207,19 @@
     text-align: center;
 }
 
+/* How long it has been going and the latest output line: proof that a quiet
+   minute (images downloading, services starting) is still work. */
+.progress-live {
+    margin-top: 0.35rem;
+    font-size: 0.8rem;
+    color: var(--text-muted, var(--text-secondary));
+    text-align: center;
+    font-family: var(--font-mono, monospace);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 /* The installer's own output while Docker and the CLI go in. */
 .installation-log {
     margin: 1rem 0;
