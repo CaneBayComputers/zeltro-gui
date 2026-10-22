@@ -258,6 +258,9 @@ document.addEventListener('DOMContentLoaded', (): void => {
         // dashboard for a check nobody has asked for yet. The badge appears when
         // it lands.
         if (autoUpdateCheckEnabled()) checkUpdatesInBackground();
+        // And again every few hours: Zeltro is often left open for days, and
+        // a release made meanwhile would otherwise wait for the next launch.
+        setInterval(() => { if (autoUpdateCheckEnabled()) void checkUpdatesInBackground(); }, UPDATE_RECHECK_MS);
 
         // Not awaited: the model is cached so this is quick, but the dashboard
         // has no reason to wait on it either way.
@@ -9029,6 +9032,7 @@ function toggleDropdown(): void {
 // --- Updates ---------------------------------------------------------------
 
 let updateStatus: any[] = [];
+const UPDATE_RECHECK_MS = 4 * 60 * 60 * 1000;
 
 // Checked at startup by default. Off is a deliberate choice someone makes, so
 // the absence of the setting means on rather than off.
@@ -9067,7 +9071,21 @@ function renderUpdateBanner(): void {
     const bar = document.getElementById('update-banner');
     if (!bar) return;
 
-    const behind = updateStatus.filter((r) => r.behind > 0);
+    // A new Zeltro, downloaded in the background: one click to restart into
+    // it. Never restarted for the person, because that ends every session.
+    const appRow = updateStatus.find((r) => r.kind === 'app');
+    if (appRow?.appState === 'ready' && autoUpdateCheckEnabled()) {
+        bar.style.display = '';
+        bar.innerHTML = `
+            <span data-testid="update-ready-text">${escapeHtml(tr('flow.updates.readyBanner', { version: appRow.remote }))}</span>
+            <button class="btn btn-primary btn-small" data-testid="update-banner-restart"
+                    onclick="installAppUpdate()">${tr('flow.updates.restartToUpdate')}</button>
+            <button class="btn btn-secondary btn-small" data-testid="update-banner-dismiss"
+                    onclick="dismissUpdateBanner()">${tr('flow.updates.later')}</button>`;
+        return;
+    }
+    // While it downloads there is nothing to do about it yet.
+    const behind = updateStatus.filter((r) => r.behind > 0 && !(r.kind === 'app' && r.appState === 'downloading'));
     if (behind.length === 0 || !autoUpdateCheckEnabled()) {
         bar.style.display = 'none';
         return;
@@ -9091,6 +9109,10 @@ async function checkUpdatesInBackground(): Promise<void> {
     }
     await refreshHostCliStatus();
     renderUpdateBanner();
+    // A newer Zeltro is fetched straight away, so it is ready to go in with
+    // one restart (Shawn, Oct 2026: it should update itself).
+    const appRow = updateStatus.find((r) => r.kind === 'app');
+    if (appRow?.appState === 'available' && autoUpdateCheckEnabled()) void downloadAppUpdate(true);
     const behind = [...updateStatus.filter((r) => r.behind > 0),
         ...Object.values(hostCliStatus).filter((h) => h.kind === 'git' && h.behind > 0)];
     const badge = document.getElementById('update-badge');
@@ -9279,12 +9301,15 @@ function patchAppUpdate(patch: Record<string, unknown>): void {
     renderUpdateBanner();
 }
 
-async function downloadAppUpdate(): Promise<void> {
+// `background`: started by the check, not by a click. A failure then leaves
+// the usual "update available" banner to try by hand, rather than an error
+// out of nowhere.
+async function downloadAppUpdate(background = false): Promise<void> {
     patchAppUpdate({ appState: 'downloading', percent: 0 });
     const result = await ipcRenderer.invoke('download-app-update');
     if (!result?.ok) {
         patchAppUpdate({ appState: 'available' });
-        showError(tr('flow.updates.appDownloadFailed', { error: result?.error || '' }));
+        if (!background) showError(tr('flow.updates.appDownloadFailed', { error: result?.error || '' }));
     }
 }
 

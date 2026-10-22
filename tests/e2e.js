@@ -4542,6 +4542,18 @@ async function run() {
           [wslLogText, wslLastLine, wslPendingCr] = saved;
           return ok;
         }));
+      {
+        // Updates (Shawn, Oct 2026): checked at launch and every few hours,
+        // downloaded straight away, put in with one restart, never restarted
+        // for the person; a brew upgrade waits for Zeltro to quit.
+        const rendU = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
+        const mainU = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
+        check('a new Zeltro is found every few hours, downloaded by itself, and installed with one restart',
+          /setInterval\(\(\) => \{ if \(autoUpdateCheckEnabled\(\)\) void checkUpdatesInBackground\(\); \}, UPDATE_RECHECK_MS\)/.test(rendU)
+          && /appRow\?\.appState === 'available' && autoUpdateCheckEnabled\(\)\) void downloadAppUpdate\(true\)/.test(rendU)
+          && /data-testid="update-banner-restart"/.test(rendU)
+          && /macBrewPending = brew;/.test(mainU) && !/spawn\(brew, \['upgrade'/.test(mainU));
+      }
       check('a distro WSL can\'t find is named as one',
         W.classifyInstallFailure('Error code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND') === 'wsl.error.distroNotFound');
       {
