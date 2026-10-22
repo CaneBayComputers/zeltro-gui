@@ -4373,6 +4373,13 @@ async function run() {
         w.destroy();
         return res;
       }, pathL.join(ROOTL, 'src/installer.html'));
+      {
+        const instSrc = require('fs').readFileSync(pathL.join(ROOTL, 'src/installer.ts'), 'utf8');
+        const instHtml = require('fs').readFileSync(pathL.join(ROOTL, 'src/installer.html'), 'utf8');
+        check('first-run setup shows the time going by and the latest output line, so a quiet minute is not a hang',
+          /id="progress-live"/.test(instHtml) && /const ticker = setInterval\(showLive, 1000\)/.test(instSrc)
+          && /clearInterval\(ticker\)/.test(instSrc));
+      }
       check('the first-run setup page leads with a language choice',
         setupPage.visible && setupPage.options === i18nMod.LANGUAGES.length && setupPage.value === 'de' && setupPage.lang === 'de',
         JSON.stringify(setupPage));
