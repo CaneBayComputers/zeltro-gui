@@ -1516,8 +1516,15 @@ async function downloadLinuxUpdate(sender: Electron.WebContents): Promise<void> 
 async function installLinuxUpdate(): Promise<{ ok: boolean; error?: string }> {
   const pkg = linuxPackage();
   if (!pkg || !linuxUpdateFile) return { ok: false, error: t('sys.update.linuxUnsupported') };
-  const child = spawn('pkexec', pkg.install(linuxUpdateFile), { stdio: ['ignore', 'pipe', 'pipe'] });
-  const result = await collect(child);
+  // sudo first, without a prompt (-n): where it needs no password, nothing is
+  // asked. pkexec goes through polkit, which ignores sudo's NOPASSWD and asked
+  // for the password every time (Shawn, Oct 2026). It is the fallback only
+  // when sudo wants a password (or is missing), never after a real failure,
+  // which would just run the install twice.
+  let result = await collect(spawn('sudo', ['-n', ...pkg.install(linuxUpdateFile)], { stdio: ['ignore', 'pipe', 'pipe'] }));
+  if (result.code !== 0 && /password is required|a terminal is required|must have a tty|not in the sudoers|not allowed to execute|ENOENT|not found/i.test(result.stderr)) {
+    result = await collect(spawn('pkexec', pkg.install(linuxUpdateFile), { stdio: ['ignore', 'pipe', 'pipe'] }));
+  }
   if (result.code !== 0) {
     // 126/127: the password prompt was dismissed or pkexec is missing.
     return { ok: false, error: result.code === 126 ? t('sys.update.cancelled')
