@@ -915,102 +915,48 @@ function wireComposeResize(bar: HTMLElement): void {
     });
 }
 
-// The app preview above each terminal: shown or not, and how the height is
-// shared between it and the terminal. One layout for every session, like the
-// message box, and remembered.
+// The app preview and the terminal are tabs of a session (Shawn, Oct 2026),
+// with the message box under both. Each session keeps its own tab; a new one
+// opens on the tab chosen last, except a build, which opens on the terminal
+// so the agent can be seen getting started.
 const PREVIEW_KEY = 'zeltro-gui-preview';
-const PREVIEW_SHARE_MIN = 0.1;
-const PREVIEW_SHARE_MAX = 0.9;
-const PREVIEW_SHARE_DEFAULT = 0.5;
-
-const previewLayout = { shown: true, share: PREVIEW_SHARE_DEFAULT };
+type SessionTab = 'preview' | 'terminal';
+const previewLayout: { tab: SessionTab } = { tab: 'terminal' };
 
 function loadPreviewLayout(): void {
     try {
         const saved = JSON.parse(localStorage.getItem(PREVIEW_KEY) || '{}');
-        previewLayout.shown = saved.shown !== false;
-        const share = Number(saved.share);
-        if (share >= PREVIEW_SHARE_MIN && share <= PREVIEW_SHARE_MAX) previewLayout.share = share;
+        if (saved.tab === 'preview' || saved.tab === 'terminal') previewLayout.tab = saved.tab;
     } catch { /* defaults */ }
-    applyPreviewSize();
-    applyPreviewLayout();
 }
 
 function savePreviewLayout(): void {
     try { localStorage.setItem(PREVIEW_KEY, JSON.stringify(previewLayout)); } catch { /* not persisted */ }
 }
 
-// Flex-grow ratios on the root: the preview and the terminal split whatever the
-// bars and the message box leave, so a session opened later fits the same way.
-function applyPreviewSize(): void {
-    const root = document.documentElement;
-    root.style.setProperty('--preview-grow', String(previewLayout.share));
-    root.style.setProperty('--terminal-grow', String(1 - previewLayout.share));
-    requestAnimationFrame(() => {
-        const active = terminalSessions.get(activeTerminalId);
-        if (active) fitTerminal(active);
-    });
+function sessionTab(session: TerminalSession): SessionTab {
+    // A project with no web side (a folder) has only the terminal.
+    return session.view.classList.contains('no-preview') ? 'terminal' : (session.view.dataset.tab as SessionTab) || 'terminal';
 }
 
-function applyPreviewLayout(): void {
-    document.documentElement.classList.toggle('preview-hidden', !previewLayout.shown);
-    document.querySelectorAll<HTMLElement>('.preview-toggle').forEach((b) => {
-        b.setAttribute('aria-pressed', String(previewLayout.shown));
+function setSessionTab(session: TerminalSession, tab: SessionTab, remember = true): void {
+    session.view.dataset.tab = tab;
+    session.view.querySelectorAll<HTMLElement>('.session-tab').forEach((b) => {
+        const on = b.dataset.tab === tab;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', String(on));
+        if (on) b.classList.remove('attention');
     });
-    for (const session of terminalSessions.values()) syncSessionPreview(session);
-    applyPreviewSize();
+    if (remember) { previewLayout.tab = tab; savePreviewLayout(); }
+    if (tab === 'terminal') requestAnimationFrame(() => { fitTerminal(session); session.term.focus(); });
+    else syncSessionPreview(session);
 }
 
-function togglePreview(): void {
-    previewLayout.shown = !previewLayout.shown;
-    savePreviewLayout();
-    applyPreviewLayout();
-}
-
-function setPreviewShare(share: number): void {
-    previewLayout.share = Math.min(PREVIEW_SHARE_MAX, Math.max(PREVIEW_SHARE_MIN, share));
-    applyPreviewSize();
-}
-
-// The bar between the preview and the terminal: drag it, or arrow keys when it
-// has focus. A double-click splits the height evenly again.
-function wirePreviewSplitter(splitter: HTMLElement, view: HTMLElement): void {
-    splitter.addEventListener('pointerdown', (e: PointerEvent) => {
-        if (e.button !== 0) return;
-        e.preventDefault();
-        const preview = view.querySelector('.session-preview') as HTMLElement;
-        const viewport = view.querySelector('.session-viewport') as HTMLElement;
-        const top = preview.getBoundingClientRect().top;
-        const total = preview.offsetHeight + viewport.offsetHeight;
-        if (total <= 0) return;
-        splitter.setPointerCapture(e.pointerId);
-        // The page in the preview would otherwise take the pointer the moment
-        // the bar moves over it.
-        document.documentElement.classList.add('preview-resizing');
-
-        const move = (ev: PointerEvent) => setPreviewShare((ev.clientY - top) / total);
-        const end = (ev: PointerEvent) => {
-            splitter.releasePointerCapture(ev.pointerId);
-            splitter.removeEventListener('pointermove', move);
-            splitter.removeEventListener('pointerup', end);
-            splitter.removeEventListener('pointercancel', end);
-            document.documentElement.classList.remove('preview-resizing');
-            savePreviewLayout();
-        };
-        splitter.addEventListener('pointermove', move);
-        splitter.addEventListener('pointerup', end);
-        splitter.addEventListener('pointercancel', end);
-    });
-    splitter.addEventListener('dblclick', () => {
-        setPreviewShare(PREVIEW_SHARE_DEFAULT);
-        savePreviewLayout();
-    });
-    splitter.addEventListener('keydown', (e: KeyboardEvent) => {
-        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-        e.preventDefault();
-        setPreviewShare(previewLayout.share + (e.key === 'ArrowUp' ? -0.05 : 0.05));
-        savePreviewLayout();
-    });
+// Something happened on the tab not showing: the agent printed, or the app
+// was reloaded after a change. A dot says so until the tab is opened.
+function flagSessionTab(session: TerminalSession, tab: SessionTab): void {
+    if (sessionTab(session) === tab) return;
+    session.view.querySelector(`.session-tab[data-tab="${tab}"]`)?.classList.add('attention');
 }
 
 // Where a session's preview points: the address the project's own link opens.
@@ -1042,7 +988,7 @@ function syncSessionPreview(session: TerminalSession): void {
     const url = previewUrlFor(session.hostId, session.project);
     session.view.classList.toggle('no-preview', url === null);
     const page = session.view.querySelector('webview');
-    if (!previewLayout.shown || url === null) {
+    if (url === null) {
         page?.remove();
         return;
     }
@@ -1101,6 +1047,25 @@ function previewForward(project: string): void { previewPage(project)?.goForward
 
 // With no page up yet, Reload asks for fresh status: the project may have
 // been started since.
+// The agent changed the app: show the change. A page already open is reloaded
+// where it is (so a page deep in the app stays put); with none, the project's
+// own address is loaded, now that it may be running. `path` goes to a page of
+// the app instead, as `zeltro gui preview --path /admin` asks.
+function refreshSessionPreview(session: TerminalSession | undefined, path = ''): void {
+    if (!session || session.exited) return;
+    const page = session.view.querySelector('webview') as any;
+    const base = previewUrlFor(session.hostId, session.project);
+    if (path && base) {
+        showPreviewPage(session, `${base.replace(/\/$/, '')}/${path.replace(/^\//, '')}`);
+    } else if (page) {
+        previewMessage(session, '');
+        page.reload();
+    } else {
+        syncSessionPreview(session);
+    }
+    flagSessionTab(session, 'preview');
+}
+
 function previewReload(project: string): void {
     const session = sessionForProject(hostOf(project), project);
     if (!session) return;
@@ -2769,6 +2734,13 @@ function chooseProjectHost(hostId: string): void {
     const hostEl = document.getElementById('new-project-host');
     if (hostEl) hostEl.style.display = 'none';
     showProjectKindStep();
+}
+
+// From the kind choice to Create with AI, for someone who doesn't know which
+// kind of project they want (Shawn, Oct 2026).
+async function describeInstead(): Promise<void> {
+    closeModal();
+    await showCreateWithAI();
 }
 
 function showProjectKindStep(): void {
@@ -5670,7 +5642,25 @@ function setCreateStage(stage: 'idea' | 'thinking' | 'choose' | 'building'): voi
 
     if (classifyBtn) classifyBtn.style.display = stage === 'idea' ? '' : 'none';
     if (confirmBtn) confirmBtn.style.display = stage === 'choose' ? '' : 'none';
-    if (cancelBtn) cancelBtn.textContent = stage === 'building' ? tr('common.close') : tr('common.cancel');
+    if (cancelBtn) {
+        cancelBtn.textContent = stage === 'building' ? tr('common.close') : tr('common.cancel');
+        // Nothing to cancel or go back to while the project is being made:
+        // closing mid-way only looked like stopping it (Shawn, Oct 2026).
+        // createDone() brings it back when the run ends.
+        cancelBtn.style.display = stage === 'building' ? 'none' : '';
+    }
+    const starting = document.getElementById('create-starting');
+    const output = document.getElementById('create-output');
+    if (stage === 'building') {
+        if (starting) starting.style.display = 'none';
+        if (output) output.style.display = '';
+    }
+}
+
+/** The create run has ended (failed, or finished with nothing more to build): Close is offered again. */
+function createDone(): void {
+    const cancelBtn = document.getElementById('create-cancel-btn') as HTMLButtonElement | null;
+    if (cancelBtn) cancelBtn.style.display = '';
 }
 
 async function handleClassifyIdea(): Promise<void> {
@@ -5921,6 +5911,7 @@ async function handleCreateFromChoice(): Promise<void> {
             showError(tr('panel.createAi.createFailed', { code: result.code }),
                 { details: `zeltro ${args[0]} ${args[1] || ''}\n${stripAnsi(result.stdout || '')}\n${result.stderr || ''}`, redact: [sanitized] });
             if (title) title.textContent = tr('panel.createAi.createFailedTitle', { name: sanitized, code: result.code });
+            createDone();
             return;
         }
         track('project_created', { method: 'ai', [args[0] === 'install' ? 'app' : 'framework']: String(args[1] || '') });
@@ -5942,15 +5933,23 @@ async function handleCreateFromChoice(): Promise<void> {
         const needsBuild = !(candidate.kind === 'app' && customizationRequested === false);
 
         if (needsBuild) {
+            // The CLI's own closing words ("project created", its next steps)
+            // are for someone at a terminal; here they only sat on screen while
+            // the agent started. The output goes, and what happens next shows.
             if (title) title.textContent = tr('panel.createAi.buildingIdea', { name: sanitized });
-            openBuildTerminal(sanitized, idea, host, profileId);
+            const starting = document.getElementById('create-starting');
+            if (createOutput) createOutput.style.display = 'none';
+            if (starting) starting.style.display = '';
+            await openBuildTerminal(sanitized, idea, host, profileId);
         } else {
             if (title) title.textContent = tr('panel.createAi.installedTitle', { app: candidate.display, name: sanitized });
             showSuccess(tr('panel.createAi.installedToast', { app: candidate.display, name: sanitized }));
+            createDone();
         }
     } catch (error) {
         installInProgress = false;
         showError(tr('panel.createAi.createError', { error: (error as Error).message }));
+        createDone();
     }
 }
 
@@ -6192,8 +6191,6 @@ function buildSessionView(session: TerminalSession): HTMLElement {
         ${session.profileLabel ? `<span class="session-profile" data-testid="session-profile-${project}"
             title="${tr('panel.session.aiProfile')}" data-i18n-title="panel.session.aiProfile">${escapeHtml(session.profileLabel)}</span>` : ''}
         <span class="session-status">${escapeHtml(session.status)}</span>
-        <button class="icon-btn preview-toggle" data-testid="preview-toggle-${project}" aria-pressed="${previewLayout.shown}"
-                title="${tr('panel.preview.toggle')}" data-i18n-title="panel.preview.toggle" aria-label="${tr('panel.preview.toggle')}" data-i18n-aria-label="panel.preview.toggle">${icon('globe')}</button>
         <div class="font-size-control" title="${tr('panel.session.textSize')}" data-i18n-title="panel.session.textSize">
             <button class="icon-btn font-smaller" data-testid="font-smaller" aria-label="${tr('panel.session.smallerText')}" data-i18n-aria-label="panel.session.smallerText">A−</button>
             <span class="font-size-readout">${terminalFontSize}px</span>
@@ -6206,7 +6203,6 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     bar.querySelector('.font-smaller')!.addEventListener('click', () => nudgeTerminalFontSize(-1));
     bar.querySelector('.font-larger')!.addEventListener('click', () => nudgeTerminalFontSize(1));
     bar.querySelector('.session-close')!.addEventListener('click', () => killTerminal(session.id));
-    bar.querySelector('.preview-toggle')!.addEventListener('click', togglePreview);
 
     // The app itself, above the terminal: whatever the agent just changed,
     // without leaving Zeltro. The page goes in once the project has an address
@@ -6238,15 +6234,15 @@ function buildSessionView(session: TerminalSession): HTMLElement {
         previewGo(session.project, address.value);
     });
 
-    const splitter = document.createElement('div');
-    splitter.className = 'preview-splitter';
-    splitter.tabIndex = 0;
-    splitter.setAttribute('role', 'separator');
-    splitter.setAttribute('aria-orientation', 'horizontal');
-    splitter.dataset.testid = `preview-splitter-${session.project}`;
-    splitter.dataset.i18nTitle = 'panel.preview.resize';
-    splitter.title = tr('panel.preview.resize');
-    wirePreviewSplitter(splitter, view);
+    // App and Terminal, one showing at a time, under the session's bar.
+    const tabs = document.createElement('div');
+    tabs.className = 'session-tabs';
+    tabs.setAttribute('role', 'tablist');
+    tabs.innerHTML = `
+        <button class="session-tab" role="tab" data-tab="preview" data-testid="session-tab-preview-${project}">${icon('globe')}<span data-i18n="panel.session.tabApp">${tr('panel.session.tabApp')}</span><span class="tab-dot"></span></button>
+        <button class="session-tab" role="tab" data-tab="terminal" data-testid="session-tab-terminal-${project}">${icon('terminal')}<span data-i18n="panel.session.tabTerminal">${tr('panel.session.tabTerminal')}</span><span class="tab-dot"></span></button>`;
+    tabs.querySelectorAll<HTMLElement>('.session-tab').forEach((b) =>
+        b.addEventListener('click', () => setSessionTab(session, b.dataset.tab as SessionTab)));
 
     const viewport = document.createElement('div');
     viewport.className = 'session-viewport';
@@ -6317,10 +6313,18 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     });
 
     view.appendChild(bar);
+    view.appendChild(tabs);
     view.appendChild(preview);
-    view.appendChild(splitter);
     view.appendChild(viewport);
     view.appendChild(compose);
+    // A build opens on the terminal, so the agent can be seen starting; any
+    // other session on the tab chosen last.
+    const first: SessionTab = session.key.startsWith('build-') ? 'terminal' : previewLayout.tab;
+    view.dataset.tab = first;
+    tabs.querySelectorAll<HTMLElement>('.session-tab').forEach((b) => {
+        b.classList.toggle('active', b.dataset.tab === first);
+        b.setAttribute('aria-selected', String(b.dataset.tab === first));
+    });
     // Tagged above, so a language change relabels the parts that stay put.
     applyI18n(view);
     // A new view has to agree with the current dictation setting, not the markup.
@@ -7189,6 +7193,9 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     renderProjects();
     fitTerminal(session);
     term.focus();
+    // Until the agent draws its own screen (a few seconds over SSH or WSL),
+    // the terminal says what it is waiting for rather than sitting blank.
+    term.writeln(`\x1b[2m${tr('flow.session.startingAgent')}\x1b[0m`);
 
     const started = await ipcRenderer.invoke('pty-start-on', hostId,
         id, options.cwd, options.command, options.args, options.profileId || '',
@@ -7513,7 +7520,7 @@ async function openBuildTerminal(projectName: string, idea: string, host: string
 
 ipcRenderer.on('pty-data', (_event: any, payload: { sessionId: string; data: string }) => {
     const session = terminalSessions.get(payload.sessionId);
-    if (session) session.term.write(payload.data);
+    if (session) { session.term.write(payload.data); flagSessionTab(session, 'terminal'); }
     noteOutput(payload.sessionId);
 });
 
@@ -8968,7 +8975,6 @@ async function submitEditProject(): Promise<void> {
 (window as any).previewReload = previewReload;
 (window as any).previewOpenExternal = previewOpenExternal;
 (window as any).previewPick = previewPick;
-(window as any).togglePreview = togglePreview;
 (window as any).toggleDictation = toggleDictation;
 (window as any).attachFiles = attachFiles;
 (window as any).dismissTileNotice = dismissTileNotice;
@@ -9491,7 +9497,8 @@ interface GuiDialogSpec {
     project: string;
     text: string;
     reason?: string;
-    input?: { label: string };
+    /** A typed answer. Masked unless `plain`: a secret by default, free text for ask. */
+    input?: { label: string; plain?: boolean };
     buttons: Array<{ label: string; value: string; primary?: boolean }>;
 }
 
@@ -9519,7 +9526,16 @@ function guiDialog(spec: GuiDialogSpec, requestId = ''): Promise<{ value: string
         const input = document.getElementById('gui-dialog-input') as HTMLInputElement | null;
         if (group) group.style.display = spec.input ? '' : 'none';
         set('gui-dialog-input-label', spec.input?.label || '');
-        if (input) input.value = '';
+        if (input) {
+            input.value = '';
+            input.type = spec.input?.plain ? 'text' : 'password';
+            // Enter answers with what was typed, as the primary button would.
+            input.onkeydown = (e: KeyboardEvent) => {
+                if (e.key !== 'Enter' || !input.value.trim()) return;
+                const primary = spec.buttons.find((b) => b.primary);
+                if (primary) { e.preventDefault(); finish({ value: primary.value, input: input.value }); }
+            };
+        }
 
         let done = false;
         const finish = (answer: { value: string; input: string } | null | typeof WITHDRAWN) => {
@@ -9630,6 +9646,9 @@ function sessionOnScreen(session?: TerminalSession): boolean {
 }
 
 function handleGuiEvent(src: { session?: TerminalSession | undefined; project: string; key: string }, event: string): void {
+    // A finished turn has usually changed the app, so the preview shows it
+    // without anyone pressing reload (Shawn, Oct 2026). On screen or not.
+    if (event === 'turn-done' || event === 'build-done') refreshSessionPreview(src.session);
     if (sessionOnScreen(src.session)) return;
     if (event === 'turn-done') {
         if (notifyPref('turn')) markAttention(src.key, 'turn');
@@ -9674,17 +9693,25 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
         }
         case 'ask': {
             const options = (Array.isArray(a.options) ? a.options : []).map(String).filter(Boolean).slice(0, 6);
-            if (!a.question || options.length === 0) { await refuse('ask needs a question and at least one --option.'); return; }
+            // A typed answer as well as (or instead of) the options: what an
+            // agent's own question tool offers as "Other", here as a text box,
+            // so nobody has to answer in the terminal (Shawn, Oct 2026).
+            const allowText = a.allow_text === true || options.length === 0;
+            if (!a.question) { await refuse('ask needs a question.'); return; }
+            const TYPED = '\u0000typed';
             const choice = await guiDialog({
                 project: src.project, text: String(a.question),
+                ...(allowText ? { input: { label: options.length ? tr('flow.gui.askOther') : tr('flow.gui.askAnswer'), plain: true } } : {}),
                 buttons: [
                     { label: tr('common.dismiss'), value: '' },
-                    ...options.map((o: string) => ({ label: o, value: o, primary: o === a.default }))
+                    ...options.map((o: string) => ({ label: o, value: o, primary: !allowText && o === a.default })),
+                    ...(allowText ? [{ label: tr('common.send'), value: TYPED, primary: true }] : [])
                 ]
             }, req.id);
             if (choice && 'withdrawn' in choice) return;
-            await (choice && choice.value
-                ? guiReply(hostId, req.id, 'ok', { result: { answer: choice.value } })
+            const answer = !choice ? '' : choice.value === TYPED ? choice.input.trim() : choice.value;
+            await (answer
+                ? guiReply(hostId, req.id, 'ok', { result: { answer, typed: choice?.value === TYPED } })
                 : guiReply(hostId, req.id, 'declined'));
             return;
         }
@@ -9737,6 +9764,13 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
         case 'event':
             handleGuiEvent(src, String(a.event));
             return;
+        case 'preview': {
+            // `zeltro gui preview [--path /page]`: the agent changed the app and
+            // wants the user to see it. Does not wait, like notify.
+            const path = typeof a.path === 'string' && /^\/?[^\s]*$/.test(a.path) ? a.path : '';
+            refreshSessionPreview(src.session, path);
+            return;
+        }
         default:
             await refuse(`This Zeltro app does not support "${req.action}". Update the app, or do it another way.`);
     }

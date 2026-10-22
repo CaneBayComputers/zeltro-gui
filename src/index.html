@@ -139,6 +139,8 @@
                          style="display: none;"></div>
 
                     <div id="new-project-choice" class="kind-choice" data-testid="new-project-choice">
+                        <button type="button" class="btn btn-create kind-describe" onclick="describeInstead()"
+                                data-testid="kind-describe" data-i18n="panel.newProject.describe">✨ Not sure? Describe what you want</button>
                         <button type="button" class="kind-option" onclick="chooseProjectKind('framework')"
                                 data-testid="kind-framework">
                             <span class="kind-icon">🧱</span>
@@ -988,6 +990,10 @@
                             <button class="btn btn-primary btn-small" onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
                         </div>
                         <pre id="create-output" class="install-output" data-testid="create-output"></pre>
+                        <div id="create-starting" class="thinking-block" data-testid="create-starting" style="display: none;">
+                            <div class="loading-spinner"></div>
+                            <p data-i18n="panel.createAi.startingAgent">Starting the AI agent to build your idea…</p>
+                        </div>
                     </div>
                 </div>
                 <div class="form-actions">

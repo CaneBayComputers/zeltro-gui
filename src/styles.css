@@ -3078,24 +3078,54 @@ body { overflow: hidden; }
     inset: 6px 4px 4px 8px;
 }
 
-/* The app preview above the terminal, and the bar between them. The two split
-   whatever height the other bars leave, in the ratio the bar was dragged to. */
+/* The app preview and the terminal are tabs: whichever is chosen takes the
+   height the bars and the message box leave. */
 .session-preview {
-    flex: var(--preview-grow, 0.5) 1 0;
-    min-height: 90px;
+    flex: 1 1 auto;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     background: var(--bg-secondary);
 }
-.session-view .session-viewport { flex: var(--terminal-grow, 0.5) 1 0; min-height: 80px; }
-.preview-hidden .session-view .session-viewport,
-.session-view.no-preview .session-viewport { flex: 1 1 auto; }
-.preview-hidden .session-preview,
-.preview-hidden .preview-splitter,
+.session-view[data-tab="terminal"] .session-preview,
 .session-view.no-preview .session-preview,
-.session-view.no-preview .preview-splitter,
-.session-view.no-preview .preview-toggle { display: none; }
-.preview-toggle[aria-pressed="true"] { color: var(--neon-cyan); }
+.session-view.no-preview .session-tabs { display: none; }
+.session-view[data-tab="preview"]:not(.no-preview) .session-viewport { display: none; }
+
+.session-tabs {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 0.25rem;
+    padding: 0.3rem 0.6rem 0;
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--border-subtle);
+}
+.session-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.35rem 0.85rem;
+    border: 1px solid transparent;
+    border-bottom: none;
+    border-radius: 8px 8px 0 0;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 0.82rem;
+    cursor: pointer;
+    position: relative;
+    top: 1px;
+}
+.session-tab .icon { width: 15px; height: 15px; }
+.session-tab:hover { color: var(--text-primary); }
+.session-tab.active {
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    border-color: var(--border-subtle);
+}
+/* Something happened on the tab not showing. */
+.session-tab .tab-dot { display: none; width: 7px; height: 7px; border-radius: 50%; background: var(--neon-cyan); }
+.session-tab.attention:not(.active) .tab-dot { display: inline-block; }
 .preview-pick { display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; }
 .preview-pick .icon { width: 15px; height: 15px; }
 .preview-pick[aria-pressed="true"] { color: var(--bg-primary); background: var(--neon-cyan); border-color: var(--neon-cyan); }
@@ -3145,21 +3175,6 @@ body { overflow: hidden; }
 }
 .preview-message.shown { display: flex; }
 
-.preview-splitter {
-    flex: 0 0 7px;
-    cursor: ns-resize;
-    touch-action: none;
-    background: radial-gradient(circle, var(--border-accent) 1.2px, transparent 1.4px) center / 8px 4px repeat-x,
-        var(--bg-secondary);
-    background-size: 8px 4px, auto;
-    border-top: 1px solid var(--border-subtle);
-    border-bottom: 1px solid var(--border-subtle);
-    opacity: 0.85;
-}
-.preview-splitter:hover, .preview-splitter:focus-visible { opacity: 1; outline: none; border-color: var(--neon-cyan); }
-/* Mid-drag, the page under the pointer must not take it. */
-.preview-resizing, .preview-resizing * { cursor: ns-resize !important; user-select: none !important; }
-.preview-resizing webview { pointer-events: none; }
 
 .session-view .tile-compose { flex: 0 0 auto; }
 .session-view .tile-compose-input { resize: none; }
@@ -3561,6 +3576,9 @@ body { overflow: hidden; }
 
 /* Four ways to start a project: two by two, not three and an orphan. */
 #new-project-choice { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* Above the four kinds, across both columns: for someone who doesn't know
+   which kind they want, describing it is the way in. */
+#new-project-choice .kind-describe { grid-column: 1 / -1; justify-self: stretch; }
 @media (max-width: 640px) { #new-project-choice { grid-template-columns: 1fr; } }
 
 /* In-app folder picker (folder-picker.ts) */
