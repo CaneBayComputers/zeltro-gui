@@ -4770,6 +4770,26 @@ async function run() {
       const clean = TEL.scrub(dirty, { home: '/home/shawn', user: 'shawn' });
       check('error text is scrubbed of paths, users, hosts, IPs, emails and keys',
         !/shawn|acme-corp|build-server|192\.168|jane@|Jane|ghp_a|AAAA/.test(clean), clean);
+      check('WSL error codes survive scrubbing: they are the useful part',
+        TEL.scrub('Error code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND') === 'Error code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND'
+        && TEL.scrub('Wsl/Service/CreateInstance/CreateVm/HCS/HCS_E_HYPERV_NOT_INSTALLED').endsWith('HCS_E_HYPERV_NOT_INSTALLED'));
+      {
+        // Shown errors and failed setups go too (Shawn, Oct 2026: be liberal),
+        // with the output the person saw, minus what only that report knows.
+        const env = TEL.errorEnvelope({ type: 'WslSetupFailed', message: 'distro: x', process: 'main', handled: true,
+          details: 'Installing as Jane Doe for my-secret-app\nError code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND' },
+          { installId: 'i', release: '1', platform: 'win32', arch: 'x64', osVersion: '10', language: 'en' },
+          { redact: ['Jane Doe', 'my-secret-app'] });
+        const ev = JSON.parse(env.split('\n')[2]);
+        check('a handled report is marked handled and carries its scrubbed output',
+          ev.exception.values[0].mechanism.handled === true && ev.tags.handled === 'true'
+          && /WSL_E_DISTRO_NOT_FOUND/.test(ev.extra.details) && !/Jane|my-secret/.test(ev.extra.details), ev.extra?.details);
+        const mainR = require('fs').readFileSync(pathT.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
+        const rendR = require('fs').readFileSync(pathT.join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
+        check('every shown error and warning is reported, and a failed Windows setup with its log',
+          /if \(type === 'error' \|\| type === 'warning'\) reportShown\(/.test(rendR)
+          && /type: 'WslSetupFailed'[^]*?details: `\$\{message\}\\n\\n\$\{setupLog\}`/.test(mainR));
+      }
       {
         const SVC = require(pathT.join(require('./helpers').ROOT, 'dist/services.js'));
         const tmp = require('fs').mkdtempSync(pathT.join(require('os').tmpdir(), 'zeltro-svc-'));

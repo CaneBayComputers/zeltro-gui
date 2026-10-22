@@ -4823,14 +4823,14 @@ const scrubOpts = () => ({ home: os.homedir(), user: os.userInfo().username });
 // every ten seconds.
 const reportedErrors = new Set<string>();
 
-async function reportError(err: ErrorInfo): Promise<void> {
+async function reportError(err: ErrorInfo, redact: string[] = []): Promise<void> {
   if (!termsAccepted()) return;
   const dsn = parseDsn(services().errorsDsn);
   if (!dsn) return;
   const key = `${err.process}:${err.type}:${String(err.message).slice(0, 200)}`;
   if (reportedErrors.has(key) || reportedErrors.size > 200) return;
   reportedErrors.add(key);
-  await postJson(dsn.endpoint, errorEnvelope(err, reportContext(), scrubOpts()), {
+  await postJson(dsn.endpoint, errorEnvelope(err, reportContext(), { ...scrubOpts(), redact }), {
     'Content-Type': 'application/x-sentry-envelope',
     'X-Sentry-Auth': `Sentry sentry_version=7, sentry_key=${dsn.key}, sentry_client=zeltro-gui/${appVersion()}`
   });
@@ -4861,9 +4861,12 @@ process.on('unhandledRejection', (reason: any) => {
     stack: reason?.stack, process: 'main' });
 });
 
-ipcMain.on('telemetry-error', (_event, err: Partial<ErrorInfo>) => {
+ipcMain.on('telemetry-error', (_event, err: Partial<ErrorInfo> & { redact?: unknown }) => {
+  const redact = Array.isArray(err?.redact) ? err.redact.filter((r): r is string => typeof r === 'string').slice(0, 20) : [];
   void reportError({ type: String(err?.type || 'Error'), message: String(err?.message || ''),
-    stack: typeof err?.stack === 'string' ? err.stack : undefined, process: 'renderer' });
+    stack: typeof err?.stack === 'string' ? err.stack : undefined, process: 'renderer',
+    handled: err?.handled === true, level: err?.level === 'warning' ? 'warning' : 'error',
+    details: typeof err?.details === 'string' ? err.details.slice(-20000) : undefined }, redact);
 });
 
 ipcMain.on('telemetry-event', (_event, name: string, data: Record<string, unknown>) => {
@@ -5240,7 +5243,11 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   if (readUiSettings().wslAfterFirmware) writeUiSettings({ wslAfterFirmware: false });
 
   const emit = (payload: any) => { if (!sender.isDestroyed()) sender.send('wsl-setup-event', payload); };
-  const log = (text: string) => { const clean = stripAnsi(text); if (clean) emit({ type: 'log', text: clean }); };
+  let setupLog = '';
+  const log = (text: string) => {
+    const clean = stripAnsi(text);
+    if (clean) { setupLog = (setupLog + clean).slice(-20000); emit({ type: 'log', text: clean }); }
+  };
   const step = (id: WslStep, status: 'running' | 'done' | 'skipped' | 'warning' | 'failed', detail = '') =>
     emit({ type: 'step', step: id, status, detail });
   // `reason` is a short code for why, for the usage report (see wslReason):
@@ -5248,6 +5255,10 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   const fail = (id: WslStep, message: string, reason = 'unknown') => {
     emit({ type: 'step', step: id, status: 'failed', detail: message, reason: wslReason(reason) });
     debugLog('WSL setup failed', { step: id, message, reason });
+    // With the Details output, which says why: the usage event alone made a
+    // real user's failure a guessing game (Oct 2026).
+    void reportError({ type: 'WslSetupFailed', message: `${id}: ${wslReason(reason)}`, process: 'main', handled: true,
+      details: `${message}\n\n${setupLog}` }, [gitName, gitEmail, user]);
     return { ok: false, error: message };
   };
   // What WSL or Windows printed, when it names an error: "Wsl/InstallDistro/

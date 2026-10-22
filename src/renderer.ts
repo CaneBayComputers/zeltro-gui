@@ -3015,9 +3015,22 @@ function showSuccess(message: string): void {
     currentNotification = showNotification(message, 'success', 5000);
 }
 
-function showError(message: string): void {
+function showError(message: string, report: ShownReport = {}): void {
     hideNotification();
-    currentNotification = showNotification(message, 'error', 8000);
+    currentNotification = showNotification(message, 'error', 8000, report);
+}
+
+// Every error and warning the app shows goes to Bugsink as a handled report
+// (Shawn, 2026-10-22: be liberal), with the output the person saw when there is
+// one. Main scrubs it; `redact` names what only this report knows, such as the
+// project name.
+interface ShownReport { details?: string; redact?: string[] }
+function reportShown(message: string, level: 'error' | 'warning', report: ShownReport = {}): void {
+    const text = String(message).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    try {
+        ipcRenderer.send('telemetry-error', { type: level === 'warning' ? 'ShownWarning' : 'ShownError', message: text,
+            stack: new Error().stack, handled: true, level, details: report.details, redact: report.redact });
+    } catch { /* app closing */ }
 }
 
 function hideNotification(): void {
@@ -3027,8 +3040,9 @@ function hideNotification(): void {
     }
 }
 
-function showNotification(message: string, type: 'success' | 'error' | 'warning' | 'info' | 'loading' = 'info', duration: number = 5000): HTMLElement {
+function showNotification(message: string, type: 'success' | 'error' | 'warning' | 'info' | 'loading' = 'info', duration: number = 5000, report: ShownReport = {}): HTMLElement {
     hideNotification();
+    if (type === 'error' || type === 'warning') reportShown(message, type, report);
 
     const notification: HTMLElement = document.createElement('div');
     notification.className = `notification notification-${type}`;
@@ -5839,7 +5853,8 @@ async function handleCreateFromChoice(): Promise<void> {
         reconcileStreamOutput('create-output', { ...result, stdout: stripAnsi(result.stdout || '') });
 
         if (result.code !== 0) {
-            showError(tr('panel.createAi.createFailed', { code: result.code }));
+            showError(tr('panel.createAi.createFailed', { code: result.code }),
+                { details: `zeltro ${args[0]} ${args[1] || ''}\n${stripAnsi(result.stdout || '')}\n${result.stderr || ''}`, redact: [sanitized] });
             if (title) title.textContent = tr('panel.createAi.createFailedTitle', { name: sanitized, code: result.code });
             return;
         }
@@ -7828,7 +7843,8 @@ async function handleInstallApp(): Promise<void> {
                 }
             }
         } else {
-            showError(tr('flow.install.failed', { code: result.code }));
+            showError(tr('flow.install.failed', { code: result.code }),
+                { details: `zeltro install ${app.slug}\n${stripAnsi(result.stdout || '')}\n${result.stderr || ''}`, redact: [projectName] });
             if (title) title.textContent = tr('flow.install.failedTitle', { app: app.display, code: result.code });
         }
 
