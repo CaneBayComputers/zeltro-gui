@@ -3078,6 +3078,89 @@ body { overflow: hidden; }
     inset: 6px 4px 4px 8px;
 }
 
+/* The app preview above the terminal, and the bar between them. The two split
+   whatever height the other bars leave, in the ratio the bar was dragged to. */
+.session-preview {
+    flex: var(--preview-grow, 0.5) 1 0;
+    min-height: 90px;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-secondary);
+}
+.session-view .session-viewport { flex: var(--terminal-grow, 0.5) 1 0; min-height: 80px; }
+.preview-hidden .session-view .session-viewport,
+.session-view.no-preview .session-viewport { flex: 1 1 auto; }
+.preview-hidden .session-preview,
+.preview-hidden .preview-splitter,
+.session-view.no-preview .session-preview,
+.session-view.no-preview .preview-splitter,
+.session-view.no-preview .preview-toggle { display: none; }
+.preview-toggle[aria-pressed="true"] { color: var(--neon-cyan); }
+.preview-pick { display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; }
+.preview-pick .icon { width: 15px; height: 15px; }
+.preview-pick[aria-pressed="true"] { color: var(--bg-primary); background: var(--neon-cyan); border-color: var(--neon-cyan); }
+
+.preview-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.25rem 0.5rem;
+    border-bottom: 1px solid var(--border-subtle);
+}
+.preview-bar .icon-btn { width: 28px; height: 26px; }
+.preview-bar .icon-btn:disabled { opacity: 0.35; cursor: default; }
+.preview-loading .preview-reload .icon { animation: preview-spin 0.9s linear infinite; }
+@keyframes preview-spin { to { transform: rotate(360deg); } }
+.preview-address {
+    flex: 1 1 auto;
+    min-width: 0;
+    font: 0.76rem 'JetBrains Mono', ui-monospace, monospace;
+    color: var(--text-primary);
+    background: var(--card-bg);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 0.2rem 0.5rem;
+}
+.preview-address:focus { outline: none; border-color: var(--neon-cyan); }
+.preview-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+    background: #fff;
+}
+.preview-page { position: absolute; inset: 0; display: flex; }
+.preview-message {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem 2rem;
+    text-align: center;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    background: var(--bg-primary);
+}
+.preview-message.shown { display: flex; }
+
+.preview-splitter {
+    flex: 0 0 7px;
+    cursor: ns-resize;
+    touch-action: none;
+    background: radial-gradient(circle, var(--border-accent) 1.2px, transparent 1.4px) center / 8px 4px repeat-x,
+        var(--bg-secondary);
+    background-size: 8px 4px, auto;
+    border-top: 1px solid var(--border-subtle);
+    border-bottom: 1px solid var(--border-subtle);
+    opacity: 0.85;
+}
+.preview-splitter:hover, .preview-splitter:focus-visible { opacity: 1; outline: none; border-color: var(--neon-cyan); }
+/* Mid-drag, the page under the pointer must not take it. */
+.preview-resizing, .preview-resizing * { cursor: ns-resize !important; user-select: none !important; }
+.preview-resizing webview { pointer-events: none; }
+
 .session-view .tile-compose { flex: 0 0 auto; }
 .session-view .tile-compose-input { resize: none; }
 .tile-compose-actions { align-items: center; }
@@ -3285,6 +3368,17 @@ body { overflow: hidden; }
     border-color: #10b981;
     background: rgba(16, 185, 129, 0.08);
 }
+/* Virtualization off in the firmware: how to turn it on. */
+.wsl-bios {
+    margin-top: 0.8rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+}
+.wsl-bios h4 { margin: 0 0 0.4rem; }
+.wsl-bios p { margin: 0.5rem 0; }
+.wsl-bios-keys { margin: 0.3rem 0 0; padding-left: 1.2rem; }
+.wsl-bios-keys li { padding: 0.1rem 0; }
 .wsl-log { margin-top: 0.8rem; }
 .wsl-log summary { cursor: pointer; color: var(--text-muted); font-size: 0.85rem; }
 .wsl-log .install-output { margin-top: 0.5rem; max-height: 30vh; }

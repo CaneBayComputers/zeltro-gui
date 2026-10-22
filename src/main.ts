@@ -5,6 +5,7 @@ import { loadServices, Services } from './services';
 import {
   looksLikeKey, normaliseKey, verifyAnswer, licenseState, dueForCheck, SignedAnswer, LicenseState
 } from './license';
+import { pickerScript, cancelPickScript, clearMarkScript, PickerLabels, PickedElement } from './element-picker';
 import { scrub, errorEnvelope, parseDsn, usageEvent, ErrorInfo, ReportContext } from './telemetry';
 import {
   WSL_HOST_ID, DEFAULT_DISTRO, CLI_INSTALLER_URL, WslHostRecord, WslFiles, WslStreamDecoder,
@@ -12,7 +13,7 @@ import {
   assessBuild, assessVirtualization, classifyInstallFailure, uacDeclined, wslReason, wslFiles, readWslHost,
   writeWslHost, readSetupState, writeSetupState, rebootedSince
 } from './wsl';
-import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage, webContents } from 'electron';
 import * as path from 'path';
 import { spawn, spawnSync, ChildProcess, execSync } from 'child_process';
 import * as fs from 'fs';
@@ -85,6 +86,9 @@ function createWindow(): void {
     webPreferences: {
       nodeIntegration: true,
       contextIsolation: false,
+      // The app preview above each session's terminal (renderer.ts). Locked
+      // down by the will-attach-webview handler below.
+      webviewTag: true,
       additionalArguments: process.argv.includes('--dev') ? ['--debug-mode'] : []
     },
     icon: path.join(__dirname, '../assets/icon.png'),
@@ -672,6 +676,9 @@ interface UiSettings {
   /** Keep this computer's own Zeltro CLI updated at startup. Unset: on for the
    *  installed app, off when running from source (a dev checkout). */
   autoUpdateLocalCli?: boolean;
+  /** Restarted into the firmware settings to turn on virtualization; WSL setup
+   *  checks again by itself on the next launch. */
+  wslAfterFirmware?: boolean;
 }
 
 function uiSettingsPath(): string {
@@ -2352,6 +2359,70 @@ function checkZeltroStatus(): ZeltroStatus {
 
 // The language has to be known before the menu is built or a page paints.
 app.whenReady().then(() => { applyStoredLanguage(); createWindow(); });
+
+// The app preview is someone's project, i.e. any web page: it gets no Node, no
+// preload and a sandbox, whatever the markup asked for, and only http(s). Links
+// that open a new window go to the real browser instead of a bare Electron one.
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('will-attach-webview', (attach, prefs, params) => {
+    delete prefs.preload;
+    prefs.nodeIntegration = false;
+    prefs.nodeIntegrationInSubFrames = false;
+    prefs.contextIsolation = true;
+    prefs.sandbox = true;
+    if (params.src && !/^https?:\/\//i.test(params.src)) attach.preventDefault();
+  });
+  if (contents.getType() === 'webview') {
+    contents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+      return { action: 'deny' };
+    });
+  }
+});
+
+// "Chat about element" in the app preview (element-picker.ts). The script runs in a
+// world of its own inside the page, so the page can't see it or answer for it,
+// and only in a preview this window owns. A page that navigates away or goes
+// mid-pick ends the pick with nothing, rather than leaving the button stuck.
+const PICKER_WORLD = 1001;
+
+function previewGuest(event: IpcMainInvokeEvent, contentsId: number): Electron.WebContents | null {
+  const guest = webContents.fromId(contentsId);
+  return guest && guest.getType() === 'webview' && guest.hostWebContents === event.sender ? guest : null;
+}
+
+ipcMain.handle('preview-pick', async (event: IpcMainInvokeEvent, contentsId: number, labels: PickerLabels) => {
+  const guest = previewGuest(event, contentsId);
+  if (!guest) return null;
+  return new Promise<PickedElement | null>((resolve) => {
+    const done = (value: PickedElement | null) => {
+      guest.off('destroyed', gone);
+      guest.off('did-start-navigation', navigated);
+      resolve(value);
+    };
+    const gone = () => done(null);
+    // Electron 28 passes a details object first and the old positional
+    // arguments after it.
+    const navigated = (details: any, _url?: string, inPlace?: boolean, mainFrame?: boolean) => {
+      if ((details?.isMainFrame ?? mainFrame) && !(details?.isSameDocument ?? inPlace)) done(null);
+    };
+    guest.once('destroyed', gone);
+    guest.on('did-start-navigation', navigated);
+    guest.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [{ code: pickerScript(labels) }], true)
+      .then((value) => done(value || null), () => done(null));
+  });
+});
+
+ipcMain.handle('preview-pick-cancel', async (event: IpcMainInvokeEvent, contentsId: number) => {
+  const guest = previewGuest(event, contentsId);
+  if (guest) await guest.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [{ code: cancelPickScript }]).catch(() => null);
+});
+
+// The outline on the last pick, taken off once the message about it is sent.
+ipcMain.handle('preview-pick-clear', async (event: IpcMainInvokeEvent, contentsId: number) => {
+  const guest = previewGuest(event, contentsId);
+  if (guest) await guest.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [{ code: clearMarkScript }]).catch(() => null);
+});
 
 app.on('window-all-closed', (): void => {
   if (process.platform !== 'darwin') {
@@ -4666,8 +4737,10 @@ function services(): Services {
 // A random id for this install, made once. It ties usage counts and error
 // reports from one install together, and lets the license server see how many
 // installs a key is on. It says nothing about who or where.
+const installIdFile = () => path.join(app.getPath('userData'), 'install-id');
+
 function installId(): string {
-  const file = path.join(app.getPath('userData'), 'install-id');
+  const file = installIdFile();
   try {
     const id = fs.readFileSync(file, 'utf8').trim();
     if (/^[0-9a-f-]{36}$/.test(id)) return id;
@@ -4675,6 +4748,11 @@ function installId(): string {
   const id = crypto.randomUUID();
   try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, id); } catch { /* read-only */ }
   return id;
+}
+
+/** Whole days since the install id was made, which is when this install first ran. */
+function daysSinceInstall(): number | undefined {
+  try { return Math.max(0, Math.floor((Date.now() - fs.statSync(installIdFile()).mtimeMs) / 86400000)); } catch { return undefined; }
 }
 
 function termsAccepted(): boolean {
@@ -4762,6 +4840,10 @@ async function reportUsage(name: string, data: Record<string, unknown> = {}): Pr
   if (!termsAccepted()) return;
   const s = services();
   if (!s.usageUrl || !s.usageSite) return;
+  if (name === 'app_start') {
+    const days = daysSinceInstall();
+    if (days !== undefined) data = { ...data, days_since_install: days };
+  }
   const body = usageEvent(name, data, s.usageSite, reportContext());
   if (!body) return;
   // Umami reads the OS from the user agent; nothing else about the machine.
@@ -5155,6 +5237,7 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   const gitName = (input.gitName ?? saved?.gitName ?? fromWindows.name).trim();
   const gitEmail = (input.gitEmail ?? saved?.gitEmail ?? fromWindows.email).trim();
   const exec = new WslExecutor({ distro, user });
+  if (readUiSettings().wslAfterFirmware) writeUiSettings({ wslAfterFirmware: false });
 
   const emit = (payload: any) => { if (!sender.isDestroyed()) sender.send('wsl-setup-event', payload); };
   const log = (text: string) => { const clean = stripAnsi(text); if (clean) emit({ type: 'log', text: clean }); };
@@ -5250,8 +5333,18 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   } else {
     // --no-launch: the first launch asks for a username interactively, and
     // nobody is there to answer. The account is made in the next step instead.
-    const installed = await wslManage(['--install', '-d', distro, '--no-launch'], log);
-    const output = installed.stdout + installed.stderr;
+    let installed = await wslManage(['--install', '-d', distro, '--no-launch'], log);
+    let output = installed.stdout + installed.stderr;
+    // The default route goes through the Microsoft Store, which is blocked,
+    // disabled or just slow in places. --web-download fetches the same distro
+    // straight from Microsoft's servers instead. No second try when WSL can't
+    // start a VM at all: that fails either way.
+    if (installed.code !== 0 && classifyInstallFailure(output) !== 'wsl.error.hypervisor') {
+      log(`\n${t('wsl.setup.webDownload')}\n`);
+      const first = output;
+      installed = await wslManage(['--install', '--web-download', '-d', distro, '--no-launch'], log);
+      output = installed.stdout + installed.stderr + first;
+    }
     if (installed.code !== 0) {
       const named = classifyInstallFailure(output);
       return fail('distro', named ? t(named) : t('wsl.error.exited', { code: installed.code }), named || codeIn(output, `exit_${installed.code}`));
@@ -5339,7 +5432,11 @@ ipcMain.handle('wsl-status', async () => {
     pendingReboot: !!pending,
     rebooted: !!pending && rebootedSince(pending, windowsBootedAt()),
     running: wslSetupRunning,
-    distro: pending?.distro || DEFAULT_DISTRO
+    distro: pending?.distro || DEFAULT_DISTRO,
+    afterFirmware: wslSupported() && readUiSettings().wslAfterFirmware === true,
+    // Windows sets firmware_type to UEFI or Legacy; only UEFI can be restarted
+    // into its settings. Unknown counts as UEFI and the restart just fails.
+    uefi: !/legacy/i.test(process.env.firmware_type || '')
   };
 });
 
@@ -5388,6 +5485,24 @@ ipcMain.handle('wsl-restart-windows', async () => {
   if (process.platform !== 'win32') return { ok: false };
   spawn('shutdown.exe', ['/r', '/t', '5'], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
   return { ok: true };
+});
+
+// Virtualization is a firmware setting, and Windows can't change it. It can
+// restart straight into the firmware's own settings screen, though, which
+// spares people finding the right key to press during startup. Needs admin.
+ipcMain.handle('wsl-restart-firmware', async () => {
+  if (process.platform !== 'win32') return { ok: false, declined: false };
+  writeUiSettings({ wslAfterFirmware: true });
+  const result = await powershellElevated([
+    '$o = (& shutdown.exe /r /fw /t 5 2>&1 | Out-String)',
+    '$o | Out-File -Append -Encoding utf8 $out',
+    'if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }'
+  ].join('\r\n'));
+  if (result.code !== 0) {
+    writeUiSettings({ wslAfterFirmware: false });
+    debugLog('Restart into firmware failed', { code: result.code, output: result.output });
+  }
+  return { ok: result.code === 0, declined: result.declined };
 });
 
 // Stops Zeltro using the distro. Ubuntu, Zeltro and the projects in it are

@@ -196,9 +196,17 @@ export function assessVirtualization(f: VirtualizationFacts): VirtualizationChec
  * WSL error blames firmware virtualization, which sends people into their BIOS
  * when the real cause is often a VM without nested SLAT.
  */
-export function classifyInstallFailure(output: string): 'wsl.error.hypervisor' | null {
-  return /HCS_E_HYPERV_NOT_INSTALLED|Second Level Address Translation|virtualization is not enabled/i.test(output)
-    ? 'wsl.error.hypervisor' : null;
+export function classifyInstallFailure(output: string): 'wsl.error.hypervisor' | 'wsl.error.download' | null {
+  if (/HCS_E_HYPERV_NOT_INSTALLED|Second Level Address Translation|virtualization is not enabled/i.test(output)) {
+    return 'wsl.error.hypervisor';
+  }
+  // WinINet's "couldn't reach the server" family (name not resolved, can't
+  // connect, timed out, TLS failed, connection reset), network unreachable,
+  // and the Store's own service being off: the download, not this PC.
+  if (/WININET_E_|0x80072e[e-f][0-9a-f]|0x80072f[0-9a-f]{2}|0x800704cf|0x80070422/i.test(output)) {
+    return 'wsl.error.download';
+  }
+  return null;
 }
 
 /**

@@ -4516,6 +4516,59 @@ async function run() {
         W.classifyInstallFailure(decoded) === 'wsl.error.hypervisor' && W.distroListed(decoded, 'ubuntu-24.04')
         && !decoded.includes('\0'), JSON.stringify(decoded.slice(0, 40)));
       check('a Linux program\'s UTF-8 output is left as it is', W.decodeWslOutput(Buffer.from('héllo')) === 'héllo');
+      // Two of the first three real Windows users stopped at the Ubuntu
+      // download or the admin prompt (Oct 2026).
+      check('a blocked or failed Ubuntu download is named as one, not as this PC',
+        W.classifyInstallFailure('Error code: Wsl/InstallDistro/WININET_E_NAME_NOT_RESOLVED') === 'wsl.error.download'
+        && W.classifyInstallFailure('Error: 0x80072efd') === 'wsl.error.download'
+        && W.classifyInstallFailure('Error: 0x80070422') === 'wsl.error.download'
+        && W.classifyInstallFailure('Error: 0x80370102 HCS_E_HYPERV_NOT_INSTALLED') === 'wsl.error.hypervisor'
+        && W.classifyInstallFailure('Error code: Wsl/InstallDistro/E_UNEXPECTED') === null);
+      {
+        const mainW = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
+        const htmlW = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/index.html'), 'utf8');
+        check('a failed Ubuntu install is tried again with --web-download, except when WSL can\'t start a VM',
+          /'--install', '--web-download', '-d', distro, '--no-launch'/.test(mainW)
+          && /!== 'wsl\.error\.hypervisor'\) \{\s*log\(/.test(mainW));
+        check('setup says up front that Windows will ask for admin, and offers a first project when done',
+          /id="wsl-setup-intro"/.test(htmlW) && /id="wsl-first-project"[^>]*showCreateProject\(\)/.test(htmlW));
+        // The top blocker for real Windows users (Oct 2026): virtualization off
+        // in the firmware, which Windows can't change but can restart into.
+        const rendW = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
+        check('virtualization off offers a restart into the firmware settings, and setup checks again after it',
+          /shutdown\.exe \/r \/fw/.test(mainW) && /id="wsl-bios-help"/.test(htmlW)
+          && /wslFailReason === 'wsl\.check\.vtDisabled'/.test(rendW) && /if \(s\.afterFirmware\)/.test(rendW)
+          && /wslAfterFirmware: false/.test(mainW));
+      }
+      {
+        // The app preview shows whatever page a project serves, inside an app
+        // whose own window runs Node: the page must get none of that.
+        const R = require('./helpers').ROOT;
+        const mainP = fsW.readFileSync(pathW.join(R, 'src/main.ts'), 'utf8');
+        const rendP = fsW.readFileSync(pathW.join(R, 'src/renderer.ts'), 'utf8');
+        check('the app preview gets no Node, no preload and a sandbox, and opens new windows in the browser',
+          /webviewTag: true/.test(mainP) && /will-attach-webview/.test(mainP) && /delete prefs\.preload/.test(mainP)
+          && /prefs\.nodeIntegration = false/.test(mainP) && /prefs\.sandbox = true/.test(mainP)
+          && /setWindowOpenHandler[\s\S]{0,160}action: 'deny'/.test(mainP));
+        check('the preview sits above the terminal with a draggable bar between them, and folder projects get none',
+          /view\.appendChild\(preview\);\s*view\.appendChild\(splitter\);\s*view\.appendChild\(viewport\);/.test(rendP)
+          && /if \(isFolder\(project\)\) return null;/.test(rendP) && /wirePreviewSplitter\(splitter, view\)/.test(rendP));
+        // "Chat about element": the picker runs in a world of its own inside
+        // the page, only in a preview this window owns, and freezes the page.
+        const P = require(pathW.join(R, 'dist/element-picker.js'));
+        const tr = (k, v) => ({ 'flow.pick.lead': `About ({page}):`, 'flow.pick.source': 'Source', 'flow.pick.element': 'Element', 'flow.pick.text': 'Text',
+          'flow.pick.inside': 'Inside', 'flow.pick.path': 'CSS path', 'flow.pick.screenshot': 'Screenshot' }[k] || k)
+          .replace('{page}', v?.page ?? '');
+        const note = P.describePick({ page: '/pricing', tag: '<button class="cta">', text: 'Buy now', inside: 'section#pricing',
+          path: '#pricing > div > button', source: 'resources/views/pricing.blade.php', rect: { x: 0, y: 0, width: 1, height: 1 }, viewport: { width: 1, height: 1 } }, tr, '.zeltro-uploads/pick-1.png');
+        const script = P.pickerScript({ hint: 'Click' });
+        check('a pick becomes a readable note with the source file, text, section, path and screenshot',
+          note === 'About (/pricing):\n- Source: resources/views/pricing.blade.php\n- Element: <button class="cta">\n- Text: “Buy now”\n- Inside: section#pricing'
+            + '\n- CSS path: #pricing > div > button\n- Screenshot: .zeltro-uploads/pick-1.png', note);
+        check('the picker runs isolated from the page, only in this window\'s preview, and freezes it',
+          /executeJavaScriptInIsolatedWorld\(PICKER_WORLD/.test(mainP) && /guest\.hostWebContents === event\.sender/.test(mainP)
+          && /'submit'\]/.test(script) && /stopImmediatePropagation/.test(script) && !/addEventListener\('mousemove'/.test(script));
+      }
       // A failed WSL setup reports why, as a code: the step alone left a real
       // user's two failures unexplained (Oct 2026).
       check('a WSL setup failure reports a usable reason code',
@@ -4726,6 +4779,14 @@ async function run() {
       }
       check('usage events carry only listed, plain fields',
         JSON.stringify(TEL.usageData({ framework: 'laravel', project: 'acme-corp', app: 'has space', count: 3 })) === '{"framework":"laravel","count":3}');
+      // Umami's session id rotates; the install id is what tells one returning
+      // install from several new ones (Oct 2026).
+      {
+        const ev = TEL.usageEvent('app_start', { days_since_install: 4 }, 'site',
+          { installId: '0f0e0d0c-0b0a-4908-8706-050403020100', release: '1', platform: 'linux', arch: 'x64', osVersion: '6', language: 'en' });
+        check('every usage event carries the install id, and app_start can say how old the install is',
+          ev?.payload?.data?.install_id === '0f0e0d0c-0b0a-4908-8706-050403020100' && ev.payload.data.days_since_install === 4);
+      }
 
       // The app itself, against the stand-in servers.
       await win.waitForTimeout(1500);

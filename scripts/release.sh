@@ -18,6 +18,11 @@
 #   - the apt/dnf/pacman repositories at packages.zeltro.ai (packaging/repo/publish.sh);
 #   - the Homebrew cask in CaneBayComputers/homebrew-zeltro.
 #
+# ZR_SKIP_MAC=1 leaves macOS out (Mac not available): Linux and Windows are
+# built and published, the Homebrew cask is left alone, and older releases are
+# kept, since the cask still downloads the previous version's Mac zips from its
+# own release. The next full release brings the Mac up to date and removes them.
+#
 # Machines and keys come from ~/.config/zeltro-release.env (not in the repo):
 #   ZR_MAC=<ssh target of the Mac>            e.g. user@mac-host
 #   ZR_WIN=<ssh target of the Windows PC>     e.g. user@192.0.2.10
@@ -39,7 +44,9 @@ OUT="$ROOT/release-out/$TAG"
 CONF="${ZR_CONFIG:-$HOME/.config/zeltro-release.env}"
 # shellcheck disable=SC1090
 [ -f "$CONF" ] && . "$CONF"
-: "${ZR_MAC:?set ZR_MAC in $CONF}" "${ZR_WIN:?set ZR_WIN in $CONF}" "${ZR_GPG_KEY:?set ZR_GPG_KEY in $CONF}"
+SKIP_MAC="${ZR_SKIP_MAC:-}"
+[ -n "$SKIP_MAC" ] || : "${ZR_MAC:?set ZR_MAC in $CONF}"
+: "${ZR_WIN:?set ZR_WIN in $CONF}" "${ZR_GPG_KEY:?set ZR_GPG_KEY in $CONF}"
 RELEASES_REPO=CaneBayComputers/zeltro-releases
 TAP_REPO=CaneBayComputers/homebrew-zeltro
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30)
@@ -102,18 +109,19 @@ build_windows() {
 build_all() {
   git -C "$ROOT" fetch -q origin --tags
   git -C "$ROOT" rev-parse -q --verify "refs/tags/$TAG" >/dev/null || die "tag $TAG not found"
-  "${SSH[@]}" "$ZR_MAC" true || die "can't reach the Mac ($ZR_MAC)"
+  [ -n "$SKIP_MAC" ] || "${SSH[@]}" "$ZR_MAC" true || die "can't reach the Mac ($ZR_MAC)"
   "${SSH[@]}" "$ZR_WIN" "exit" || die "can't reach the Windows PC ($ZR_WIN)"
   rm -rf "$OUT" && mkdir -p "$OUT/logs"
   git -C "$ROOT" archive --format=tar.gz -o "$OUT/src.tar.gz" "$TAG"
 
   step "Building $TAG: Linux here, macOS and Windows over ssh (logs in $OUT/logs)"
   ( build_linux ) > "$OUT/logs/linux.log" 2>&1 & local lin=$!
-  ( build_mac ) > "$OUT/logs/mac.log" 2>&1 & local mac=$!
+  local mac=
+  [ -n "$SKIP_MAC" ] || { ( build_mac ) > "$OUT/logs/mac.log" 2>&1 & mac=$!; }
   ( build_windows ) > "$OUT/logs/windows.log" 2>&1 & local win=$!
   local failed=()
   wait $lin || failed+=(linux)
-  wait $mac || failed+=(mac)
+  [ -z "$mac" ] || wait $mac || failed+=(mac)
   wait $win || failed+=(windows)
   if [ ${#failed[@]} -gt 0 ]; then
     for f in "${failed[@]}"; do echo "--- $f failed; end of its log:"; tail -25 "$OUT/logs/$f.log"; done
@@ -121,17 +129,19 @@ build_all() {
   fi
 
   # Everything the release has to carry, or nothing is published.
-  local f
+  local f mac_files=("mac/Zeltro-$VERSION-mac-arm64.zip" "mac/Zeltro-$VERSION-mac-x64.zip" mac/Zeltro-mac-arm64.zip mac/Zeltro-mac-x64.zip)
+  [ -z "$SKIP_MAC" ] || mac_files=()
   for f in "linux/zeltro-gui_${VERSION}_amd64.deb" linux/zeltro-gui_amd64.deb \
            "linux/zeltro-gui-${VERSION}.x86_64.rpm" linux/zeltro-gui.x86_64.rpm \
            "linux/zeltro-gui-${VERSION}-x86_64.pkg.tar.zst" linux/zeltro-gui-x86_64.pkg.tar.zst \
-           "mac/Zeltro-$VERSION-mac-arm64.zip" "mac/Zeltro-$VERSION-mac-x64.zip" mac/Zeltro-mac-arm64.zip mac/Zeltro-mac-x64.zip \
+           "${mac_files[@]}" \
            "windows/Zeltro-Setup-$VERSION.exe" "windows/Zeltro-Setup-$VERSION.exe.blockmap" windows/latest.yml windows/Zeltro-Setup.exe; do
     [ -s "$OUT/$f" ] || die "missing $f"
   done
   # Files copied off Windows arrive with odd modes.
-  chmod 644 "$OUT"/linux/* "$OUT"/mac/* "$OUT"/windows/*
-  ( cd "$OUT" && find linux mac windows -type f -exec sha256sum {} + | sed 's|  [a-z]*/|  |' | sort -k2 > SHA256SUMS.txt )
+  local dirs=(linux windows); [ -n "$SKIP_MAC" ] || dirs+=(mac)
+  local d; for d in "${dirs[@]}"; do chmod 644 "$OUT/$d"/*; done
+  ( cd "$OUT" && find "${dirs[@]}" -type f -exec sha256sum {} + | sed 's|  [a-z]*/|  |' | sort -k2 > SHA256SUMS.txt )
   step "Built:"; cat "$OUT/SHA256SUMS.txt"
 }
 
@@ -139,7 +149,8 @@ build_all() {
 
 publish_all() {
   [ -s "$OUT/SHA256SUMS.txt" ] || die "nothing built for $TAG in $OUT (run with --build first)"
-  local files=("$OUT"/linux/* "$OUT"/mac/* "$OUT"/windows/* "$OUT/SHA256SUMS.txt")
+  local files=("$OUT"/linux/* "$OUT"/windows/* "$OUT/SHA256SUMS.txt")
+  [ -n "$SKIP_MAC" ] || files+=("$OUT"/mac/*)
 
   # The source repo is private; people and installed copies download from the
   # public binaries-only repo.
@@ -154,12 +165,16 @@ publish_all() {
   # Only the newest release stays downloadable (Shawn, 2026-09-29). Windows
   # updates from the newest latest.yml, Linux from the package repos, macOS from
   # the Homebrew cask; nothing needs the old ones.
-  step "Removing older releases"
-  gh release list -R "$RELEASES_REPO" --limit 200 --json tagName --jq '.[].tagName' \
-    | { grep -vxF "$TAG" || true; } | while read -r old; do
-        echo "deleting $old"
-        gh release delete "$old" -R "$RELEASES_REPO" --cleanup-tag --yes
-      done
+  if [ -n "$SKIP_MAC" ]; then
+    echo "macOS skipped: older releases kept (the cask downloads from them)"
+  else
+    step "Removing older releases"
+    gh release list -R "$RELEASES_REPO" --limit 200 --json tagName --jq '.[].tagName' \
+      | { grep -vxF "$TAG" || true; } | while read -r old; do
+          echo "deleting $old"
+          gh release delete "$old" -R "$RELEASES_REPO" --cleanup-tag --yes
+        done
+  fi
 
   step "Package repositories (packages.zeltro.ai)"
   local pkgs; pkgs=$(mktemp -d)
@@ -170,6 +185,7 @@ publish_all() {
     | grep -qx "Version: ${VERSION//-/\~}" || die "the apt index does not list $VERSION"
   echo "apt serves $VERSION"
 
+  if [ -n "$SKIP_MAC" ]; then step "Released $TAG (macOS skipped; the cask stays on the previous version)"; return; fi
   step "Homebrew cask ($TAP_REPO)"
   local tap; tap=$(mktemp -d)
   local arm intel
