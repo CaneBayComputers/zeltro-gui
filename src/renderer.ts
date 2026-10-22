@@ -1109,7 +1109,9 @@ function previewGo(project: string, typed: string): void {
     if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) url = `http://${url}`;
     if (!/^https?:\/\//i.test(url)) return;
     const page = session.view.querySelector('webview') as any;
-    if (page) page.loadURL(url);
+    // A failed load is shown by did-fail-load; the promise's rejection is the
+    // same news, and uncaught it went to Bugsink as a crash (Oct 2026).
+    if (page) page.loadURL(url).catch(() => { /* shown in the preview */ });
     else showPreviewPage(session, url);
 }
 
@@ -1184,6 +1186,61 @@ async function pickScreenshot(page: any, pick: any): Promise<string> {
     const file = require('path').join(require('os').tmpdir(), `pick-${Date.now()}.png`);
     require('fs').writeFileSync(file, image.toPNG());
     return file;
+}
+
+// The agent looks at its own work: `zeltro gui screenshot [--path /page]`.
+// The page has to be drawn to be captured. A session on screen turns to its
+// App tab, so the person sees what the agent is looking at; one behind another
+// project is laid out off screen for the moment of the capture, so nobody's
+// view jumps. The picture goes into the project like an attachment, and the
+// agent gets its path to open.
+async function screenshotForAgent(session: TerminalSession | undefined, path: string): Promise<{ file?: string; url?: string; error?: string }> {
+    if (!session || session.exited) return { error: 'No live Zeltro session for this project.' };
+    const base = previewUrlFor(session.hostId, session.project);
+    if (base === null) return { error: 'This project has no web app to show.' };
+    if (!base) return { error: 'The app is not running. Start it (zeltro start) and try again.' };
+
+    const offscreen = !session.view.classList.contains('active');
+    if (offscreen) {
+        const box = document.getElementById('workspace')?.getBoundingClientRect();
+        session.view.style.setProperty('--capture-x', `${box?.left || 0}px`);
+        session.view.style.setProperty('--capture-y', `${box?.top || 0}px`);
+        session.view.style.setProperty('--capture-w', `${box?.width || 1200}px`);
+        session.view.style.setProperty('--capture-h', `${box?.height || 800}px`);
+        session.view.classList.add('capturing');
+    } else if (sessionTab(session) !== 'preview') {
+        setSessionTab(session, 'preview');
+    }
+    try {
+        let page = session.view.querySelector('webview') as any;
+        const wanted = path ? `${base.replace(/\/$/, '')}/${path.replace(/^\//, '')}` : '';
+        if (!page || wanted) {
+            if (wanted) showPreviewPage(session, wanted); else syncSessionPreview(session);
+            page = session.view.querySelector('webview') as any;
+            if (!page) return { error: 'The preview could not be opened.' };
+            await new Promise<void>((resolve) => {
+                const done = () => { page.removeEventListener('did-stop-loading', done); resolve(); };
+                page.addEventListener('did-stop-loading', done);
+                setTimeout(done, 20000);
+            });
+        }
+        // A moment for the page to paint after loading or being shown.
+        await new Promise((r) => setTimeout(r, 600));
+        // Bounded: a page that is never drawn never answers.
+        const image = await Promise.race([page.capturePage(), new Promise<null>((r) => setTimeout(() => r(null), 10000))]);
+        if (!image || image.isEmpty()) return { error: 'The preview came back empty. Is the page still loading?' };
+        const tmp = require('path').join(require('os').tmpdir(), `screenshot-${Date.now()}.png`);
+        require('fs').writeFileSync(tmp, image.toPNG());
+        try {
+            const result = await ipcRenderer.invoke('attach-files', session.hostId, session.project, [tmp]);
+            if (!result?.ok || !result.attached?.[0]) return { error: result?.error || 'The screenshot could not be saved in the project.' };
+            return { file: result.attached[0], url: page.getURL?.() || '' };
+        } finally {
+            require('fs').rmSync(tmp, { force: true });
+        }
+    } finally {
+        if (offscreen) session.view.classList.remove('capturing');
+    }
 }
 
 function previewOpenExternal(project: string): void {
@@ -9836,6 +9893,34 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
             if (a.event === 'turn-done' && typeof a.message === 'string') setAgentSummary(src.session, a.message);
             handleGuiEvent(src, String(a.event));
             return;
+        case 'screenshot': {
+            // `zeltro gui screenshot [--path /page]`: answers with the PNG's
+            // path in the project, for the agent to open.
+            const path = typeof a.path === 'string' && /^\/?[^\s]*$/.test(a.path) ? a.path : '';
+            const shot = await screenshotForAgent(src.session, path);
+            await (shot.file
+                ? guiReply(hostId, req.id, 'ok', { result: { file: shot.file, url: shot.url } })
+                : refuse(shot.error || 'No screenshot.'));
+            return;
+        }
+        case 'report': {
+            // `zeltro gui report "<what went wrong>" [--details "…"]`: an agent
+            // that hits a problem with Zeltro itself files it in Bugsink, like
+            // the app's own errors and through the same scrubbing (Shawn, Oct
+            // 2026). The project's name is taken out too.
+            const title = String(a.title || '').trim().slice(0, 200);
+            if (!title) { await refuse('report needs a short description of what went wrong.'); return; }
+            const caps = await aiCapsFor(src.hostId).catch(() => ({} as any));
+            const hostKind = src.hostId === 'local' ? 'local' : src.hostId === WSL_HOST ? 'wsl' : 'ssh';
+            const details = `Reported by the agent (${src.session?.agent || caps?.agent || 'unknown'}, ${hostKind} host).\n\n`
+                + String(a.details || '').slice(0, 4000);
+            try {
+                ipcRenderer.send('telemetry-error', { type: 'AgentReport', message: title, handled: true, level: 'warning',
+                    details, redact: [src.project] });
+            } catch { /* app closing */ }
+            await guiReply(hostId, req.id, 'ok', { result: { sent: true } });
+            return;
+        }
         case 'status': {
             // `zeltro gui status "<what I'm doing / what changed>"`: a line for
             // the panel beside the message box. Does not wait, like notify.

@@ -4611,6 +4611,10 @@ async function run() {
           /session\.view\.classList\.toggle\('agent-busy', working\)/.test(rendP)
           && /term\.onTitleChange\(/.test(rendP) && /case 'status': \{[^]*?setAgentSummary\(src\.session/.test(rendP)
           && /a\.event === 'turn-done' && typeof a\.message === 'string'\) setAgentSummary/.test(rendP));
+        check('an agent can screenshot its app (off screen when another project is showing) and file a bug in Bugsink',
+          /case 'screenshot': \{[^]*?screenshotForAgent\(src\.session, path\)/.test(rendP)
+          && /classList\.add\('capturing'\)/.test(rendP) && /Promise\.race\(\[page\.capturePage\(\)/.test(rendP)
+          && /case 'report': \{[^]*?type: 'AgentReport'[^]*?redact: \[src\.project\]/.test(rendP));
         check('an agent\'s question can be answered by typing, not only by its options',
           /const allowText = a\.allow_text === true \|\| options\.length === 0;/.test(rendP));
         // "Chat about element": the picker runs in a world of its own inside

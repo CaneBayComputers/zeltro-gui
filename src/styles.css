@@ -3028,6 +3028,21 @@ body { overflow: hidden; }
     flex-direction: column;
 }
 .session-view.active { display: flex; }
+/* Laid out under the visible session while an agent's screenshot is taken of
+   one that isn't showing: a page has to be drawn to be captured, and one
+   placed outside the window is never drawn. */
+.session-view.capturing {
+    display: flex !important;
+    position: fixed;
+    left: var(--capture-x, 0);
+    top: var(--capture-y, 0);
+    width: var(--capture-w, 1200px);
+    height: var(--capture-h, 800px);
+    z-index: -1;
+    pointer-events: none;
+}
+.session-view.capturing .session-preview { display: flex !important; }
+.session-view.capturing .session-viewport { display: none !important; }
 
 .session-bar {
     flex: 0 0 auto;
