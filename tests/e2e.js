@@ -4798,6 +4798,8 @@ async function run() {
         check('every shown error and warning is reported, and a failed Windows setup with its log',
           /if \(type === 'error' \|\| type === 'warning'\) reportShown\(/.test(rendR)
           && /type: 'WslSetupFailed'[^]*?details: `\$\{message\}\\n\\n\$\{setupLog\}`/.test(mainR));
+        check('a retried setup that fails again with new output is reported again, not dropped as a repeat',
+          /createHash\('sha1'\)\.update\(err\.details/.test(mainR) && /\$\{output\}`;/.test(mainR));
       }
       {
         const SVC = require(pathT.join(require('./helpers').ROOT, 'dist/services.js'));
