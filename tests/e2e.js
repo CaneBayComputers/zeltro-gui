@@ -4560,6 +4560,8 @@ async function run() {
         check('after a Linux update Zeltro restarts itself, not through app.relaunch, so sudo still works in it',
           /restartLinuxApp\(\);/.test(linuxInstall) && !/app\.relaunch\(/.test(linuxInstall)
           && /spawn\('\/bin\/sh', \['-c', script, process\.execPath, \.\.\.process\.argv\.slice\(1\)\], \{ detached: true/.test(mainU));
+        check('installing an update covers the window with a spinner until Zeltro restarts, and lifts it if the install fails',
+          /showLoadingOverlay\(tr\('flow\.updates\.installingTitle'\)[^]*?if \(result && result\.ok === false\) \{\s*hideLoadingOverlay\(\);/.test(rendU));
         check('a Linux update installs with sudo when it needs no password, and asks through pkexec only when it does',
           /spawn\('sudo', \['-n', \.\.\.pkg\.install\(linuxUpdateFile\)\]/.test(mainU)
           && /password is required\|[^\n]*\.test\(result\.stderr\)\) \{\s*result = await collect\(spawn\('pkexec'/.test(mainU));

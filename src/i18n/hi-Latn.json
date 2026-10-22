@@ -315,6 +315,8 @@
   "flow.updates.readyBanner": "Zeltro {version} taiyar hai. Restart karne par yeh install hoga aur khule sessions band ho jayenge.",
   "flow.updates.restartToUpdate": "Update ke liye restart karein",
   "flow.updates.later": "Baad mein",
+  "flow.updates.installingTitle": "Update install ho raha hai…",
+  "flow.updates.installingDetails": "Zeltro thodi der mein khud restart ho jayega.",
   "flow.updates.available": "Update available hai — {names}",
   "flow.updates.behindShort": "{label} ({count} peeche)",
   "flow.updates.checking": "Check ho raha hai…",

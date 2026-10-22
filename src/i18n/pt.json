@@ -327,6 +327,8 @@
   "flow.updates.readyBanner": "O Zeltro {version} está pronto. Reiniciar instala a atualização e encerra as sessões abertas.",
   "flow.updates.restartToUpdate": "Reiniciar para atualizar",
   "flow.updates.later": "Depois",
+  "flow.updates.installingTitle": "Instalando a atualização…",
+  "flow.updates.installingDetails": "O Zeltro vai reiniciar sozinho em instantes.",
   "flow.updates.available": "Atualização disponível — {names}",
   "flow.updates.behindShort": "{label} ({count} atrás)",
   "flow.updates.checking": "Verificando…",

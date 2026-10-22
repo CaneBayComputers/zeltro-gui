@@ -327,6 +327,8 @@
   "flow.updates.readyBanner": "Zeltro {version} est prêt. Le redémarrage l'installe et ferme les sessions ouvertes.",
   "flow.updates.restartToUpdate": "Redémarrer pour mettre à jour",
   "flow.updates.later": "Plus tard",
+  "flow.updates.installingTitle": "Installation de la mise à jour…",
+  "flow.updates.installingDetails": "Zeltro va redémarrer tout seul dans un instant.",
   "flow.updates.available": "Mise à jour disponible — {names}",
   "flow.updates.behindShort": "{label} ({count} de retard)",
   "flow.updates.checking": "Vérification…",

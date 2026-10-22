@@ -303,6 +303,8 @@
   "flow.updates.readyBanner": "Zeltro {version} の準備ができました。再起動するとインストールされ、開いているセッションは終了します。",
   "flow.updates.restartToUpdate": "再起動して更新",
   "flow.updates.later": "後で",
+  "flow.updates.installingTitle": "アップデートをインストールしています…",
+  "flow.updates.installingDetails": "まもなく Zeltro が自動で再起動します。",
   "flow.updates.available": "アップデートがあります — {names}",
   "flow.updates.behindShort": "{label}（{count} 件遅れ）",
   "flow.updates.checking": "確認しています…",
