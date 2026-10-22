@@ -9415,8 +9415,16 @@ async function downloadAppUpdate(background = false): Promise<void> {
 }
 
 async function installAppUpdate(): Promise<void> {
-    const result = await ipcRenderer.invoke('install-app-update');
-    if (result && result.ok === false && result.error) showError(result.error);
+    // The whole window says it is happening: on Linux the install runs behind
+    // a password prompt and then for a while with nothing changing, which
+    // looked like nothing was going on (Shawn, Oct 2026). Zeltro quits and
+    // comes back on its own; the overlay only comes down if it doesn't.
+    showLoadingOverlay(tr('flow.updates.installingTitle'), tr('flow.updates.installingDetails'));
+    const result = await ipcRenderer.invoke('install-app-update').catch((e: Error) => ({ ok: false, error: e.message }));
+    if (result && result.ok === false) {
+        hideLoadingOverlay();
+        if (result.error) showError(result.error);
+    }
 }
 
 ipcRenderer.on('app-update-progress', (_event: any, u: { state: string; percent: number }) => {

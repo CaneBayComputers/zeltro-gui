@@ -315,6 +315,8 @@
   "flow.updates.readyBanner": "Zeltro {version} ist bereit. Ein Neustart installiert es und beendet offene Sitzungen.",
   "flow.updates.restartToUpdate": "Neu starten und aktualisieren",
   "flow.updates.later": "Später",
+  "flow.updates.installingTitle": "Update wird installiert…",
+  "flow.updates.installingDetails": "Zeltro startet gleich von selbst neu.",
   "flow.updates.available": "Update verfügbar — {names}",
   "flow.updates.behindShort": "{label} ({count} zurück)",
   "flow.updates.checking": "Wird geprüft…",
