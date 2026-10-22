@@ -620,6 +620,8 @@
   "panel.session.hideMessageBox": "Message box chhupayein",
   "panel.session.largerText": "Bada text",
   "panel.session.messageAgent": "Agent ko message karein",
+  "panel.session.working": "Kaam chal raha hai…",
+  "panel.session.summaryEmpty": "Agent kya kar raha hai, yahan dikhega.",
   "panel.session.sendTitle": "Bhejein (Ctrl+Enter)",
   "panel.session.smallerText": "Chhota text",
   "panel.session.terminalInput": "Terminal mein input",

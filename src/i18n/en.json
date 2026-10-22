@@ -620,6 +620,8 @@
   "panel.session.hideMessageBox": "Hide the message box",
   "panel.session.largerText": "Larger text",
   "panel.session.messageAgent": "Message the agent",
+  "panel.session.working": "Working…",
+  "panel.session.summaryEmpty": "What the agent is doing shows here.",
   "panel.session.sendTitle": "Send (Ctrl+Enter)",
   "panel.session.smallerText": "Smaller text",
   "panel.session.terminalInput": "Terminal input",

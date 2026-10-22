@@ -231,7 +231,6 @@ document.addEventListener('DOMContentLoaded', (): void => {
     loadTerminalFontSize();
     loadUiZoom();
     loadComposeLayout();
-    loadPreviewLayout();
     hydrateIcons();
     // Once, on the container: rows are rebuilt on every poll.
     document.getElementById('projects-grid')?.addEventListener('click', onProjectListClick);
@@ -919,30 +918,17 @@ function wireComposeResize(bar: HTMLElement): void {
 }
 
 // The app preview and the terminal are tabs of a session (Shawn, Oct 2026),
-// with the message box under both. Each session keeps its own tab; a new one
-// opens on the tab chosen last, except a build, which opens on the terminal
-// so the agent can be seen getting started.
-const PREVIEW_KEY = 'zeltro-gui-preview';
+// with the message box under both. Every session opens on the app (Shawn:
+// "it should default show app tab"); a project with no app has only the
+// terminal. Each session then keeps whichever tab it was switched to.
 type SessionTab = 'preview' | 'terminal';
-const previewLayout: { tab: SessionTab } = { tab: 'terminal' };
-
-function loadPreviewLayout(): void {
-    try {
-        const saved = JSON.parse(localStorage.getItem(PREVIEW_KEY) || '{}');
-        if (saved.tab === 'preview' || saved.tab === 'terminal') previewLayout.tab = saved.tab;
-    } catch { /* defaults */ }
-}
-
-function savePreviewLayout(): void {
-    try { localStorage.setItem(PREVIEW_KEY, JSON.stringify(previewLayout)); } catch { /* not persisted */ }
-}
 
 function sessionTab(session: TerminalSession): SessionTab {
     // A project with no web side (a folder) has only the terminal.
     return session.view.classList.contains('no-preview') ? 'terminal' : (session.view.dataset.tab as SessionTab) || 'terminal';
 }
 
-function setSessionTab(session: TerminalSession, tab: SessionTab, remember = true): void {
+function setSessionTab(session: TerminalSession, tab: SessionTab): void {
     session.view.dataset.tab = tab;
     session.view.querySelectorAll<HTMLElement>('.session-tab').forEach((b) => {
         const on = b.dataset.tab === tab;
@@ -950,10 +936,43 @@ function setSessionTab(session: TerminalSession, tab: SessionTab, remember = tru
         b.setAttribute('aria-selected', String(on));
         if (on) b.classList.remove('attention');
     });
-    if (remember) { previewLayout.tab = tab; savePreviewLayout(); }
     if (tab === 'terminal') requestAnimationFrame(() => { fitTerminal(session); session.term.focus(); });
     else syncSessionPreview(session);
 }
+
+// The panel beside the message box: what the agent is on and what it last
+// said, since the terminal is behind its tab now (Shawn, Oct 2026).
+function renderAgentSummary(session: TerminalSession): void {
+    const panel = session.view.querySelector('.agent-summary');
+    if (!panel) return;
+    const title = panel.querySelector('.agent-summary-title') as HTMLElement;
+    const text = panel.querySelector('.agent-summary-text') as HTMLElement;
+    const empty = panel.querySelector('.agent-summary-empty') as HTMLElement;
+    title.textContent = session.activityTitle || '';
+    text.textContent = session.summary?.text || '';
+    title.style.display = session.activityTitle ? '' : 'none';
+    text.style.display = session.summary?.text ? '' : 'none';
+    empty.style.display = session.activityTitle || session.summary?.text ? 'none' : '';
+}
+
+function setAgentSummary(session: TerminalSession | undefined, text: string): void {
+    if (!session) return;
+    const clean = String(text || '').replace(/\s+\n/g, '\n').trim().slice(0, 2000);
+    if (!clean) return;
+    session.summary = { text: clean, at: Date.now() };
+    renderAgentSummary(session);
+}
+
+// "Working": the agent's screen is changing. Agents redraw while they think
+// (Claude Code's spinner) and go still when they wait for the person, so
+// recent output is a sign that holds for every agent, with or without hooks.
+const WORKING_QUIET_MS = 2500;
+setInterval(() => {
+    for (const session of terminalSessions.values()) {
+        const working = !session.exited && !!session.lastOutputAt && Date.now() - session.lastOutputAt < WORKING_QUIET_MS;
+        session.view.classList.toggle('agent-busy', working);
+    }
+}, 500);
 
 // Something happened on the tab not showing: the agent printed, or the app
 // was reloaded after a change. A dot says so until the tab is opened.
@@ -1090,7 +1109,9 @@ function previewGo(project: string, typed: string): void {
     if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) url = `http://${url}`;
     if (!/^https?:\/\//i.test(url)) return;
     const page = session.view.querySelector('webview') as any;
-    if (page) page.loadURL(url);
+    // A failed load is shown by did-fail-load; the promise's rejection is the
+    // same news, and uncaught it went to Bugsink as a crash (Oct 2026).
+    if (page) page.loadURL(url).catch(() => { /* shown in the preview */ });
     else showPreviewPage(session, url);
 }
 
@@ -1165,6 +1186,61 @@ async function pickScreenshot(page: any, pick: any): Promise<string> {
     const file = require('path').join(require('os').tmpdir(), `pick-${Date.now()}.png`);
     require('fs').writeFileSync(file, image.toPNG());
     return file;
+}
+
+// The agent looks at its own work: `zeltro gui screenshot [--path /page]`.
+// The page has to be drawn to be captured. A session on screen turns to its
+// App tab, so the person sees what the agent is looking at; one behind another
+// project is laid out off screen for the moment of the capture, so nobody's
+// view jumps. The picture goes into the project like an attachment, and the
+// agent gets its path to open.
+async function screenshotForAgent(session: TerminalSession | undefined, path: string): Promise<{ file?: string; url?: string; error?: string }> {
+    if (!session || session.exited) return { error: 'No live Zeltro session for this project.' };
+    const base = previewUrlFor(session.hostId, session.project);
+    if (base === null) return { error: 'This project has no web app to show.' };
+    if (!base) return { error: 'The app is not running. Start it (zeltro start) and try again.' };
+
+    const offscreen = !session.view.classList.contains('active');
+    if (offscreen) {
+        const box = document.getElementById('workspace')?.getBoundingClientRect();
+        session.view.style.setProperty('--capture-x', `${box?.left || 0}px`);
+        session.view.style.setProperty('--capture-y', `${box?.top || 0}px`);
+        session.view.style.setProperty('--capture-w', `${box?.width || 1200}px`);
+        session.view.style.setProperty('--capture-h', `${box?.height || 800}px`);
+        session.view.classList.add('capturing');
+    } else if (sessionTab(session) !== 'preview') {
+        setSessionTab(session, 'preview');
+    }
+    try {
+        let page = session.view.querySelector('webview') as any;
+        const wanted = path ? `${base.replace(/\/$/, '')}/${path.replace(/^\//, '')}` : '';
+        if (!page || wanted) {
+            if (wanted) showPreviewPage(session, wanted); else syncSessionPreview(session);
+            page = session.view.querySelector('webview') as any;
+            if (!page) return { error: 'The preview could not be opened.' };
+            await new Promise<void>((resolve) => {
+                const done = () => { page.removeEventListener('did-stop-loading', done); resolve(); };
+                page.addEventListener('did-stop-loading', done);
+                setTimeout(done, 20000);
+            });
+        }
+        // A moment for the page to paint after loading or being shown.
+        await new Promise((r) => setTimeout(r, 600));
+        // Bounded: a page that is never drawn never answers.
+        const image = await Promise.race([page.capturePage(), new Promise<null>((r) => setTimeout(() => r(null), 10000))]);
+        if (!image || image.isEmpty()) return { error: 'The preview came back empty. Is the page still loading?' };
+        const tmp = require('path').join(require('os').tmpdir(), `screenshot-${Date.now()}.png`);
+        require('fs').writeFileSync(tmp, image.toPNG());
+        try {
+            const result = await ipcRenderer.invoke('attach-files', session.hostId, session.project, [tmp]);
+            if (!result?.ok || !result.attached?.[0]) return { error: result?.error || 'The screenshot could not be saved in the project.' };
+            return { file: result.attached[0], url: page.getURL?.() || '' };
+        } finally {
+            require('fs').rmSync(tmp, { force: true });
+        }
+    } finally {
+        if (offscreen) session.view.classList.remove('capturing');
+    }
 }
 
 function previewOpenExternal(project: string): void {
@@ -5987,6 +6063,11 @@ interface TerminalSession {
     agent: string;
     startedAt: string;
     view: HTMLElement;
+    /** When the pty last printed: the "working" sign under the App tab. */
+    lastOutputAt?: number;
+    /** What the agent says it is doing: its terminal title, and its latest summary. */
+    activityTitle?: string;
+    summary?: { text: string; at: number };
 }
 
 // Sessions outlive selection: choosing another project hides a terminal, it
@@ -6128,8 +6209,10 @@ async function loadProjectIdea(hostId: string, name: string, key: string): Promi
 // Tile terminals resize when a tile expands or the window changes, so the pty
 // has to be told the new size or its output wraps at the old width.
 function fitTerminal(session: TerminalSession): void {
-    // A hidden view measures as zero and would resize the pty to nothing.
-    if (!session.view.classList.contains('active')) return;
+    // A hidden view measures as zero and would resize the pty to nothing; so
+    // does the terminal while the App tab is showing. It is fitted again when
+    // its tab comes back (setSessionTab).
+    if (!session.view.classList.contains('active') || sessionTab(session) !== 'terminal') return;
     try {
         session.fit.fit();
         ipcRenderer.invoke('pty-resize', session.id, session.term.cols, session.term.rows);
@@ -6274,12 +6357,20 @@ function buildSessionView(session: TerminalSession): HTMLElement {
             <button class="compose-toggle" data-testid="compose-toggle-${project}"
                     aria-label="${tr('panel.session.hideMessageBox')}" title="${tr('panel.session.hideMessageBox')}">
                 <span class="compose-chevron">▾</span> <span data-i18n="panel.session.messageAgent">${tr('panel.session.messageAgent')}</span></button>
+            <span class="agent-working" data-testid="agent-working-${project}" role="status">
+                <span class="agent-working-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span data-i18n="panel.session.working">${tr('panel.session.working')}</span></span>
             <span class="compose-grip" aria-hidden="true"></span>
         </div>
         <div class="compose-body">
         <textarea class="tile-compose-input" rows="3"
                   data-testid="compose-input-${project}"
                   placeholder="${tr('panel.session.composePlaceholder')}" data-i18n-placeholder="panel.session.composePlaceholder"></textarea>
+        <div class="agent-summary" data-testid="agent-summary-${project}" aria-live="polite">
+            <div class="agent-summary-title"></div>
+            <div class="agent-summary-text"></div>
+            <div class="agent-summary-empty" data-i18n="panel.session.summaryEmpty">${tr('panel.session.summaryEmpty')}</div>
+        </div>
         <div class="tile-compose-actions">
             <button class="btn btn-secondary btn-small"
                     data-testid="compose-attach-${project}"
@@ -6320,9 +6411,9 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     view.appendChild(preview);
     view.appendChild(viewport);
     view.appendChild(compose);
-    // A build opens on the terminal, so the agent can be seen starting; any
-    // other session on the tab chosen last.
-    const first: SessionTab = session.key.startsWith('build-') ? 'terminal' : previewLayout.tab;
+    // Built on the terminal so xterm can measure itself; openAgentTerminal
+    // turns to the app once the agent has started at that size.
+    const first: SessionTab = 'terminal';
     view.dataset.tab = first;
     tabs.querySelectorAll<HTMLElement>('.session-tab').forEach((b) => {
         b.classList.toggle('active', b.dataset.tab === first);
@@ -7176,6 +7267,7 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
         view: document.createElement('div')
     };
     session.view = buildSessionView(session);
+    renderAgentSummary(session);
     terminalSessions.set(id, session);
     workspace.appendChild(session.view);
 
@@ -7192,6 +7284,12 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
         if (data.includes('\r')) noteTurnStarted(id);
         ipcRenderer.invoke('pty-input', id, data);
     });
+    // Agents name what they are on in the terminal's title (Claude Code keeps
+    // it to a few words). Shown in the summary panel, without the spinner.
+    term.onTitleChange((title: string) => {
+        session.activityTitle = String(title || '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
+        renderAgentSummary(session);
+    });
     watchWorkspaceSize();
     renderProjects();
     fitTerminal(session);
@@ -7203,6 +7301,9 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     const started = await ipcRenderer.invoke('pty-start-on', hostId,
         id, options.cwd, options.command, options.args, options.profileId || '',
         term.cols, term.rows);
+    // Every session opens on the app (Shawn, Oct 2026). Only now: a terminal
+    // opened hidden measures zero rows, and the agent would start with no size.
+    if (!session.view.classList.contains('no-preview')) setSessionTab(session, 'preview');
     if (started.ok) {
         const profile = aiProfiles.find((p) => p.id === options.profileId);
         track('ai_session_opened', {
@@ -7523,7 +7624,7 @@ async function openBuildTerminal(projectName: string, idea: string, host: string
 
 ipcRenderer.on('pty-data', (_event: any, payload: { sessionId: string; data: string }) => {
     const session = terminalSessions.get(payload.sessionId);
-    if (session) { session.term.write(payload.data); flagSessionTab(session, 'terminal'); }
+    if (session) { session.term.write(payload.data); session.lastOutputAt = Date.now(); flagSessionTab(session, 'terminal'); }
     noteOutput(payload.sessionId);
 });
 
@@ -9787,8 +9888,45 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
             return;
         }
         case 'event':
+            // A finished turn can carry the agent's last message (the CLI's
+            // hook reads it), which is the summary until the next one.
+            if (a.event === 'turn-done' && typeof a.message === 'string') setAgentSummary(src.session, a.message);
             handleGuiEvent(src, String(a.event));
             return;
+        case 'screenshot': {
+            // `zeltro gui screenshot [--path /page]`: answers with the PNG's
+            // path in the project, for the agent to open.
+            const path = typeof a.path === 'string' && /^\/?[^\s]*$/.test(a.path) ? a.path : '';
+            const shot = await screenshotForAgent(src.session, path);
+            await (shot.file
+                ? guiReply(hostId, req.id, 'ok', { result: { file: shot.file, url: shot.url } })
+                : refuse(shot.error || 'No screenshot.'));
+            return;
+        }
+        case 'report': {
+            // `zeltro gui report "<what went wrong>" [--details "…"]`: an agent
+            // that hits a problem with Zeltro itself files it in Bugsink, like
+            // the app's own errors and through the same scrubbing (Shawn, Oct
+            // 2026). The project's name is taken out too.
+            const title = String(a.title || '').trim().slice(0, 200);
+            if (!title) { await refuse('report needs a short description of what went wrong.'); return; }
+            const caps = await aiCapsFor(src.hostId).catch(() => ({} as any));
+            const hostKind = src.hostId === 'local' ? 'local' : src.hostId === WSL_HOST ? 'wsl' : 'ssh';
+            const details = `Reported by the agent (${src.session?.agent || caps?.agent || 'unknown'}, ${hostKind} host).\n\n`
+                + String(a.details || '').slice(0, 4000);
+            try {
+                ipcRenderer.send('telemetry-error', { type: 'AgentReport', message: title, handled: true, level: 'warning',
+                    details, redact: [src.project] });
+            } catch { /* app closing */ }
+            await guiReply(hostId, req.id, 'ok', { result: { sent: true } });
+            return;
+        }
+        case 'status': {
+            // `zeltro gui status "<what I'm doing / what changed>"`: a line for
+            // the panel beside the message box. Does not wait, like notify.
+            setAgentSummary(src.session, String(a.text || ''));
+            return;
+        }
         case 'preview': {
             // `zeltro gui preview [--path /page]`: the agent changed the app and
             // wants the user to see it. Does not wait, like notify.
