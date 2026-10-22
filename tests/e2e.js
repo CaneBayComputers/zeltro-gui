@@ -4524,12 +4524,18 @@ async function run() {
         && W.classifyInstallFailure('Error: 0x80070422') === 'wsl.error.download'
         && W.classifyInstallFailure('Error: 0x80370102 HCS_E_HYPERV_NOT_INSTALLED') === 'wsl.error.hypervisor'
         && W.classifyInstallFailure('Error code: Wsl/InstallDistro/E_UNEXPECTED') === null);
+      // A real user's five setups (Oct 2026) all stopped here, on a WSL too old
+      // to find Ubuntu-24.04 in Microsoft's list.
+      check('a distro WSL can\'t find is named as one',
+        W.classifyInstallFailure('Error code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND') === 'wsl.error.distroNotFound');
       {
         const mainW = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
         const htmlW = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/index.html'), 'utf8');
         check('a failed Ubuntu install is tried again with --web-download, except when WSL can\'t start a VM',
           /'--install', '--web-download', '-d', distro, '--no-launch'/.test(mainW)
-          && /!== 'wsl\.error\.hypervisor'\) \{\s*log\(/.test(mainW));
+          && /lastFailure !== 'wsl\.error\.hypervisor' && lastFailure !== 'wsl\.error\.distroNotFound'\) \{\s*log\(/.test(mainW));
+        check('a distro WSL can\'t find makes setup update WSL and try again',
+          /=== 'wsl\.error\.distroNotFound'\) \{\s*log\([^\n]*updateForDistro[^\n]*\n\s*const updated = await updateWsl\(\);/.test(mainW));
         check('setup says up front that Windows will ask for admin, and offers a first project when done',
           /id="wsl-setup-intro"/.test(htmlW) && /id="wsl-first-project"[^>]*showCreateProject\(\)/.test(htmlW));
         // The top blocker for real Windows users (Oct 2026): virtualization off
@@ -4764,6 +4770,26 @@ async function run() {
       const clean = TEL.scrub(dirty, { home: '/home/shawn', user: 'shawn' });
       check('error text is scrubbed of paths, users, hosts, IPs, emails and keys',
         !/shawn|acme-corp|build-server|192\.168|jane@|Jane|ghp_a|AAAA/.test(clean), clean);
+      check('WSL error codes survive scrubbing: they are the useful part',
+        TEL.scrub('Error code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND') === 'Error code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND'
+        && TEL.scrub('Wsl/Service/CreateInstance/CreateVm/HCS/HCS_E_HYPERV_NOT_INSTALLED').endsWith('HCS_E_HYPERV_NOT_INSTALLED'));
+      {
+        // Shown errors and failed setups go too (Shawn, Oct 2026: be liberal),
+        // with the output the person saw, minus what only that report knows.
+        const env = TEL.errorEnvelope({ type: 'WslSetupFailed', message: 'distro: x', process: 'main', handled: true,
+          details: 'Installing as Jane Doe for my-secret-app\nError code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND' },
+          { installId: 'i', release: '1', platform: 'win32', arch: 'x64', osVersion: '10', language: 'en' },
+          { redact: ['Jane Doe', 'my-secret-app'] });
+        const ev = JSON.parse(env.split('\n')[2]);
+        check('a handled report is marked handled and carries its scrubbed output',
+          ev.exception.values[0].mechanism.handled === true && ev.tags.handled === 'true'
+          && /WSL_E_DISTRO_NOT_FOUND/.test(ev.extra.details) && !/Jane|my-secret/.test(ev.extra.details), ev.extra?.details);
+        const mainR = require('fs').readFileSync(pathT.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
+        const rendR = require('fs').readFileSync(pathT.join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
+        check('every shown error and warning is reported, and a failed Windows setup with its log',
+          /if \(type === 'error' \|\| type === 'warning'\) reportShown\(/.test(rendR)
+          && /type: 'WslSetupFailed'[^]*?details: `\$\{message\}\\n\\n\$\{setupLog\}`/.test(mainR));
+      }
       {
         const SVC = require(pathT.join(require('./helpers').ROOT, 'dist/services.js'));
         const tmp = require('fs').mkdtempSync(pathT.join(require('os').tmpdir(), 'zeltro-svc-'));

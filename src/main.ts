@@ -4823,14 +4823,14 @@ const scrubOpts = () => ({ home: os.homedir(), user: os.userInfo().username });
 // every ten seconds.
 const reportedErrors = new Set<string>();
 
-async function reportError(err: ErrorInfo): Promise<void> {
+async function reportError(err: ErrorInfo, redact: string[] = []): Promise<void> {
   if (!termsAccepted()) return;
   const dsn = parseDsn(services().errorsDsn);
   if (!dsn) return;
   const key = `${err.process}:${err.type}:${String(err.message).slice(0, 200)}`;
   if (reportedErrors.has(key) || reportedErrors.size > 200) return;
   reportedErrors.add(key);
-  await postJson(dsn.endpoint, errorEnvelope(err, reportContext(), scrubOpts()), {
+  await postJson(dsn.endpoint, errorEnvelope(err, reportContext(), { ...scrubOpts(), redact }), {
     'Content-Type': 'application/x-sentry-envelope',
     'X-Sentry-Auth': `Sentry sentry_version=7, sentry_key=${dsn.key}, sentry_client=zeltro-gui/${appVersion()}`
   });
@@ -4861,9 +4861,12 @@ process.on('unhandledRejection', (reason: any) => {
     stack: reason?.stack, process: 'main' });
 });
 
-ipcMain.on('telemetry-error', (_event, err: Partial<ErrorInfo>) => {
+ipcMain.on('telemetry-error', (_event, err: Partial<ErrorInfo> & { redact?: unknown }) => {
+  const redact = Array.isArray(err?.redact) ? err.redact.filter((r): r is string => typeof r === 'string').slice(0, 20) : [];
   void reportError({ type: String(err?.type || 'Error'), message: String(err?.message || ''),
-    stack: typeof err?.stack === 'string' ? err.stack : undefined, process: 'renderer' });
+    stack: typeof err?.stack === 'string' ? err.stack : undefined, process: 'renderer',
+    handled: err?.handled === true, level: err?.level === 'warning' ? 'warning' : 'error',
+    details: typeof err?.details === 'string' ? err.details.slice(-20000) : undefined }, redact);
 });
 
 ipcMain.on('telemetry-event', (_event, name: string, data: Record<string, unknown>) => {
@@ -5240,7 +5243,11 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   if (readUiSettings().wslAfterFirmware) writeUiSettings({ wslAfterFirmware: false });
 
   const emit = (payload: any) => { if (!sender.isDestroyed()) sender.send('wsl-setup-event', payload); };
-  const log = (text: string) => { const clean = stripAnsi(text); if (clean) emit({ type: 'log', text: clean }); };
+  let setupLog = '';
+  const log = (text: string) => {
+    const clean = stripAnsi(text);
+    if (clean) { setupLog = (setupLog + clean).slice(-20000); emit({ type: 'log', text: clean }); }
+  };
   const step = (id: WslStep, status: 'running' | 'done' | 'skipped' | 'warning' | 'failed', detail = '') =>
     emit({ type: 'step', step: id, status, detail });
   // `reason` is a short code for why, for the usage report (see wslReason):
@@ -5248,6 +5255,10 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   const fail = (id: WslStep, message: string, reason = 'unknown') => {
     emit({ type: 'step', step: id, status: 'failed', detail: message, reason: wslReason(reason) });
     debugLog('WSL setup failed', { step: id, message, reason });
+    // With the Details output, which says why: the usage event alone made a
+    // real user's failure a guessing game (Oct 2026).
+    void reportError({ type: 'WslSetupFailed', message: `${id}: ${wslReason(reason)}`, process: 'main', handled: true,
+      details: `${message}\n\n${setupLog}` }, [gitName, gitEmail, user]);
     return { ok: false, error: message };
   };
   // What WSL or Windows printed, when it names an error: "Wsl/InstallDistro/
@@ -5309,16 +5320,17 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   // 3. The WSL runtime. The copy Windows ships is old — no --version, a weaker
   // localhost relay — and `wsl --update` replaces it with the current one.
   step('runtime', 'running');
+  const updateWsl = () => powershellElevated([
+    "$env:WSL_UTF8 = '1'",
+    '$o = (& wsl.exe --update 2>&1 | Out-String) -replace "`0", ""',
+    '$o | Out-File -Append -Encoding utf8 $out',
+    'if ($LASTEXITCODE -ne 0) { "EXIT=$LASTEXITCODE" | Out-File -Append -Encoding utf8 $out; exit $LASTEXITCODE }'
+  ].join('\r\n'));
   const version = await wslManage(['--version']);
   if (version.code === 0) {
     step('runtime', 'skipped');
   } else {
-    const updated = await powershellElevated([
-      "$env:WSL_UTF8 = '1'",
-      '$o = (& wsl.exe --update 2>&1 | Out-String) -replace "`0", ""',
-      '$o | Out-File -Append -Encoding utf8 $out',
-      'if ($LASTEXITCODE -ne 0) { "EXIT=$LASTEXITCODE" | Out-File -Append -Encoding utf8 $out; exit $LASTEXITCODE }'
-    ].join('\r\n'));
+    const updated = await updateWsl();
     log(updated.output);
     if (updated.declined) return fail('runtime', t('wsl.error.uacDeclined'), 'uac_declined');
     if (updated.code !== 0) return fail('runtime', t('wsl.error.exited', { code: updated.code }), codeIn(updated.output, `exit_${updated.code}`));
@@ -5334,20 +5346,34 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
     // --no-launch: the first launch asks for a username interactively, and
     // nobody is there to answer. The account is made in the next step instead.
     let installed = await wslManage(['--install', '-d', distro, '--no-launch'], log);
-    let output = installed.stdout + installed.stderr;
+    let last = installed.stdout + installed.stderr;
+    let output = last;
+    // A WSL new enough to have --version (so the runtime step skipped the
+    // update) can still be too old to find Ubuntu-24.04 in Microsoft's list.
+    // Update it, then try again (a real user, Oct 2026: five tries, all this).
+    if (installed.code !== 0 && classifyInstallFailure(last) === 'wsl.error.distroNotFound') {
+      log(`\n${t('wsl.setup.updateForDistro', { distro })}\n`);
+      const updated = await updateWsl();
+      log(updated.output);
+      if (updated.declined) return fail('distro', t('wsl.error.uacDeclined'), 'uac_declined');
+      installed = await wslManage(['--install', '-d', distro, '--no-launch'], log);
+      last = installed.stdout + installed.stderr;
+      output = last + output;
+    }
     // The default route goes through the Microsoft Store, which is blocked,
     // disabled or just slow in places. --web-download fetches the same distro
     // straight from Microsoft's servers instead. No second try when WSL can't
-    // start a VM at all: that fails either way.
-    if (installed.code !== 0 && classifyInstallFailure(output) !== 'wsl.error.hypervisor') {
+    // start a VM, or can't find the distro at all: that fails either way.
+    const lastFailure = classifyInstallFailure(last);
+    if (installed.code !== 0 && lastFailure !== 'wsl.error.hypervisor' && lastFailure !== 'wsl.error.distroNotFound') {
       log(`\n${t('wsl.setup.webDownload')}\n`);
-      const first = output;
       installed = await wslManage(['--install', '--web-download', '-d', distro, '--no-launch'], log);
-      output = installed.stdout + installed.stderr + first;
+      last = installed.stdout + installed.stderr;
+      output = last + output;
     }
     if (installed.code !== 0) {
-      const named = classifyInstallFailure(output);
-      return fail('distro', named ? t(named) : t('wsl.error.exited', { code: installed.code }), named || codeIn(output, `exit_${installed.code}`));
+      const named = classifyInstallFailure(last) || classifyInstallFailure(output);
+      return fail('distro', named ? t(named, { distro }) : t('wsl.error.exited', { code: installed.code }), named || codeIn(output, `exit_${installed.code}`));
     }
     if (!distroListed((await wslManage(['-l', '-q'])).stdout, distro)) {
       // Store-packaged distros install without registering under --no-launch;

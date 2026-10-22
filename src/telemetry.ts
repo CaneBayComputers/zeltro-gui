@@ -7,7 +7,9 @@
 //           name, counts). Sent to Umami.
 //   errors  uncaught errors from both processes: type, message and stack,
 //           with the app version, OS and language. Sent to Bugsink in the
-//           Sentry envelope format.
+//           Sentry envelope format. Also every error and warning the app
+//           shows (Shawn, 2026-10-22: be liberal), and for a failed setup,
+//           project or install, the output the person saw, scrubbed.
 // Both carry an install id, a random UUID made on first run (never derived
 // from the hardware, the username or the hostname).
 //
@@ -21,8 +23,14 @@
 import * as crypto from 'crypto';
 
 // Longest first, so a home path is replaced before a bare username inside it.
-export function scrub(text: string, opts: { home?: string; user?: string } = {}): string {
+export interface ScrubOptions { home?: string; user?: string; redact?: string[] }
+
+export function scrub(text: string, opts: ScrubOptions = {}): string {
   let s = String(text ?? '');
+  // Names only this report knows: a project name, a Git name, a Linux account.
+  for (const r of [...(opts.redact || [])].sort((a, b) => b.length - a.length)) {
+    if (r && r.length > 2) s = s.split(r).join('<redacted>');
+  }
   if (opts.home) s = s.split(opts.home).join('~');
   s = s
     // Home folders on each platform, whoever's they are.
@@ -35,7 +43,9 @@ export function scrub(text: string, opts: { home?: string; user?: string } = {})
     .replace(/\b(sk|pk|rk)[-_](?:live|test|proj|or|ant)?[-_]?[A-Za-z0-9_-]{12,}/g, '<key>')
     .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}/g, '<key>')
     .replace(/\bAKIA[0-9A-Z]{16}\b/g, '<key>')
-    .replace(/\b(?:[A-Fa-f0-9]{32,}|[A-Za-z0-9+/_-]{40,}={0,2})\b/g, '<token>')
+    // A long run counts as a token only with a digit in it, so error codes like
+    // Wsl/Service/CreateInstance/CreateVm/HCS_E_HYPERV_NOT_INSTALLED survive.
+    .replace(/\b(?:[A-Fa-f0-9]{32,}|(?=[A-Za-z_/+-]*\d)[A-Za-z0-9+/_-]{40,}={0,2})\b/g, '<token>')
     // People and machines.
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<email>')
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g, '<ip>')
@@ -47,7 +57,8 @@ export function scrub(text: string, opts: { home?: string; user?: string } = {})
   // Any other file path could name a project or a client (projects live
   // anywhere), so it goes too. The app's own files stay: they are where the
   // bug is, and name nothing of the user's.
-  s = s.replace(/(?:[A-Za-z]:\\|~[\\/]|\/)(?:[^\s'"():<>,]+[\\/])*[^\s'"():<>,]*/g,
+  // Only where a path can start, not mid-word as in Wsl/InstallDistro/….
+  s = s.replace(/(?<![A-Za-z0-9_.-])(?:[A-Za-z]:\\|~[\\/]|\/)(?:[^\s'"():<>,]+[\\/])*[^\s'"():<>,]*/g,
     (m) => (/app\.asar|[\\/](?:dist|resources)[\\/]|node_modules|^\/\/?$/.test(m) ? m : '<path>'));
   return s;
 }
@@ -57,6 +68,11 @@ export interface ErrorInfo {
   message: string;
   stack?: string | undefined;
   process: 'main' | 'renderer';
+  /** Shown to the person and handled, not a crash. */
+  handled?: boolean;
+  level?: 'error' | 'warning';
+  /** What the person saw with it, such as a command's output. Scrubbed; the last 8000 characters go. */
+  details?: string | undefined;
 }
 
 interface Frame { function?: string; filename?: string; lineno?: number; colno?: number; in_app?: boolean }
@@ -98,25 +114,27 @@ export function parseDsn(dsn: string): ParsedDsn | null {
 }
 
 /** A Sentry envelope for one error, scrubbed. */
-export function errorEnvelope(err: ErrorInfo, ctx: ReportContext, scrubOpts: { home?: string; user?: string }): string {
+export function errorEnvelope(err: ErrorInfo, ctx: ReportContext, scrubOpts: ScrubOptions): string {
   const eventId = crypto.randomUUID().replace(/-/g, '');
   const event = {
     event_id: eventId,
     timestamp: Date.now() / 1000,
     platform: 'javascript',
-    level: 'error',
+    level: err.level || 'error',
     release: `zeltro-gui@${ctx.release}`,
     environment: 'production',
     user: { id: ctx.installId },
-    tags: { process: err.process, platform: ctx.platform, arch: ctx.arch, language: ctx.language },
+    tags: { process: err.process, platform: ctx.platform, arch: ctx.arch, language: ctx.language, handled: String(!!err.handled) },
     contexts: { os: { name: ctx.platform, version: ctx.osVersion }, app: { app_version: ctx.release } },
     exception: {
       values: [{
         type: scrub(err.type || 'Error', scrubOpts).slice(0, 200),
         value: scrub(err.message || '', scrubOpts).slice(0, 2000),
-        stacktrace: { frames: parseStack(err.stack ? scrub(err.stack, scrubOpts) : undefined) }
+        stacktrace: { frames: parseStack(err.stack ? scrub(err.stack, scrubOpts) : undefined) },
+        mechanism: { type: err.handled ? 'shown' : 'onerror', handled: !!err.handled }
       }]
-    }
+    },
+    ...(err.details ? { extra: { details: scrub(err.details, scrubOpts).slice(-8000) } } : {})
   };
   const header = { event_id: eventId, sent_at: new Date().toISOString() };
   const itemHeader = { type: 'event' };

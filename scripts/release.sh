@@ -27,6 +27,8 @@
 #   ZR_MAC=<ssh target of the Mac>            e.g. user@mac-host
 #   ZR_WIN=<ssh target of the Windows PC>     e.g. user@192.0.2.10
 #   ZR_GPG_KEY=<armored packages signing key file>
+#   ZR_NTFY_URL=<ntfy topic URL>, ZR_NTFY_AUTH=<user:password>   (optional)
+#     a push notification when the builds finish, whether they worked or not
 # The Mac needs Node 20 in ~/.zeltro-build/node-arm64 and node-x64, and Rosetta;
 # the Windows PC Node 20 in C:\zeltro-build\node20 and the VC++ 2015+ x64
 # redistributable (its DLLs ship beside onnxruntime). The per-machine steps are
@@ -53,6 +55,12 @@ SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30)
 
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
+notify() {  # notify <title> <message> [priority]
+  [ -n "${ZR_NTFY_URL:-}" ] || return 0
+  local auth=(); [ -z "${ZR_NTFY_AUTH:-}" ] || auth=(-u "$ZR_NTFY_AUTH")
+  curl -fsS -m 15 "${auth[@]}" -H "Title: $1" -H "Priority: ${3:-default}" -d "$2" "$ZR_NTFY_URL" >/dev/null \
+    || echo "(the notification didn't go through)" >&2
+}
 
 # --- Build -------------------------------------------------------------------------
 
@@ -114,6 +122,7 @@ build_all() {
   rm -rf "$OUT" && mkdir -p "$OUT/logs"
   git -C "$ROOT" archive --format=tar.gz -o "$OUT/src.tar.gz" "$TAG"
 
+  local started=$SECONDS
   step "Building $TAG: Linux here, macOS and Windows over ssh (logs in $OUT/logs)"
   ( build_linux ) > "$OUT/logs/linux.log" 2>&1 & local lin=$!
   local mac=
@@ -125,6 +134,7 @@ build_all() {
   wait $win || failed+=(windows)
   if [ ${#failed[@]} -gt 0 ]; then
     for f in "${failed[@]}"; do echo "--- $f failed; end of its log:"; tail -25 "$OUT/logs/$f.log"; done
+    notify "Zeltro $TAG build failed" "Failed: ${failed[*]}. Logs in $OUT/logs." high
     die "build failed: ${failed[*]}"
   fi
 
@@ -136,13 +146,15 @@ build_all() {
            "linux/zeltro-gui-${VERSION}-x86_64.pkg.tar.zst" linux/zeltro-gui-x86_64.pkg.tar.zst \
            "${mac_files[@]}" \
            "windows/Zeltro-Setup-$VERSION.exe" "windows/Zeltro-Setup-$VERSION.exe.blockmap" windows/latest.yml windows/Zeltro-Setup.exe; do
-    [ -s "$OUT/$f" ] || die "missing $f"
+    [ -s "$OUT/$f" ] || { notify "Zeltro $TAG build failed" "Missing $f" high; die "missing $f"; }
   done
   # Files copied off Windows arrive with odd modes.
   local dirs=(linux windows); [ -n "$SKIP_MAC" ] || dirs+=(mac)
   local d; for d in "${dirs[@]}"; do chmod 644 "$OUT/$d"/*; done
   ( cd "$OUT" && find "${dirs[@]}" -type f -exec sha256sum {} + | sed 's|  [a-z]*/|  |' | sort -k2 > SHA256SUMS.txt )
   step "Built:"; cat "$OUT/SHA256SUMS.txt"
+  local built="Linux, Windows"; [ -n "$SKIP_MAC" ] || built="Linux, macOS, Windows"
+  notify "Zeltro $TAG built" "$built in $(( (SECONDS - started) / 60 )) min. $([ "$MODE" = all ] && echo 'Publishing now.' || echo 'Run --publish to release it.')"
 }
 
 # --- Publish -------------------------------------------------------------------------

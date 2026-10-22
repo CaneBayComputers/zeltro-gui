@@ -196,7 +196,7 @@ export function assessVirtualization(f: VirtualizationFacts): VirtualizationChec
  * WSL error blames firmware virtualization, which sends people into their BIOS
  * when the real cause is often a VM without nested SLAT.
  */
-export function classifyInstallFailure(output: string): 'wsl.error.hypervisor' | 'wsl.error.download' | null {
+export function classifyInstallFailure(output: string): 'wsl.error.hypervisor' | 'wsl.error.download' | 'wsl.error.distroNotFound' | null {
   if (/HCS_E_HYPERV_NOT_INSTALLED|Second Level Address Translation|virtualization is not enabled/i.test(output)) {
     return 'wsl.error.hypervisor';
   }
@@ -205,6 +205,12 @@ export function classifyInstallFailure(output: string): 'wsl.error.hypervisor' |
   // and the Store's own service being off: the download, not this PC.
   if (/WININET_E_|0x80072e[e-f][0-9a-f]|0x80072f[0-9a-f]{2}|0x800704cf|0x80070422/i.test(output)) {
     return 'wsl.error.download';
+  }
+  // The name isn't in the distro list this WSL reads. Microsoft's list has an
+  // old half, which older WSL reads and which no longer names Ubuntu-24.04, and
+  // a new half that current WSL reads: updating WSL fixes it (Oct 2026).
+  if (/WSL_E_DISTRO_NOT_FOUND/i.test(output)) {
+    return 'wsl.error.distroNotFound';
   }
   return null;
 }
