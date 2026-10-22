@@ -5156,6 +5156,20 @@ async function run() {
       check('…and the post-install refreshes the icon cache, so it shows at once', /gtk-update-icon-cache/.test(post));
     }
 
+    // Removing the package (Oct 2026, a Mint uninstall): the command goes
+    // before the app does, and the repository it added goes on purge/erase only.
+    {
+      const build = JSON.parse(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8')).build;
+      const pre = fsMod.readFileSync(pathMod.join(ROOT, 'packaging/before-remove.sh'), 'utf8');
+      const postrm = fsMod.readFileSync(pathMod.join(ROOT, 'packaging/after-remove.sh'), 'utf8');
+      check('deb and rpm remove the command before the app, and their repository only on purge or erase',
+        ['deb', 'rpm'].every((t) => build[t].afterRemove === 'packaging/after-remove.sh'
+          && build[t].fpm.join(' ') === '--before-remove packaging/before-remove.sh')
+        && /remove\|0\) ;;\s*\*\) exit 0 ;;/.test(pre) && /--remove zeltro-gui \/opt\/Zeltro\/zeltro-gui/.test(pre)
+        && /^\s*purge\)[^]*sources\.list\.d\/zeltro\.list[^]*^\s*0\)[^]*yum\.repos\.d\/zeltro\.repo/m.test(postrm)
+        && !/\$\{/.test(postrm));
+    }
+
     // The package no longer installs the CLI itself: the CLI's installer runs
     // apt/dnf, whose lock the package manager holds, so it failed on Ubuntu and
     // hung on Fedora. The app installs the CLI and Docker on first run instead.
