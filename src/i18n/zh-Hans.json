@@ -812,6 +812,7 @@
   "wsl.setup.rebootBody": "Windows 需要重启才能完成启用 WSL。下次打开 Zeltro 时设置会自动继续。",
   "wsl.setup.restartConfirm": "现在重启 Windows？请先保存其他程序中的工作。",
   "wsl.setup.webDownload": "通过 Microsoft Store 下载失败。正在直接从 Microsoft 服务器重试…",
+  "wsl.setup.longStep": "这一步通常需要 5 到 20 分钟",
   "wsl.setup.updateForDistro": "这台电脑的 WSL 版本太旧，找不到 {distro}。正在更新 WSL（Windows 会请求管理员权限：请选择“是”），然后重试…",
   "wsl.step.check": "检查此电脑能否运行 WSL2",
   "wsl.step.features": "在 Windows 中启用 WSL",

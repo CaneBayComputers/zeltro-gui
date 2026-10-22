@@ -844,6 +844,7 @@
   "wsl.setup.rebootBody": "Windows doit redémarrer pour finir d'activer WSL. La configuration reprend d'elle-même au prochain lancement de Zeltro.",
   "wsl.setup.restartConfirm": "Redémarrer Windows maintenant ? Enregistrez d'abord votre travail dans les autres programmes.",
   "wsl.setup.webDownload": "Le téléchargement via le Microsoft Store n'a pas fonctionné. Nouvel essai directement depuis les serveurs de Microsoft…",
+  "wsl.setup.longStep": "cette étape prend généralement 5 à 20 minutes",
   "wsl.setup.updateForDistro": "Le WSL de ce PC est trop ancien pour trouver {distro}. Mise à jour de WSL (Windows demandera l'autorisation administrateur : choisissez Oui), puis nouvel essai…",
   "wsl.step.check": "Vérifier que ce PC peut exécuter WSL2",
   "wsl.step.features": "Activer WSL dans Windows",

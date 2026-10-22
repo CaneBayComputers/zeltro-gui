@@ -4820,14 +4820,17 @@ function reportContext(): ReportContext {
 const scrubOpts = () => ({ home: os.homedir(), user: os.userInfo().username });
 
 // Errors are deduplicated per session: one broken poll must not send a report
-// every ten seconds.
+// every ten seconds. A report with output counts its output too: a retried
+// setup that fails the same step for a new reason must still arrive (a real
+// user's second failure was dropped this way, Oct 2026).
 const reportedErrors = new Set<string>();
 
 async function reportError(err: ErrorInfo, redact: string[] = []): Promise<void> {
   if (!termsAccepted()) return;
   const dsn = parseDsn(services().errorsDsn);
   if (!dsn) return;
-  const key = `${err.process}:${err.type}:${String(err.message).slice(0, 200)}`;
+  const output = err.details ? `:${crypto.createHash('sha1').update(err.details.slice(-4000)).digest('hex')}` : '';
+  const key = `${err.process}:${err.type}:${String(err.message).slice(0, 200)}${output}`;
   if (reportedErrors.has(key) || reportedErrors.size > 200) return;
   reportedErrors.add(key);
   await postJson(dsn.endpoint, errorEnvelope(err, reportContext(), { ...scrubOpts(), redact }), {

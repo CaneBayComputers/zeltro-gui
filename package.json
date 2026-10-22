@@ -175,7 +175,12 @@
         "libuuid1",
         "xdg-utils"
       ],
-      "afterInstall": "packaging/after-install.sh"
+      "afterInstall": "packaging/after-install.sh",
+      "afterRemove": "packaging/after-remove.sh",
+      "fpm": [
+        "--before-remove",
+        "packaging/before-remove.sh"
+      ]
     },
     "rpm": {
       "depends": [
@@ -201,7 +206,12 @@
         "libsecret",
         "xdg-utils"
       ],
-      "afterInstall": "packaging/after-install.sh"
+      "afterInstall": "packaging/after-install.sh",
+      "afterRemove": "packaging/after-remove.sh",
+      "fpm": [
+        "--before-remove",
+        "packaging/before-remove.sh"
+      ]
     },
     "pacman": {
       "depends": [

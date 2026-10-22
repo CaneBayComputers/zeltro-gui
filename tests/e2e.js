@@ -4526,6 +4526,15 @@ async function run() {
         && W.classifyInstallFailure('Error code: Wsl/InstallDistro/E_UNEXPECTED') === null);
       // A real user's five setups (Oct 2026) all stopped here, on a WSL too old
       // to find Ubuntu-24.04 in Microsoft's list.
+      check('setup output keeps only the latest drawing of a progress bar, and shows it under the running step',
+        await win.evaluate(() => {
+          const saved = [wslLogText, wslLastLine, wslPendingCr];
+          wslLogText = ''; wslPendingCr = false;
+          appendWslLog('Downloading\r\n[== 7%]\r'); appendWslLog('\r[==== 38%]'); appendWslLog('\n');
+          const ok = wslLogText === 'Downloading\n[==== 38%]\n' && wslLastLine === '[==== 38%]';
+          [wslLogText, wslLastLine, wslPendingCr] = saved;
+          return ok;
+        }));
       check('a distro WSL can\'t find is named as one',
         W.classifyInstallFailure('Error code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND') === 'wsl.error.distroNotFound');
       {
@@ -4789,6 +4798,8 @@ async function run() {
         check('every shown error and warning is reported, and a failed Windows setup with its log',
           /if \(type === 'error' \|\| type === 'warning'\) reportShown\(/.test(rendR)
           && /type: 'WslSetupFailed'[^]*?details: `\$\{message\}\\n\\n\$\{setupLog\}`/.test(mainR));
+        check('a retried setup that fails again with new output is reported again, not dropped as a repeat',
+          /createHash\('sha1'\)\.update\(err\.details/.test(mainR) && /\$\{output\}`;/.test(mainR));
       }
       {
         const SVC = require(pathT.join(require('./helpers').ROOT, 'dist/services.js'));
@@ -5154,6 +5165,20 @@ async function run() {
       check('the Linux launcher icon is the app\'s own icon', same.sameLength && same.diff <= 2, JSON.stringify(same));
       const post = fsMod.readFileSync(pathMod.join(ROOT, 'packaging/after-install.sh'), 'utf8');
       check('…and the post-install refreshes the icon cache, so it shows at once', /gtk-update-icon-cache/.test(post));
+    }
+
+    // Removing the package (Oct 2026, a Mint uninstall): the command goes
+    // before the app does, and the repository it added goes on purge/erase only.
+    {
+      const build = JSON.parse(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8')).build;
+      const pre = fsMod.readFileSync(pathMod.join(ROOT, 'packaging/before-remove.sh'), 'utf8');
+      const postrm = fsMod.readFileSync(pathMod.join(ROOT, 'packaging/after-remove.sh'), 'utf8');
+      check('deb and rpm remove the command before the app, and their repository only on purge or erase',
+        ['deb', 'rpm'].every((t) => build[t].afterRemove === 'packaging/after-remove.sh'
+          && build[t].fpm.join(' ') === '--before-remove packaging/before-remove.sh')
+        && /remove\|0\) ;;\s*\*\) exit 0 ;;/.test(pre) && /--remove zeltro-gui \/opt\/Zeltro\/zeltro-gui/.test(pre)
+        && /^\s*purge\)[^]*sources\.list\.d\/zeltro\.list[^]*^\s*0\)[^]*yum\.repos\.d\/zeltro\.repo/m.test(postrm)
+        && !/\$\{/.test(postrm));
     }
 
     // The package no longer installs the CLI itself: the CLI's installer runs
