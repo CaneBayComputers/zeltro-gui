@@ -828,6 +828,7 @@
   "wsl.setup.rebootBody": "Windows needs a restart to finish turning on WSL. Setup carries on by itself the next time you open Zeltro.",
   "wsl.setup.restartConfirm": "Restart Windows now? Save your work in other programs first.",
   "wsl.setup.webDownload": "The Microsoft Store download didn't work. Trying again straight from Microsoft's servers…",
+  "wsl.setup.longStep": "this part usually takes 5 to 20 minutes",
   "wsl.setup.updateForDistro": "This PC's WSL is too old to find {distro}. Updating WSL (Windows will ask for administrator permission: choose Yes), then trying again…",
   "wsl.step.check": "Check this PC can run WSL2",
   "wsl.step.features": "Turn on WSL in Windows",

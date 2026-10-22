@@ -4403,6 +4403,15 @@ const WSL_STEPS = ['check', 'features', 'runtime', 'distro', 'account', 'zeltro'
 let wslStatus: WslStatus | null = null;
 let wslSteps: Record<string, { status: string; detail: string }> = {};
 let wslPhase: 'idle' | 'running' | 'reboot' | 'done' | 'failed' = 'idle';
+// A long step has to look alive: Ubuntu took 12 minutes for a real user with
+// nothing moving on screen (Oct 2026). The running step shows how long it has
+// been going and the latest line of output, and the output itself is open.
+let wslStepStarted: Record<string, number> = {};
+let wslLogText = '';
+let wslLastLine = '';
+let wslPendingCr = false;
+let wslTicker: ReturnType<typeof setInterval> | null = null;
+const WSL_LONG_STEPS = ['distro', 'zeltro'];
 let wslMessage = '';
 /** Why the last run stopped, as its reason code ('uac_declined', …). */
 let wslFailReason = '';
@@ -4460,10 +4469,15 @@ function renderWslSetup(): void {
             const detail = s.status === 'skipped'
                 ? tr('wsl.step.already')
                 : (s.detail && s.detail !== distro && s.status !== 'failed' ? escapeHtml(s.detail) : '');
+            const live = s.status === 'running' && wslPhase === 'running' ? `
+                <span class="form-help wsl-step-live" data-testid="wsl-step-live">
+                    <span id="wsl-step-elapsed">${wslElapsed(id)}</span>${WSL_LONG_STEPS.includes(id) ? ` · ${tr('wsl.setup.longStep')}` : ''}
+                    <span id="wsl-step-last" class="wsl-step-last">${escapeHtml(wslLastLine)}</span>
+                </span>` : '';
             return `<li class="wsl-step ${s.status}" data-testid="wsl-step-${id}" data-status="${s.status}">
                 <span class="wsl-step-icon">${wslStepIcon(s.status)}</span>
                 <span class="wsl-step-text">${tr(`wsl.step.${id}`, { distro: escapeHtml(distro) })}
-                    ${detail ? `<span class="form-help">${detail}</span>` : ''}</span>
+                    ${detail ? `<span class="form-help">${detail}</span>` : ''}${live}</span>
             </li>`;
         }).join('');
     }
@@ -4518,6 +4532,42 @@ async function showWslSetup(): Promise<void> {
     showModal('wsl-setup-modal');
 }
 
+function wslElapsed(step: string): string {
+    const secs = Math.max(0, Math.floor((Date.now() - (wslStepStarted[step] || Date.now())) / 1000));
+    return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+}
+
+// Setup's output as a terminal would show it: a progress bar redraws its line
+// with \r, so only its latest drawing is kept (and a \r\n split across two
+// chunks is still one line break).
+function appendWslLog(text: string): void {
+    let s = wslPendingCr && !text.startsWith('\n') ? wslLogText.slice(0, wslLogText.lastIndexOf('\n') + 1) : wslLogText;
+    wslPendingCr = false;
+    const parts = text.split(/(\r\n|\n|\r)/);
+    parts.forEach((part, i) => {
+        if (part === '\r') {
+            if (i === parts.length - 2 && parts[i + 1] === '') wslPendingCr = true;
+            else s = s.slice(0, s.lastIndexOf('\n') + 1);
+        } else {
+            s += part === '\r\n' ? '\n' : part;
+        }
+    });
+    wslLogText = s.slice(-200000);
+    const lines = wslLogText.slice(-2000).split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i]!.trim();
+        if (line) { wslLastLine = line.length > 140 ? `${line.slice(0, 140)}…` : line; break; }
+    }
+    const log = document.getElementById('wsl-setup-log');
+    if (log) {
+        const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+        log.textContent = wslLogText;
+        if (atEnd) log.scrollTop = log.scrollHeight;
+    }
+    const last = document.getElementById('wsl-step-last');
+    if (last) last.textContent = wslLastLine;
+}
+
 async function startWslSetup(): Promise<void> {
     if (wslPhase === 'running') return;
     wslPhase = 'running';
@@ -4525,11 +4575,29 @@ async function startWslSetup(): Promise<void> {
     wslMessage = '';
     wslFailReason = '';
     wslBiosNote = '';
+    wslStepStarted = {};
+    wslLogText = '';
+    wslLastLine = '';
+    wslPendingCr = false;
     const log = document.getElementById('wsl-setup-log');
     if (log) log.textContent = '';
+    // The output is open while setup runs: it is the proof that it is working.
+    const details = log?.closest('details') as HTMLDetailsElement | null;
+    if (details) details.open = true;
+    if (wslTicker) clearInterval(wslTicker);
+    wslTicker = setInterval(() => {
+        const running = Object.keys(wslSteps).find((id) => wslSteps[id]?.status === 'running');
+        const el = document.getElementById('wsl-step-elapsed');
+        if (running && el) el.textContent = wslElapsed(running);
+    }, 1000);
     renderWslSetup();
 
-    const result = await ipcRenderer.invoke('wsl-setup-run', {});
+    let result: any;
+    try {
+        result = await ipcRenderer.invoke('wsl-setup-run', {});
+    } finally {
+        if (wslTicker) { clearInterval(wslTicker); wslTicker = null; }
+    }
 
     if (result.ok) {
         wslPhase = 'done';
@@ -4596,6 +4664,7 @@ async function maybeResumeWslSetup(): Promise<void> {
 ipcRenderer.on('wsl-setup-event', (_event: any, ev: { type: string; step?: string; status?: string; detail?: string; text?: string; reason?: string }) => {
     if (ev.type === 'step' && ev.step) {
         wslSteps[ev.step] = { status: ev.status || 'running', detail: ev.detail || '' };
+        if ((ev.status || 'running') === 'running') { wslStepStarted[ev.step] = Date.now(); wslLastLine = ''; }
         if (ev.status === 'failed') wslFailReason = ev.reason || 'unknown';
         if (ev.status === 'done' || ev.status === 'failed' || ev.status === 'skipped') {
             // A failure says why, as a code (the step alone told us nothing).
@@ -4605,12 +4674,8 @@ ipcRenderer.on('wsl-setup-event', (_event: any, ev: { type: string; step?: strin
         }
         renderWslSetup();
     } else if (ev.type === 'log' && ev.text) {
-        const log = document.getElementById('wsl-setup-log');
-        if (log) {
-            // Capped: the Zeltro installer alone prints thousands of lines.
-            log.textContent = (log.textContent + ev.text).slice(-200000);
-            log.scrollTop = log.scrollHeight;
-        }
+        // Capped inside: the Zeltro installer alone prints thousands of lines.
+        appendWslLog(ev.text);
     }
 });
 

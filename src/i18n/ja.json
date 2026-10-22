@@ -812,6 +812,7 @@
   "wsl.setup.rebootBody": "WSL の有効化を完了するには Windows の再起動が必要です。次に Zeltro を開くとセットアップが自動的に続きます。",
   "wsl.setup.restartConfirm": "今すぐ Windows を再起動しますか？先にほかのプログラムの作業を保存してください。",
   "wsl.setup.webDownload": "Microsoft Store からのダウンロードがうまくいきませんでした。Microsoft のサーバーから直接やり直しています…",
+  "wsl.setup.longStep": "この手順は通常 5〜20 分かかります",
   "wsl.setup.updateForDistro": "この PC の WSL は古いため {distro} を見つけられません。WSL を更新してから（Windows が管理者の許可を求めます：「はい」を選んでください）やり直しています…",
   "wsl.step.check": "この PC で WSL2 が動くか確認",
   "wsl.step.features": "Windows で WSL を有効化",

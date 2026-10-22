@@ -3356,6 +3356,17 @@ body { overflow: hidden; }
     color: var(--text-muted);
 }
 .wsl-step .form-help { display: block; }
+.wsl-step-live { font-weight: 400; }
+#wsl-step-elapsed { font-variant-numeric: tabular-nums; }
+.wsl-step-last {
+    display: block;
+    font-family: var(--font-mono, monospace);
+    font-size: 0.75rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+}
 .wsl-step-icon { width: 1.2rem; text-align: center; flex: 0 0 auto; }
 .wsl-step.running { color: var(--text-primary); font-weight: 600; }
 .wsl-step.done, .wsl-step.skipped { color: var(--text-secondary); }

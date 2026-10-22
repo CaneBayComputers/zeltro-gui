@@ -828,6 +828,7 @@
   "wsl.setup.rebootBody": "WSL on karna poora karne ke liye Windows ko restart chahiye. Agli baar Zeltro kholne par setup apne aap aage badhega.",
   "wsl.setup.restartConfirm": "Windows abhi restart karein? Pehle doosre programs mein apna kaam save kar lijiye.",
   "wsl.setup.webDownload": "Microsoft Store se download nahin hua. Seedhe Microsoft ke servers se dobara koshish ho rahi hai…",
+  "wsl.setup.longStep": "is hisse mein aam taur par 5 se 20 minute lagte hain",
   "wsl.setup.updateForDistro": "Is PC ka WSL purana hai, isliye {distro} nahin mil raha. WSL update ho raha hai (Windows administrator permission maangega: Yes chunein), phir dobara koshish…",
   "wsl.step.check": "Check karein ki yeh PC WSL2 chala sakta hai",
   "wsl.step.features": "Windows mein WSL on karein",

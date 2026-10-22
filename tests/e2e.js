@@ -4526,6 +4526,15 @@ async function run() {
         && W.classifyInstallFailure('Error code: Wsl/InstallDistro/E_UNEXPECTED') === null);
       // A real user's five setups (Oct 2026) all stopped here, on a WSL too old
       // to find Ubuntu-24.04 in Microsoft's list.
+      check('setup output keeps only the latest drawing of a progress bar, and shows it under the running step',
+        await win.evaluate(() => {
+          const saved = [wslLogText, wslLastLine, wslPendingCr];
+          wslLogText = ''; wslPendingCr = false;
+          appendWslLog('Downloading\r\n[== 7%]\r'); appendWslLog('\r[==== 38%]'); appendWslLog('\n');
+          const ok = wslLogText === 'Downloading\n[==== 38%]\n' && wslLastLine === '[==== 38%]';
+          [wslLogText, wslLastLine, wslPendingCr] = saved;
+          return ok;
+        }));
       check('a distro WSL can\'t find is named as one',
         W.classifyInstallFailure('Error code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND') === 'wsl.error.distroNotFound');
       {
