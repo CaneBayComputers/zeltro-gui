@@ -4556,7 +4556,7 @@ async function run() {
         // app.relaunch() on Linux starts the new copy with "no new privileges"
         // (Electron restarts through a helper that has it), so sudo could never
         // run in it again: creating a project failed after an update (Oct 2026).
-        const linuxInstall = mainU.slice(mainU.indexOf('async function installLinuxUpdate'), mainU.indexOf('function restartLinuxApp'));
+        const linuxInstall = mainU.slice(mainU.indexOf('async function installLinuxUpdate'), mainU.indexOf('// Start a fresh Zeltro once this one has quit'));
         check('after a Linux update Zeltro restarts itself, not through app.relaunch, so sudo still works in it',
           /restartLinuxApp\(\);/.test(linuxInstall) && !/app\.relaunch\(/.test(linuxInstall)
           && /spawn\('\/bin\/sh', \['-c', script, process\.execPath, \.\.\.process\.argv\.slice\(1\)\], \{ detached: true/.test(mainU));
