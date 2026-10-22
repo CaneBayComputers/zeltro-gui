@@ -5309,16 +5309,17 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   // 3. The WSL runtime. The copy Windows ships is old — no --version, a weaker
   // localhost relay — and `wsl --update` replaces it with the current one.
   step('runtime', 'running');
+  const updateWsl = () => powershellElevated([
+    "$env:WSL_UTF8 = '1'",
+    '$o = (& wsl.exe --update 2>&1 | Out-String) -replace "`0", ""',
+    '$o | Out-File -Append -Encoding utf8 $out',
+    'if ($LASTEXITCODE -ne 0) { "EXIT=$LASTEXITCODE" | Out-File -Append -Encoding utf8 $out; exit $LASTEXITCODE }'
+  ].join('\r\n'));
   const version = await wslManage(['--version']);
   if (version.code === 0) {
     step('runtime', 'skipped');
   } else {
-    const updated = await powershellElevated([
-      "$env:WSL_UTF8 = '1'",
-      '$o = (& wsl.exe --update 2>&1 | Out-String) -replace "`0", ""',
-      '$o | Out-File -Append -Encoding utf8 $out',
-      'if ($LASTEXITCODE -ne 0) { "EXIT=$LASTEXITCODE" | Out-File -Append -Encoding utf8 $out; exit $LASTEXITCODE }'
-    ].join('\r\n'));
+    const updated = await updateWsl();
     log(updated.output);
     if (updated.declined) return fail('runtime', t('wsl.error.uacDeclined'), 'uac_declined');
     if (updated.code !== 0) return fail('runtime', t('wsl.error.exited', { code: updated.code }), codeIn(updated.output, `exit_${updated.code}`));
@@ -5334,20 +5335,34 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
     // --no-launch: the first launch asks for a username interactively, and
     // nobody is there to answer. The account is made in the next step instead.
     let installed = await wslManage(['--install', '-d', distro, '--no-launch'], log);
-    let output = installed.stdout + installed.stderr;
+    let last = installed.stdout + installed.stderr;
+    let output = last;
+    // A WSL new enough to have --version (so the runtime step skipped the
+    // update) can still be too old to find Ubuntu-24.04 in Microsoft's list.
+    // Update it, then try again (a real user, Oct 2026: five tries, all this).
+    if (installed.code !== 0 && classifyInstallFailure(last) === 'wsl.error.distroNotFound') {
+      log(`\n${t('wsl.setup.updateForDistro', { distro })}\n`);
+      const updated = await updateWsl();
+      log(updated.output);
+      if (updated.declined) return fail('distro', t('wsl.error.uacDeclined'), 'uac_declined');
+      installed = await wslManage(['--install', '-d', distro, '--no-launch'], log);
+      last = installed.stdout + installed.stderr;
+      output = last + output;
+    }
     // The default route goes through the Microsoft Store, which is blocked,
     // disabled or just slow in places. --web-download fetches the same distro
     // straight from Microsoft's servers instead. No second try when WSL can't
-    // start a VM at all: that fails either way.
-    if (installed.code !== 0 && classifyInstallFailure(output) !== 'wsl.error.hypervisor') {
+    // start a VM, or can't find the distro at all: that fails either way.
+    const lastFailure = classifyInstallFailure(last);
+    if (installed.code !== 0 && lastFailure !== 'wsl.error.hypervisor' && lastFailure !== 'wsl.error.distroNotFound') {
       log(`\n${t('wsl.setup.webDownload')}\n`);
-      const first = output;
       installed = await wslManage(['--install', '--web-download', '-d', distro, '--no-launch'], log);
-      output = installed.stdout + installed.stderr + first;
+      last = installed.stdout + installed.stderr;
+      output = last + output;
     }
     if (installed.code !== 0) {
-      const named = classifyInstallFailure(output);
-      return fail('distro', named ? t(named) : t('wsl.error.exited', { code: installed.code }), named || codeIn(output, `exit_${installed.code}`));
+      const named = classifyInstallFailure(last) || classifyInstallFailure(output);
+      return fail('distro', named ? t(named, { distro }) : t('wsl.error.exited', { code: installed.code }), named || codeIn(output, `exit_${installed.code}`));
     }
     if (!distroListed((await wslManage(['-l', '-q'])).stdout, distro)) {
       // Store-packaged distros install without registering under --no-launch;
