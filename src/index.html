@@ -696,6 +696,8 @@
                     <div data-remotes-panel="hosts">
                         <!-- Windows only: Zeltro in WSL2 on this PC. Filled by renderWslCard. -->
                         <div id="wsl-host-card" style="display: none;"></div>
+                        <!-- Linux and macOS: this computer as a host, for its own switches. -->
+                        <div id="local-host-card" style="display: none;"></div>
                         <div id="ssh-profile-list" data-testid="ssh-profile-list"></div>
                         <button class="btn btn-secondary btn-small" data-testid="ssh-add"
                                 onclick="addSshProfile()" data-i18n="page.settings.remotes.addHost">+ Add a host</button>

@@ -4393,7 +4393,7 @@ function renderSshCredentials(): void {
                         <label>${tr('panel.ssh.password')}</label>
                         <input type="password" data-testid="cred-password-${i}"
                                placeholder="${c.hasSecret ? tr('panel.ssh.passwordSaved') : tr('panel.ssh.passwordNotSet')}"
-                               oninput="updateSshCredential(${i}, 'newSecret', this.value)">
+                               onchange="updateSshCredential(${i}, 'newSecret', this.value)">
                         ${c.hasSecret ? `<button class="btn btn-secondary btn-small" data-testid="cred-clear-${i}"
                                     onclick="clearSshSecret(${i})">${tr('panel.ssh.removeSavedPassword')}</button>` : ''}
                     </div>`
@@ -4452,6 +4452,10 @@ async function addSshCredential(): Promise<void> {
     renderSshProfiles();
 }
 
+// The password is saved on change (leaving the field), not per keystroke:
+// saving it re-renders the list, which took focus from the field after the
+// first character, so a typed password was saved as its first letter (found
+// adding an SSH host from the Windows app, Oct 2026).
 async function updateSshCredential(index: number, field: string, value: string): Promise<void> {
     const c = sshCredentials[index];
     if (!c) return;
@@ -4551,6 +4555,85 @@ async function loadWslStatus(): Promise<WslStatus> {
     return wslStatus!;
 }
 
+// --- Autonomy per host: "let AI agents act without asking" -------------------
+
+const hostAutonomy = new Map<string, { supported: boolean; on: boolean; agents: Array<{ agent: string; unattended: string; error: string }> }>();
+
+// The placeholder a host card carries; filled by loadHostAutonomy.
+function autonomyBlock(hostId: string): string {
+    return `<div class="form-group danger-group host-autonomy" data-autonomy-host="${escapeHtml(hostId)}"
+                 data-testid="autonomy-${escapeHtml(hostId)}" style="display: none;"></div>`;
+}
+
+async function loadHostAutonomy(hostId: string): Promise<void> {
+    const state = await ipcRenderer.invoke('host-autonomy', hostId).catch(() => null);
+    if (!state?.reachable) { hostAutonomy.delete(hostId); renderHostAutonomy(hostId); return; }
+    const agents = state.agents || [];
+    hostAutonomy.set(hostId, {
+        supported: state.supported,
+        // On only when every installed agent says so: this is the setting where
+        // guessing in the permissive direction is the mistake that matters.
+        on: agents.length > 0 && agents.every((a: any) => a.unattended === 'true'),
+        agents
+    });
+    renderHostAutonomy(hostId);
+}
+
+function renderHostAutonomy(hostId: string): void {
+    const state = hostAutonomy.get(hostId);
+    document.querySelectorAll<HTMLElement>(`[data-autonomy-host="${CSS.escape(hostId)}"]`).forEach((el) => {
+        if (!state?.supported) { el.style.display = 'none'; return; }
+        el.style.display = '';
+        const names = state.agents.map((a) => AI_AGENT_NAMES[a.agent] || a.agent).join(', ');
+        const some = state.agents.filter((a) => a.unattended === 'true');
+        const help = !state.agents.length ? tr('panel.autonomy.noAgents')
+            : !state.on && some.length ? tr('panel.autonomy.some', { agents: some.map((a) => AI_AGENT_NAMES[a.agent] || a.agent).join(', ') })
+            : tr('panel.autonomy.help', { agents: names });
+        el.innerHTML = `
+            <label>
+                <input type="checkbox" data-testid="autonomy-toggle-${escapeHtml(hostId)}" ${state.on ? 'checked' : ''}
+                       ${state.agents.length ? '' : 'disabled'}
+                       onchange="setHostAutonomy('${escapeHtml(hostId)}', this.checked)">
+                <span>${tr('page.settings.ai.unattended')}</span>
+            </label>
+            <span class="form-help">${escapeHtml(help)}</span>
+            ${state.on ? `<div class="agent-warning">${tr('page.settings.ai.unattendedWarning')}</div>` : ''}`;
+    });
+}
+
+async function setHostAutonomy(hostId: string, on: boolean): Promise<void> {
+    if (on && !confirm(tr('panel.aiEditor.unattendedConfirm'))) { renderHostAutonomy(hostId); return; }
+    const state = await ipcRenderer.invoke('host-autonomy', hostId, on).catch(() => null);
+    const failed = (state?.agents || []).filter((a: any) => a.error);
+    if (failed.length) showError(tr('panel.autonomy.failed', { error: failed.map((a: any) => `${AI_AGENT_NAMES[a.agent] || a.agent}: ${a.error}`).join('; ') }));
+    await loadHostAutonomy(hostId);
+}
+
+// A newly installed agent on a host whose agents all act without asking gets
+// the same setting, so the switch keeps meaning "every agent here".
+async function extendAutonomyTo(hostId: string, agent: string): Promise<void> {
+    const state = await ipcRenderer.invoke('host-autonomy', hostId).catch(() => null);
+    const others = (state?.agents || []).filter((a: any) => a.agent !== agent);
+    if (state?.supported && others.length && others.every((a: any) => a.unattended === 'true')) {
+        await ipcRenderer.invoke('agent-autonomy', hostId, agent, true).catch(() => null);
+    }
+    hostAutonomy.delete(hostId);
+}
+
+// Linux and macOS: this computer is a host too, and its switches live here.
+function renderLocalHostCard(): void {
+    const el = document.getElementById('local-host-card');
+    if (!el) return;
+    const local = dashboardHosts.some((h) => h.id === 'local');
+    el.style.display = local ? '' : 'none';
+    el.innerHTML = local ? `
+        <div class="ssh-profile" data-testid="local-host-card">
+            <h4>${tr('common.thisComputer')}</h4>
+            ${autonomyBlock('local')}
+        </div>` : '';
+    if (local) void loadHostAutonomy('local');
+}
+
 async function renderWslCard(): Promise<void> {
     const el = document.getElementById('wsl-host-card');
     if (!el) return;
@@ -4563,6 +4646,7 @@ async function renderWslCard(): Promise<void> {
     if (s.host) {
         body = `<p class="ssh-status ok" data-testid="wsl-ready">${tr('wsl.card.ready', {
             distro: escapeHtml(s.host.distro), user: escapeHtml(s.host.user) })}</p>`;
+        body += autonomyBlock(WSL_HOST);
         actions = `<button class="btn btn-danger btn-small" data-testid="wsl-forget"
                            onclick="forgetWsl()">${tr('wsl.card.forget')}</button>`;
     } else if (s.pendingReboot && !s.rebooted) {
@@ -4581,6 +4665,7 @@ async function renderWslCard(): Promise<void> {
             ${body}
             <div class="ssh-actions">${actions}</div>
         </div>`;
+    if (s.host) void loadHostAutonomy(WSL_HOST);
 }
 
 function wslStepIcon(status: string): string {
@@ -4853,6 +4938,11 @@ function renderSshProfiles(): void {
                         <option value="${escapeHtml(c.id)}"${p.credentialId === c.id ? ' selected' : ''}
                             >${escapeHtml(c.label || c.user || tr('panel.ssh.unnamed'))}</option>`).join('')}
                 </select>
+                ${sshCredentials.length ? '' : `
+                <div class="form-help" data-testid="ssh-no-profiles-${i}">${tr('panel.ssh.noProfilesHint')}
+                    <button class="btn btn-secondary btn-small" data-testid="ssh-add-profile-${i}"
+                            onclick="showRemotesTab('profiles'); addSshCredential()">${tr('panel.ssh.addProfileNow')}</button>
+                </div>`}
                 </div>
             <div class="form-group">
                 <label>${tr('panel.ssh.zeltroPath')} <span class="form-help">${tr('panel.ssh.zeltroPathHelp')}</span></label>
@@ -4860,6 +4950,7 @@ function renderSshProfiles(): void {
                        oninput="updateSshProfile(${i}, 'zeltroPath', this.value)"
                        placeholder="${tr('panel.ssh.zeltroPathPlaceholder')}">
             </div>
+            ${p.host ? autonomyBlock(p.id) : ''}
             <div class="ssh-actions">
                 <button class="btn btn-secondary btn-small" data-testid="ssh-test-${i}"
                         onclick="testSshProfile(${i})">${tr('panel.ssh.testConnection')}</button>
@@ -4879,6 +4970,8 @@ function renderSshProfiles(): void {
                  style="${sshInstallLogs[p.id] ? '' : 'display: none;'}">${escapeHtml(sshInstallLogs[p.id] || '')}</pre>
         </div>`;
     }).join('');
+    // A redraw on every edit: put the autonomy switches back from what is loaded.
+    for (const p of sshProfiles) renderHostAutonomy(p.id);
 }
 
 function addSshProfile(): void {
@@ -5038,6 +5131,8 @@ async function showSettings(tab: 'general' | 'appearance' | 'services' | 'hosts'
     renderSshCredentials();
     renderSshProfiles();
     await renderWslCard();
+    renderLocalHostCard();
+    for (const p of sshProfiles) if (p.host) void loadHostAutonomy(p.id);
 
     // Reflect the stored preference rather than the markup's default.
     const autoBox = document.getElementById('auto-update-check') as HTMLInputElement | null;
@@ -7793,7 +7888,14 @@ async function runAgentInstall(hostId: string, agent: string): Promise<void> {
     const result = await ipcRenderer.invoke('agent-install', hostId, agent);
     hostAiCaps.delete(hostId);
     if (agentReady?.mode !== 'install') return;
-    if (result.code === 0) {
+    // The installer's own verdict is not the last word: an install that worked
+    // was reported failed because ~/.local/bin was not on PATH yet (zeltro-cli
+    // before 7f010a6). What the host reports now is.
+    const installed = result.code === 0
+        || (await ipcRenderer.invoke('agent-status', hostId, agent).catch(() => ({})))?.installed === true;
+    if (agentReady?.mode !== 'install') return;
+    if (installed) {
+        await extendAutonomyTo(hostId, agent);
         showSuccess(tr('flow.agentReady.installed', { agent: agentName(agent), host: hostLabelOf(hostId) }));
         finishAgentReady(true);
         return;
@@ -9421,6 +9523,7 @@ async function submitEditProject(): Promise<void> {
 (window as any).chooseProfile = chooseProfile;
 (window as any).confirmProfileChoice = confirmProfileChoice;
 (window as any).cancelAgentReady = cancelAgentReady;
+(window as any).setHostAutonomy = setHostAutonomy;
 (window as any).retryAgentReady = retryAgentReady;
 (window as any).submitAgentSignInCode = submitAgentSignInCode;
 (window as any).openAgentSignInPage = openAgentSignInPage;

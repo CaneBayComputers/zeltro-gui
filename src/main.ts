@@ -1024,6 +1024,33 @@ ipcMain.handle('agent-status', async (_event: IpcMainInvokeEvent, hostId: string
   return { supported: true, ...out };
 });
 
+// Autonomy is per host (Shawn, Oct 2026): one switch for every agent installed
+// there, through `zeltro ai-unattended` (zeltro-cli ca3ac92), which writes the
+// agent's own approval setting and nothing else. `set` omitted reads it.
+// `supported: false` is a CLI without the command: the switch is not shown.
+async function agentAutonomy(hostId: string, agent: string, set?: boolean) {
+  const mode = set === undefined ? 'status' : set ? 'on' : 'off';
+  const result = await executorFor(hostId).exec(['ai-unattended', '--agent', agent, mode, '--json-output']);
+  const out = parseJsonLine(result.stdout);
+  return {
+    agent,
+    supported: out?.action === 'ai_unattended',
+    unattended: String(out?.unattended || 'unknown'),
+    error: out?.status === 'error' ? String(out.message || out.error || '') : ''
+  };
+}
+
+ipcMain.handle('host-autonomy', async (_event: IpcMainInvokeEvent, hostId: string, set?: boolean) => {
+  const caps = await aiCapsOf(hostId);
+  const agents: string[] = caps.installed || [];
+  // In parallel: each is its own zeltro run, and seven in a row took seconds.
+  const results = await Promise.all(agents.map((agent) => agentAutonomy(hostId, agent, set)));
+  return { reachable: caps.reachable !== false, supported: results.every((r) => r.supported), agents: results };
+});
+
+ipcMain.handle('agent-autonomy', async (_event: IpcMainInvokeEvent, hostId: string, agent: string, set: boolean) =>
+  agentAutonomy(hostId, agent, set));
+
 ipcMain.handle('agent-install', async (event: IpcMainInvokeEvent, hostId: string, agent: string) => {
   return executorFor(hostId).execStream(['ai-install', '--agent', agent], (chunk) => {
     if (!event.sender.isDestroyed()) event.sender.send('agent-install-data', chunk);
