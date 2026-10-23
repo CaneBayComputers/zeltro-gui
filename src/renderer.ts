@@ -5405,7 +5405,12 @@ async function maybeSetUpAi(): Promise<void> {
     const host = dashboardHosts[0]?.id || 'local';
     const caps = await aiCapsFor(host).catch(() => null);
     const agent = caps?.reachable !== false ? caps?.agent || '' : '';
-    if (agent && AI_AGENT_AUTH[agent]?.subscription) {
+    // Only an agent someone actually uses is carried over without asking: one
+    // signed in to its subscription. `zeltro configure` sets claude as every
+    // fresh host's agent, so the host's setting alone skipped this step for
+    // every new Linux and Mac install (Joe's laptop, Oct 2026).
+    const status = agent ? await ipcRenderer.invoke('agent-status', host, agent).catch(() => null) : null;
+    if (agent && AI_AGENT_AUTH[agent]?.subscription && status?.signed_in === true && status?.auth === 'subscription') {
         await ipcRenderer.invoke('save-ai-profile', { name: AI_AGENT_NAMES[agent] || agent, agent, auth: 'subscription', makeDefault: true });
         await loadAiProfiles();
         markAiSetupAsked();
