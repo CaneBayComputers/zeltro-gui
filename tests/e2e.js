@@ -4617,6 +4617,14 @@ async function run() {
           /case 'screenshot': \{[^]*?screenshotForAgent\(src\.session, path\)/.test(rendP)
           && /classList\.add\('capturing'\)/.test(rendP) && /Promise\.race\(\[page\.capturePage\(\)/.test(rendP)
           && /case 'report': \{[^]*?type: 'AgentReport'[^]*?redact: \[src\.project\]/.test(rendP));
+        // Found dry-running the Lovable migration video (Oct 2026).
+        check('a question in the terminal turns the session to it, and back to the app once answered',
+          /const TERMINAL_QUESTION = \/Enter to confirm\|trust this folder/.test(rendP) && /checkTerminalQuestion\(session\);/.test(rendP)
+          && /session\.promptSwitched && sessionTab\(session\) === 'terminal'\) setSessionTab\(session, 'preview'\)/.test(rendP));
+        check('a session opened before the first capability check still gets ZELTRO_GUI_SESSION',
+          /if \(!hostGuiActions\.has\(hostId\)\) await aiCapsOf\(hostId\)/.test(mainP));
+        check('the summary panel skips path-only titles and shows the agent\'s Markdown as formatting',
+          /\^\[\^\\s:\]\+:\\s\*\[~\/\]/.test(rendP) && /text\.innerHTML = summaryHtml\(/.test(rendP));
         check('an agent\'s question can be answered by typing, not only by its options',
           /const allowText = a\.allow_text === true \|\| options\.length === 0;/.test(rendP));
         // "Chat about element": the picker runs in a world of its own inside

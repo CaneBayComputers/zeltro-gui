@@ -962,7 +962,9 @@ app.on('before-quit', () => { for (const cleanup of [...liveKeyFiles]) void clea
 // session is only given ZELTRO_GUI_SESSION where something will read it.
 const hostGuiActions = new Map<string, boolean>();
 
-ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => {
+ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => aiCapsOf(hostId));
+
+async function aiCapsOf(hostId: string) {
   const result = await executorFor(hostId).exec(['ai-set', '--json-output']);
   // reachable: the host's CLI answered at all. Without it, "too old" would be
   // the wrong thing to tell anyone: there may be no Zeltro there.
@@ -987,7 +989,7 @@ ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string 
   } catch {
     return fallback;
   }
-});
+}
 
 ipcMain.handle('get-ssh-profiles', async (): Promise<SshProfile[]> => readSshProfiles());
 
@@ -3198,7 +3200,11 @@ ipcMain.handle('pty-start-on', async (
     return { ok: false, error: (error as Error).message };
   }
   // How `zeltro gui` says which session asked, so a reply or a notification
-  // lands on the right terminal. Only where the CLI knows the command.
+  // lands on the right terminal. Only where the CLI knows the command, which
+  // is asked now if nothing has asked yet: a session opened before the first
+  // check came back went without it, so its agent could not screenshot, ask
+  // or report a turn, and said "not a session the Zeltro app started".
+  if (!hostGuiActions.has(hostId)) await aiCapsOf(hostId).catch(() => null);
   if (hostGuiActions.get(hostId)) launch.env.ZELTRO_GUI_SESSION = sessionId;
 
   if (hostId === 'local') {
