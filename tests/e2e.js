@@ -4621,6 +4621,9 @@ async function run() {
         check('a question in the terminal turns the session to it, and back to the app once answered',
           /const TERMINAL_QUESTION = \/Enter to confirm\|trust this folder/.test(rendP) && /checkTerminalQuestion\(session\);/.test(rendP)
           && /session\.promptSwitched && sessionTab\(session\) === 'terminal'\) setSessionTab\(session, 'preview'\)/.test(rendP));
+        check('the uploads folder is kept out of git through .git/info/exclude, never the project\'s .gitignore',
+          /EXCLUDE_UPLOADS_SCRIPT\(path\.dirname\(dir\)\)/.test(mainP) && /\.git\/info\/exclude/.test(mainP)
+          && /EXCLUDE_UPLOADS_SCRIPT\(`\$\{projectsDir\}\/\$\{projectName\}`\)/.test(mainP));
         check('a session opened before the first capability check still gets ZELTRO_GUI_SESSION',
           /if \(!hostGuiActions\.has\(hostId\)\) await aiCapsOf\(hostId\)/.test(mainP));
         check('the summary panel skips path-only titles and shows the agent\'s Markdown as formatting',
