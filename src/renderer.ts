@@ -949,10 +949,33 @@ function renderAgentSummary(session: TerminalSession): void {
     const text = panel.querySelector('.agent-summary-text') as HTMLElement;
     const empty = panel.querySelector('.agent-summary-empty') as HTMLElement;
     title.textContent = session.activityTitle || '';
-    text.textContent = session.summary?.text || '';
+    text.innerHTML = summaryHtml(session.summary?.text || '');
     title.style.display = session.activityTitle ? '' : 'none';
     text.style.display = session.summary?.text ? '' : 'none';
     empty.style.display = session.activityTitle || session.summary?.text ? 'none' : '';
+}
+
+// Agents write their summaries in Markdown. The few pieces they use (bold,
+// code, bullets) are shown as such; everything else stays plain text, and all
+// of it is escaped first.
+function summaryHtml(text: string): string {
+    const inline = (s: string) => escapeHtml(s)
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/`([^`]+)`/g, '<code>$1</code>');
+    const out: string[] = [];
+    let list = false;
+    for (const line of text.split('\n')) {
+        const item = line.match(/^\s*[-*]\s+(.*)$/);
+        if (item) {
+            if (!list) { out.push('<ul>'); list = true; }
+            out.push(`<li>${inline(item[1]!)}</li>`);
+            continue;
+        }
+        if (list) { out.push('</ul>'); list = false; }
+        if (line.trim()) out.push(`<p>${inline(line.replace(/^#+\s*/, ''))}</p>`);
+    }
+    if (list) out.push('</ul>');
+    return out.join('');
 }
 
 function setAgentSummary(session: TerminalSession | undefined, text: string): void {
@@ -973,6 +996,46 @@ setInterval(() => {
         session.view.classList.toggle('agent-busy', working);
     }
 }, 500);
+
+// A question in the terminal must not wait unseen behind the App tab: the
+// first session in a project stops at Claude Code's "trust this folder?",
+// typed messages then went nowhere, and nothing said why (Oct 2026). When the
+// bottom of the terminal is asking something, the session turns to its
+// terminal, and back to the app once it is answered. A question the person
+// has already turned away from is left alone.
+const TERMINAL_QUESTION = /Enter to confirm|trust this folder|Do you want to (proceed|make this edit|create|run|allow)|Press Enter to continue|\((y\/n|Y\/n|y\/N)\)|\[(y\/n|Y\/n|y\/N)\]|Allow (once|always)\b/;
+const questionChecks = new Map<string, ReturnType<typeof setTimeout>>();
+
+function terminalQuestion(session: TerminalSession): string {
+    const buf = session.term.buffer.active;
+    for (let i = buf.length - 1, seen = 0; i >= 0 && seen < 18; i--) {
+        const line = buf.getLine(i)?.translateToString(true) || '';
+        if (!line.trim()) continue;
+        seen++;
+        const m = line.match(TERMINAL_QUESTION);
+        if (m) return line.trim();
+    }
+    return '';
+}
+
+function checkTerminalQuestion(session: TerminalSession): void {
+    clearTimeout(questionChecks.get(session.id));
+    questionChecks.set(session.id, setTimeout(() => {
+        if (session.exited || session.view.classList.contains('no-preview')) return;
+        const question = terminalQuestion(session);
+        if (question && question !== session.promptShown) {
+            session.promptShown = question;
+            if (sessionTab(session) === 'preview') {
+                session.promptSwitched = true;
+                setSessionTab(session, 'terminal');
+            }
+        } else if (!question && session.promptShown) {
+            session.promptShown = '';
+            if (session.promptSwitched && sessionTab(session) === 'terminal') setSessionTab(session, 'preview');
+            session.promptSwitched = false;
+        }
+    }, 400));
+}
 
 // Something happened on the tab not showing: the agent printed, or the app
 // was reloaded after a change. A dot says so until the tab is opened.
@@ -6068,6 +6131,9 @@ interface TerminalSession {
     /** What the agent says it is doing: its terminal title, and its latest summary. */
     activityTitle?: string;
     summary?: { text: string; at: number };
+    /** The terminal question the App tab was last turned away from, if any. */
+    promptShown?: string;
+    promptSwitched?: boolean;
 }
 
 // Sessions outlive selection: choosing another project hides a terminal, it
@@ -7287,7 +7353,11 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     // Agents name what they are on in the terminal's title (Claude Code keeps
     // it to a few words). Shown in the summary panel, without the spinner.
     term.onTitleChange((title: string) => {
-        session.activityTitle = String(title || '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
+        const clean = String(title || '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
+        // Only a title that says what the agent is on. Where it is ("shawn:
+        // ~/zeltro-projects/app", a path) or which program ("Claude Code") says
+        // nothing the panel needs.
+        session.activityTitle = /^[^\s:]+:\s*[~/]|^[~/]|^(claude( code)?|codex|gemini|qwen|aider|opencode)$/i.test(clean) ? '' : clean;
         renderAgentSummary(session);
     });
     watchWorkspaceSize();
@@ -7624,7 +7694,12 @@ async function openBuildTerminal(projectName: string, idea: string, host: string
 
 ipcRenderer.on('pty-data', (_event: any, payload: { sessionId: string; data: string }) => {
     const session = terminalSessions.get(payload.sessionId);
-    if (session) { session.term.write(payload.data); session.lastOutputAt = Date.now(); flagSessionTab(session, 'terminal'); }
+    if (session) {
+        session.term.write(payload.data);
+        session.lastOutputAt = Date.now();
+        flagSessionTab(session, 'terminal');
+        checkTerminalQuestion(session);
+    }
     noteOutput(payload.sessionId);
 });
 

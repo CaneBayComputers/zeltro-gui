@@ -3321,7 +3321,11 @@ body { overflow: hidden; }
     border-radius: 6px;
 }
 .agent-summary-title { font-weight: 600; color: var(--text-primary); margin-bottom: 0.2rem; }
-.agent-summary-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-summary-text { overflow-wrap: anywhere; }
+.agent-summary-text p { margin: 0 0 0.35rem; }
+.agent-summary-text ul { margin: 0 0 0.35rem; padding-left: 1.1rem; }
+.agent-summary-text li { margin: 0.1rem 0; }
+.agent-summary-text code { font-size: 0.75rem; padding: 0 0.25rem; border-radius: 3px; background: rgba(var(--overlay-rgb), 0.08); }
 .agent-summary-empty { color: var(--text-muted); font-style: italic; }
 .session-view .tile-compose-actions {
     flex: 0 0 auto;

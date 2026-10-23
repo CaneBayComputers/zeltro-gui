@@ -962,7 +962,9 @@ app.on('before-quit', () => { for (const cleanup of [...liveKeyFiles]) void clea
 // session is only given ZELTRO_GUI_SESSION where something will read it.
 const hostGuiActions = new Map<string, boolean>();
 
-ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => {
+ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => aiCapsOf(hostId));
+
+async function aiCapsOf(hostId: string) {
   const result = await executorFor(hostId).exec(['ai-set', '--json-output']);
   // reachable: the host's CLI answered at all. Without it, "too old" would be
   // the wrong thing to tell anyone: there may be no Zeltro there.
@@ -987,7 +989,7 @@ ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string 
   } catch {
     return fallback;
   }
-});
+}
 
 ipcMain.handle('get-ssh-profiles', async (): Promise<SshProfile[]> => readSshProfiles());
 
@@ -2023,6 +2025,15 @@ ipcMain.handle('github-logout', async (
 // a name someone will eventually commit, deploy or delete by mistake.
 const UPLOAD_DIR = '.zeltro-uploads';
 
+// The folder is Zeltro's, not the project's: listed in the repository's own
+// .git/info/exclude (never its .gitignore, which is the project's), so it is
+// never committed. A Lovable repo syncs both ways, and a committed
+// .zeltro-uploads/ would have turned up in the user's Lovable project (Oct
+// 2026). Quiet when the project is not a git repository.
+const EXCLUDE_UPLOADS_SCRIPT = (projectDir: string) =>
+  `d=${JSON.stringify(projectDir)}; [ -d "$d/.git" ] || exit 0; f="$d/.git/info/exclude"; `
+  + `mkdir -p "$d/.git/info"; grep -qxF '/${UPLOAD_DIR}/' "$f" 2>/dev/null || printf '%s\n' '/${UPLOAD_DIR}/' >> "$f"`;
+
 // Keep the name, drop the path and anything that could climb out of the folder.
 function safeUploadName(original: string): string {
   const base = path.basename(original).replace(/[/\\]/g, '');
@@ -2043,6 +2054,7 @@ ipcMain.handle('attach-files', async (
     if (hostId === 'local') {
       const dir = path.join(getProjectsDir(), projectName, UPLOAD_DIR);
       fs.mkdirSync(dir, { recursive: true });
+      spawnSync('/bin/sh', ['-c', EXCLUDE_UPLOADS_SCRIPT(path.dirname(dir))], { stdio: 'ignore' });
       const attached: string[] = [];
       for (const src of filePaths) {
         const name = safeUploadName(src);
@@ -2061,7 +2073,7 @@ ipcMain.handle('attach-files', async (
     }
 
     const remoteDir = `${projectsDir}/${projectName}/${UPLOAD_DIR}`;
-    const mk = await executor.execRaw(`mkdir -p ${JSON.stringify(remoteDir)}`);
+    const mk = await executor.execRaw(`mkdir -p ${JSON.stringify(remoteDir)} && { ${EXCLUDE_UPLOADS_SCRIPT(`${projectsDir}/${projectName}`)}; } || true`);
     if (mk.code !== 0) {
       return { ok: false, attached: [], error: t('sys.attach.cannotCreate', { dir: remoteDir, detail: mk.stderr }) };
     }
@@ -3198,7 +3210,11 @@ ipcMain.handle('pty-start-on', async (
     return { ok: false, error: (error as Error).message };
   }
   // How `zeltro gui` says which session asked, so a reply or a notification
-  // lands on the right terminal. Only where the CLI knows the command.
+  // lands on the right terminal. Only where the CLI knows the command, which
+  // is asked now if nothing has asked yet: a session opened before the first
+  // check came back went without it, so its agent could not screenshot, ask
+  // or report a turn, and said "not a session the Zeltro app started".
+  if (!hostGuiActions.has(hostId)) await aiCapsOf(hostId).catch(() => null);
   if (hostGuiActions.get(hostId)) launch.env.ZELTRO_GUI_SESSION = sessionId;
 
   if (hostId === 'local') {
