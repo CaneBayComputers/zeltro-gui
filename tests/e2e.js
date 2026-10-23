@@ -4444,6 +4444,7 @@ async function run() {
       check('a key-only agent offers no subscription sign-in',
         (await win.locator(t('ai-auth-subscription')).count()) === 0 && (await win.locator(t('ai-auth-api_key')).count()) === 1);
       await win.selectOption('#ai-agent', 'claude');
+      await win.click(t('ai-auth-subscription'));
       await win.waitForTimeout(100);
       check('a subscription profile asks for no key or endpoint',
         await win.isChecked(`${t('ai-auth-subscription')} input`) && !(await win.isVisible(t('ai-api-key'))) && !(await win.isVisible(t('ai-api-base'))));

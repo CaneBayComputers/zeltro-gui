@@ -1225,6 +1225,51 @@
             </div>
         </div>
 
+        <!--
+            Getting a project's agent ready on its host: installing it, and
+            signing it in to its subscription. The sign-in is the agent's own
+            (`zeltro ai-login`), run on the host; this shows its link, the code
+            to type there (Codex) or a box for the code to paste back (Claude).
+        -->
+        <div id="agent-ready-modal" class="modal" data-testid="agent-ready">
+            <div class="modal-content" style="max-width: 560px;">
+                <div class="modal-header">
+                    <h3 id="agent-ready-title">Sign in</h3>
+                    <button class="modal-close" onclick="cancelAgentReady()">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p id="agent-ready-intro" class="stage-intro" data-testid="agent-ready-intro"></p>
+                    <pre id="agent-ready-output" class="install-output" style="display: none;"></pre>
+                    <div id="agent-ready-link" class="agent-ready-link" style="display: none;">
+                        <button class="btn btn-secondary btn-small" data-testid="agent-ready-open"
+                                onclick="openAgentSignInPage()" data-i18n="flow.agentReady.openAgain">Open the sign-in page again</button>
+                        <button class="btn btn-secondary btn-small" data-testid="agent-ready-copy-link"
+                                onclick="copyAgentSignInLink()" data-i18n="flow.agentReady.copyLink">Copy link</button>
+                    </div>
+                    <div id="agent-ready-device" class="agent-ready-device" style="display: none;">
+                        <span data-i18n="flow.agentReady.deviceCode">Enter this code on that page:</span>
+                        <code id="agent-ready-device-code" data-testid="agent-ready-device-code"></code>
+                    </div>
+                    <div id="agent-ready-paste" class="form-group" style="display: none;">
+                        <label for="agent-ready-code" data-i18n="flow.agentReady.pasteCode">When you've signed in, the page shows a code. Paste it here:</label>
+                        <input type="text" id="agent-ready-code" data-testid="agent-ready-code" autocomplete="off" spellcheck="false"
+                               onkeydown="if (event.key === 'Enter') submitAgentSignInCode()">
+                        <div class="field-error" id="agent-ready-code-error"></div>
+                    </div>
+                    <p id="agent-ready-status" class="form-help" data-testid="agent-ready-status"></p>
+                    <div id="agent-ready-error" class="agent-warning" data-testid="agent-ready-error" style="display: none;"></div>
+                </div>
+                <div class="form-actions">
+                    <button class="btn btn-secondary" onclick="cancelAgentReady()" data-testid="agent-ready-cancel"
+                            id="agent-ready-cancel" data-i18n="common.cancel">Cancel</button>
+                    <button class="btn btn-secondary" id="agent-ready-retry" data-testid="agent-ready-retry" style="display: none;"
+                            onclick="retryAgentReady()" data-i18n="flow.agentReady.tryAgain">Try again</button>
+                    <button class="btn btn-primary" id="agent-ready-submit" data-testid="agent-ready-submit" style="display: none;"
+                            onclick="submitAgentSignInCode()" data-i18n="flow.agentReady.submitCode">Sign in</button>
+                </div>
+            </div>
+        </div>
+
         <div id="profile-chooser-modal" class="modal" data-testid="profile-chooser">
             <div class="modal-content" style="max-width: 560px;">
                 <div class="modal-header">

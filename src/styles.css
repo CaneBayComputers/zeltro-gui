@@ -3708,4 +3708,10 @@ body { overflow: hidden; }
     cursor: pointer; font-size: 0.85rem;
 }
 .auth-choice.selected { border-color: var(--neon-cyan); }
+.agent-ready-link { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 12px; }
+.agent-ready-device { display: flex; align-items: center; gap: 12px; margin: 8px 0 12px; }
+.agent-ready-device code {
+    font-size: 1.6em; letter-spacing: 0.12em; padding: 6px 14px; border-radius: 8px;
+    background: var(--bg-secondary); border: 1px solid var(--border-color); user-select: all;
+}
 .auth-choice small { color: var(--text-muted); text-transform: none; letter-spacing: normal; font-weight: 400; }
