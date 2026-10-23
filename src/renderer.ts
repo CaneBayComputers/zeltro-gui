@@ -1110,6 +1110,21 @@ function showPreviewPage(session: TerminalSession, url: string): void {
     };
     page.addEventListener('did-navigate', navigated);
     page.addEventListener('did-navigate-in-page', navigated);
+    // A dev server that is still starting answers through nginx with 502/503/504
+    // for a while (a cloned Lovable app: about 20 s after the clone said it was
+    // done, Oct 2026). Say it is starting and try again, rather than leaving an
+    // error page up; a real error still shows once a minute has gone by.
+    let startingTries = 0;
+    page.addEventListener('did-navigate', (e: any) => {
+        if ([502, 503, 504].includes(e.httpResponseCode) && startingTries < 20) {
+            startingTries++;
+            previewMessage(session, tr('panel.preview.starting'));
+            setTimeout(() => { if (page.isConnected) page.reload(); }, 3000);
+        } else {
+            if (startingTries) previewMessage(session, '');
+            startingTries = 0;
+        }
+    });
     page.addEventListener('did-start-loading', () => {
         previewMessage(session, '');
         session.view.classList.add('preview-loading');

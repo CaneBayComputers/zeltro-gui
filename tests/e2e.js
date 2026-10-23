@@ -4604,6 +4604,8 @@ async function run() {
           && /if \(isFolder\(project\)\) return null;/.test(rendP)
           && /if \(!session\.view\.classList\.contains\('no-preview'\)\) setSessionTab\(session, 'preview'\);/.test(rendP)
           && /sessionTab\(session\) !== 'terminal'\) return;/.test(rendP));
+        check('a preview of a dev server still starting (502/503/504) says so and retries',
+          /\[502, 503, 504\]\.includes\(e\.httpResponseCode\) && startingTries < 20/.test(rendP));
         check('the agent can refresh the preview, and a finished turn refreshes it',
           /case 'preview': \{[^]*?refreshSessionPreview\(src\.session, path\)/.test(rendP)
           && /if \(event === 'turn-done' \|\| event === 'build-done'\) refreshSessionPreview\(src\.session\);/.test(rendP));
