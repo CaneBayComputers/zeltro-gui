@@ -4613,12 +4613,14 @@ async function run() {
           && /prefs\.nodeIntegration = false/.test(mainP) && /prefs\.sandbox = true/.test(mainP)
           && /setWindowOpenHandler[\s\S]{0,160}action: 'deny'/.test(mainP));
         // Tabs since Oct 2026 (Shawn): App and Terminal, one at a time, the
-        // message box under both; every session opens on the app, after the
-        // terminal has measured itself, and is never fitted while hidden.
+        // message box under both; every session opens on the terminal (Shawn,
+        // Oct 2026: on the app, a first-run setup looked like nothing happening),
+        // and the terminal is never fitted while hidden.
         check('the preview and the terminal are tabs of the session, and folder projects get only the terminal',
           /view\.appendChild\(tabs\);\s*view\.appendChild\(preview\);\s*view\.appendChild\(viewport\);\s*view\.appendChild\(compose\);/.test(rendP)
           && /if \(isFolder\(project\)\) return null;/.test(rendP)
-          && /if \(!session\.view\.classList\.contains\('no-preview'\)\) setSessionTab\(session, 'preview'\);/.test(rendP)
+          && !/if \(!session\.view\.classList\.contains\('no-preview'\)\) setSessionTab\(session, 'preview'\);/.test(rendP)
+          && /const first: SessionTab = 'terminal';/.test(rendP)
           && /sessionTab\(session\) !== 'terminal'\) return;/.test(rendP));
         check('a preview of a dev server still starting (502/503/504) says so and retries',
           /\[502, 503, 504\]\.includes\(e\.httpResponseCode\) && startingTries < 20/.test(rendP));
