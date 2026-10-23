@@ -97,7 +97,7 @@
   "dash.projects.disabled": "{name} disabled — find it under the \"Disabled\" filter.",
   "dash.projects.enableFailed": "Could not enable {name}: {error}",
   "dash.projects.enabled": "{name} enabled. Start it when you are ready.",
-  "dash.projects.firstBody": "Get started by creating a new PHP, Laravel, or WordPress project",
+  "dash.projects.firstBody": "Describe what you want and Zeltro builds it, or start from a framework, an app or a plain folder.",
   "dash.projects.firstTitle": "Create Your First Project",
   "dash.projects.hiddenByFilter_one": "{count} project hidden by the current filter.",
   "dash.projects.hiddenByFilter_other": "{count} projects hidden by the current filter.",

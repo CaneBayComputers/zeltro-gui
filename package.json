@@ -297,6 +297,8 @@
       "include": "packaging/installer.nsh",
       "installerIcon": "assets/icon.ico",
       "uninstallerIcon": "assets/icon.ico",
+      "installerSidebar": "packaging/installer-sidebar.bmp",
+      "uninstallerSidebar": "packaging/installer-sidebar.bmp",
       "artifactName": "Zeltro-Setup-${version}.${ext}"
     },
     "publish": [

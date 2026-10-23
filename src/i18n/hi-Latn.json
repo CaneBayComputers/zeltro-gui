@@ -97,7 +97,7 @@
   "dash.projects.disabled": "{name} disable ho gaya — ise \"Disabled\" filter mein dhoondhein.",
   "dash.projects.enableFailed": "{name} enable nahi ho paaya: {error}",
   "dash.projects.enabled": "{name} enable ho gaya. Jab aap ready hon tab start karein.",
-  "dash.projects.firstBody": "Ek naya PHP, Laravel ya WordPress project banakar shuru karein",
+  "dash.projects.firstBody": "Batayein aapko kya chahiye aur Zeltro use bana dega, ya kisi framework, app ya saade folder se shuru karein.",
   "dash.projects.firstTitle": "Apna pehla project banayein",
   "dash.projects.hiddenByFilter_one": "Abhi ke filter ki wajah se {count} project chhupa hua hai.",
   "dash.projects.hiddenByFilter_other": "Abhi ke filter ki wajah se {count} projects chhupe hue hain.",

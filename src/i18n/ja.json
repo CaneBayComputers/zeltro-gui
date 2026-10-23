@@ -88,7 +88,7 @@
   "dash.projects.disabled": "{name} を無効化しました。「無効」フィルターで表示できます。",
   "dash.projects.enableFailed": "{name} を有効化できませんでした: {error}",
   "dash.projects.enabled": "{name} を有効化しました。準備ができたら開始してください。",
-  "dash.projects.firstBody": "新しい PHP、Laravel、または WordPress プロジェクトを作成して始めましょう",
+  "dash.projects.firstBody": "作りたいものを説明すれば Zeltro が作ります。フレームワーク、アプリ、またはフォルダーから始めることもできます。",
   "dash.projects.firstTitle": "最初のプロジェクトを作成",
   "dash.projects.hiddenByFilter_other": "{count} 件のプロジェクトが現在のフィルターで非表示になっています。",
   "dash.projects.hostDidNotRespond_html": "⚠️ <strong>{host}</strong> から応答がありません — {error}",

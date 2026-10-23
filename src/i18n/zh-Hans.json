@@ -88,7 +88,7 @@
   "dash.projects.disabled": "{name} 已停用，可在“已停用”筛选中找到。",
   "dash.projects.enableFailed": "无法启用 {name}：{error}",
   "dash.projects.enabled": "{name} 已启用，准备好后即可启动。",
-  "dash.projects.firstBody": "新建一个 PHP、Laravel 或 WordPress 项目，开始使用吧",
+  "dash.projects.firstBody": "描述你想要的，Zeltro 就会构建它；也可以从框架、应用或普通文件夹开始。",
   "dash.projects.firstTitle": "创建你的第一个项目",
   "dash.projects.hiddenByFilter_other": "当前筛选隐藏了 {count} 个项目。",
   "dash.projects.hostDidNotRespond_html": "⚠️ <strong>{host}</strong> 无响应 — {error}",
