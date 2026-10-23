@@ -646,7 +646,7 @@
   "panel.createAi.nameNeeded": "Your description does not suggest a name — pick one.",
   "panel.createAi.recommended": "Recommended",
   "panel.createAi.sudoFailed": "Could not authenticate for the hosts file change. Run it from a terminal instead.",
-  "panel.createAi.tagApp": "ready to run — live in about 2 minutes",
+  "panel.createAi.tagApp": "ready to run — live in minutes, no build",
   "panel.createAi.tagFramework": "custom build — exactly what you asked for, more time and tokens",
   "panel.session.aiProfile": "AI profile",
   "panel.session.attachFiles": "Attach files for the agent to read",

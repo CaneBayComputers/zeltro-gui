@@ -646,7 +646,7 @@
   "panel.createAi.nameNeeded": "Deine Beschreibung legt keinen Namen nahe — wähle einen.",
   "panel.createAi.recommended": "Empfohlen",
   "panel.createAi.sudoFailed": "Authentifizierung für die Änderung der hosts-Datei fehlgeschlagen. Führe es stattdessen im Terminal aus.",
-  "panel.createAi.tagApp": "sofort einsatzbereit — läuft in etwa 2 Minuten",
+  "panel.createAi.tagApp": "sofort einsatzbereit — in Minuten live, ohne Build",
   "panel.createAi.tagFramework": "individueller Build — genau das, was du wolltest, braucht mehr Zeit und Tokens",
   "panel.session.aiProfile": "KI-Profil",
   "panel.session.attachFiles": "Dateien anhängen, die der Agent lesen soll",

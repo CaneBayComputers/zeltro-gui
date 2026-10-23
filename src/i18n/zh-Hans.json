@@ -631,7 +631,7 @@
   "panel.createAi.nameNeeded": "从你的描述中看不出合适的名称——请自己起一个。",
   "panel.createAi.recommended": "推荐",
   "panel.createAi.sudoFailed": "修改 hosts 文件时身份验证失败。请改为在终端中运行。",
-  "panel.createAi.tagApp": "开箱即用——约 2 分钟即可上线",
+  "panel.createAi.tagApp": "开箱即用 — 几分钟上线，无需构建",
   "panel.createAi.tagFramework": "定制构建——完全按你的要求来，但耗时和 token 更多",
   "panel.session.aiProfile": "AI 配置",
   "panel.session.attachFiles": "附加文件供智能体读取",

@@ -646,7 +646,7 @@
   "panel.createAi.nameNeeded": "Aapke description se koi naam nahi nikalta — ek naam chunein.",
   "panel.createAi.recommended": "Recommended",
   "panel.createAi.sudoFailed": "Hosts file badalne ke liye authenticate nahi ho paaye. Ise terminal se chalayein.",
-  "panel.createAi.tagApp": "chalne ko ready — lagbhag 2 minute mein live",
+  "panel.createAi.tagApp": "chalne ko taiyaar — kuch minute mein live, koi build nahin",
   "panel.createAi.tagFramework": "custom build — bilkul wahi jo aapne maanga, zyada time aur tokens",
   "panel.session.aiProfile": "AI profile",
   "panel.session.attachFiles": "Agent ke padhne ke liye files attach karein",

@@ -661,7 +661,7 @@
   "panel.createAi.nameNeeded": "Sua descrição não sugere um nome — escolha um.",
   "panel.createAi.recommended": "Recomendado",
   "panel.createAi.sudoFailed": "Não foi possível autenticar para alterar o arquivo hosts. Execute em um terminal.",
-  "panel.createAi.tagApp": "pronto para rodar — no ar em cerca de 2 minutos",
+  "panel.createAi.tagApp": "pronto para usar — no ar em minutos, sem build",
   "panel.createAi.tagFramework": "construção sob medida — exatamente o que você pediu, mais tempo e tokens",
   "panel.session.aiProfile": "Perfil de IA",
   "panel.session.attachFiles": "Anexar arquivos para o agente ler",

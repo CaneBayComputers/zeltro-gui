@@ -631,7 +631,7 @@
   "panel.createAi.nameNeeded": "説明から名前を推測できません — 名前を付けてください。",
   "panel.createAi.recommended": "推奨",
   "panel.createAi.sudoFailed": "hosts ファイルの変更のための認証ができませんでした。ターミナルから実行してください。",
-  "panel.createAi.tagApp": "すぐに使える — 約 2 分で稼働",
+  "panel.createAi.tagApp": "すぐに使える — ビルド不要、数分で公開",
   "panel.createAi.tagFramework": "カスタムビルド — 要望どおりに作成、時間とトークンは多めにかかります",
   "panel.session.aiProfile": "AI プロファイル",
   "panel.session.attachFiles": "エージェントに読ませるファイルを添付",
