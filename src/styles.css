@@ -915,6 +915,7 @@ span.status-indicator {
 #agent-ready-modal .modal-header, #agent-ready-modal .form-actions { flex: 0 0 auto; }
 #wsl-setup-modal .modal-body,
 #agent-ready-modal .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+#agent-ready-modal .agent-warning { overflow-wrap: anywhere; }
 
 .modal-content {
     background: var(--card-bg);
