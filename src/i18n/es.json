@@ -869,6 +869,8 @@
   "sys.hostSetup.installing": "Instalando la CLI de Zeltro y Docker…",
   "sys.hostSetup.installFailed": "El instalador de Zeltro se detuvo (código {code}) antes de dejar Zeltro listo.",
   "sys.hostSetup.configuring": "Configurando Zeltro…",
+  "sys.hostSetup.startingServices": "Iniciando los servicios compartidos…",
+  "sys.hostSetup.servicesFailed": "No se pudieron iniciar los servicios compartidos (salida {code}). La salida de arriba explica por qué.",
   "sys.hostSetup.configureFailed": "La configuración de Zeltro falló (código {code}).",
   "sys.ssh.notJson": "zeltro se ejecutó, pero su salida no era JSON",
   "sys.ssh.ok_many": "{count} proyectos · {path}",

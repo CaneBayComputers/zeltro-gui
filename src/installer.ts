@@ -418,6 +418,10 @@ async function startInstallation(): Promise<void> {
             backBtn.style.display = 'none';
         }
         
+        // A retry starts clean: the last attempt's error stayed under a
+        // finished install and read as if this one had failed too.
+        document.querySelectorAll('.installer-step .error-message').forEach((el) => el.remove());
+
         // Installs the Zeltro CLI (and Docker) first if they're missing, then
         // configures: a downloaded package brings only the app.
         updateProgress(10, tr('setup.progress.configuring'));

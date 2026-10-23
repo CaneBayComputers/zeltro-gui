@@ -854,6 +854,8 @@
   "sys.hostSetup.installing": "Zeltro CLI und Docker werden installiert …",
   "sys.hostSetup.installFailed": "Das Zeltro-Installationsprogramm wurde beendet (Exit {code}), bevor Zeltro eingerichtet war.",
   "sys.hostSetup.configuring": "Zeltro wird konfiguriert …",
+  "sys.hostSetup.startingServices": "Gemeinsame Dienste werden gestartet…",
+  "sys.hostSetup.servicesFailed": "Das Starten der gemeinsamen Dienste ist fehlgeschlagen (Exit {code}). Die Ausgabe oben nennt den Grund.",
   "sys.hostSetup.configureFailed": "Die Konfiguration von Zeltro ist fehlgeschlagen (Exit {code}).",
   "sys.ssh.notJson": "zeltro lief, aber die Ausgabe war kein JSON",
   "sys.ssh.ok_one": "{count} Projekt · {path}",

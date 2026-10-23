@@ -2418,6 +2418,18 @@ async function hostSetup(hostId: string, opts: HostSetupOptions, onData: (chunk:
       if (configure.code !== 0 || (await run('grep -qs "^PROJECTS_DIR=" /etc/zeltro-cli/.env')).code !== 0) {
         return { ok: false, reason: 'configure', detail: t('sys.hostSetup.configureFailed', { code: configure.code }) };
       }
+    } else {
+      // Configured already, as after a configure that wrote its settings and
+      // then failed starting a service (a port an old install still held, on
+      // Joe's laptop): setup isn't done until the shared services run.
+      line(t('sys.hostSetup.startingServices'));
+      const command = `${REMOTE_PATH_PREFIX} NO_COLOR=1 ${shq(bin)} start-services`;
+      const started = await run(detected === 'mac'
+        ? command
+        : `sudo -n -u "$(id -un)" -H env PATH="$PATH" bash -c ${shq(command)}`, { onData });
+      if (started.code !== 0) {
+        return { ok: false, reason: 'configure', detail: t('sys.hostSetup.servicesFailed', { code: started.code }) };
+      }
     }
     return { ok: true };
   } finally {

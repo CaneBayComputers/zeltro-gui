@@ -854,6 +854,8 @@
   "sys.hostSetup.installing": "Zeltro CLI aur Docker install ho rahe hain…",
   "sys.hostSetup.installFailed": "Zeltro installer ruk gaya (exit {code}), Zeltro taiyaar hone se pehle.",
   "sys.hostSetup.configuring": "Zeltro configure ho raha hai…",
+  "sys.hostSetup.startingServices": "Shared services shuru ho rahi hain…",
+  "sys.hostSetup.servicesFailed": "Shared services shuru nahin ho sakin (exit {code}). Upar ka output wajah batata hai.",
   "sys.hostSetup.configureFailed": "Zeltro configure nahin ho saka (exit {code}).",
   "sys.ssh.notJson": "zeltro chala lekin uska output JSON nahi tha",
   "sys.ssh.ok_one": "{count} project · {path}",
