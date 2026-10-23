@@ -4393,7 +4393,7 @@ function renderSshCredentials(): void {
                         <label>${tr('panel.ssh.password')}</label>
                         <input type="password" data-testid="cred-password-${i}"
                                placeholder="${c.hasSecret ? tr('panel.ssh.passwordSaved') : tr('panel.ssh.passwordNotSet')}"
-                               oninput="updateSshCredential(${i}, 'newSecret', this.value)">
+                               onchange="updateSshCredential(${i}, 'newSecret', this.value)">
                         ${c.hasSecret ? `<button class="btn btn-secondary btn-small" data-testid="cred-clear-${i}"
                                     onclick="clearSshSecret(${i})">${tr('panel.ssh.removeSavedPassword')}</button>` : ''}
                     </div>`
@@ -4452,6 +4452,10 @@ async function addSshCredential(): Promise<void> {
     renderSshProfiles();
 }
 
+// The password is saved on change (leaving the field), not per keystroke:
+// saving it re-renders the list, which took focus from the field after the
+// first character, so a typed password was saved as its first letter (found
+// adding an SSH host from the Windows app, Oct 2026).
 async function updateSshCredential(index: number, field: string, value: string): Promise<void> {
     const c = sshCredentials[index];
     if (!c) return;
