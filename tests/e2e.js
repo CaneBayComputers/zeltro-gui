@@ -4566,6 +4566,11 @@ async function run() {
           /spawn\('sudo', \['-n', \.\.\.pkg\.install\(linuxUpdateFile\)\]/.test(mainU)
           && /password is required\|[^\n]*\.test\(result\.stderr\)\) \{\s*result = await collect\(spawn\('pkexec'/.test(mainU));
       }
+      {
+        const mainA = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
+        check('the Linux account is made even when a group by its name already exists',
+          /useradd -m -s \/bin\/bash -G sudo \$\(getent group \$\{user\} >\/dev\/null && echo "-g \$\{user\}"\) \$\{user\}/.test(mainA));
+      }
       check('a distro WSL can\'t find is named as one',
         W.classifyInstallFailure('Error code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND') === 'wsl.error.distroNotFound');
       {

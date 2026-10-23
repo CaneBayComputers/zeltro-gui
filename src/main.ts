@@ -5447,7 +5447,11 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
     "cat > /etc/wsl.conf <<'CONF'",
     '[boot]', 'systemd=true', '[user]', `default=${user}`,
     'CONF',
-    `id ${user} >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo ${user}`,
+    // A group by that name may already exist (a name Ubuntu ships as a group, or
+    // one left by an earlier attempt), and useradd then refuses with exit 9
+    // ("group exists - use -g"), on every retry. A real user hit it (Oct 2026).
+    // The user then joins that group instead.
+    `id ${user} >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo $(getent group ${user} >/dev/null && echo "-g ${user}") ${user}`,
     `echo '${user} ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/${user}`,
     `chmod 440 /etc/sudoers.d/${user}`
   ].join('\n'), { user: 'root', onData: log });
