@@ -907,6 +907,16 @@ span.status-indicator {
 #settings-modal .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 #settings-modal #settings-footer { margin-top: 0; }
 
+/* The same for the windows a long output grows: Windows setup with its
+   Details open pushed Close below the screen (HP laptop, Oct 2026). */
+#wsl-setup-modal .modal-content,
+#agent-ready-modal .modal-content { display: flex; flex-direction: column; overflow: hidden; }
+#wsl-setup-modal .modal-header, #wsl-setup-modal .form-actions,
+#agent-ready-modal .modal-header, #agent-ready-modal .form-actions { flex: 0 0 auto; }
+#wsl-setup-modal .modal-body,
+#agent-ready-modal .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+#agent-ready-modal .agent-warning { overflow-wrap: anywhere; }
+
 .modal-content {
     background: var(--card-bg);
     border: 2px solid var(--neon-cyan);

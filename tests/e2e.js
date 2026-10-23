@@ -4450,6 +4450,8 @@ async function run() {
         await win.isChecked(`${t('ai-auth-subscription')} input`) && !(await win.isVisible(t('ai-api-key'))) && !(await win.isVisible(t('ai-api-base'))));
       check('a profile does not offer autonomy, which belongs to a host',
         !(await win.isVisible('#ai-unattended-group')));
+      check('an untouched name follows the agent', (await win.inputValue(t('ai-profile-name'))) === 'Claude Code');
+      await win.fill(t('ai-profile-name'), '');
       await win.click(t('ai-settings-save'));
       check('a profile needs a name', ((await win.textContent('#ai-profile-name-error')) || '').length > 0);
 

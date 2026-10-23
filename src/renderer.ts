@@ -5502,6 +5502,12 @@ async function onAiAgentChange(): Promise<void> {
     clearFieldErrors();
 
     const agent = (document.getElementById('ai-agent') as HTMLSelectElement)?.value || '';
+    // A name that is just an agent's name (or none yet) follows the agent:
+    // picking Codex left a first-run profile called "Claude Code".
+    const nameField = document.getElementById('ai-profile-name') as HTMLInputElement | null;
+    if (nameField && agent && (!nameField.value.trim() || Object.values(AI_AGENT_NAMES).includes(nameField.value.trim()))) {
+        nameField.value = AI_AGENT_NAMES[agent] || agent;
+    }
     const rules = AI_AGENT_RULES[agent];
 
     const status = document.getElementById('ai-agent-status');
@@ -5627,13 +5633,9 @@ async function refreshModelOptions(apiBase: string): Promise<void> {
 
 let aiSettingsStreaming = false;
 
-// Which <pre> an agent install is streaming into, when it is not the settings
-// panel's own.
-let installStreamTarget = '';
-
 ipcRenderer.on('command-stream-data', (_event: any, payload: { type: string; data: string }) => {
-    if (!aiSettingsStreaming && !installStreamTarget) return;
-    const output = document.getElementById(installStreamTarget || 'ai-settings-output');
+    if (!aiSettingsStreaming) return;
+    const output = document.getElementById('ai-settings-output');
     if (!output) return;
     output.textContent += payload.data.replace(/\x1b\[[0-9;]*m/g, '');
     output.scrollTop = output.scrollHeight;
@@ -5859,21 +5861,10 @@ async function checkCreateReady(): Promise<void> {
     const problem = await profileProblem(createProfileId, createHost);
 
     if (warning) {
-        warning.innerHTML = escapeHtml(problem.message) + (problem.install
-            ? ` <button class="btn btn-secondary btn-small" data-testid="create-install"
-                    onclick="installForCreate('${escapeHtml(problem.install)}')">${tr('panel.createAi.installThere')}</button>`
-            : '') + chooseAiButton(problem);
+        warning.innerHTML = escapeHtml(problem.message) + chooseAiButton(problem);
         warning.style.display = problem.message ? 'block' : 'none';
     }
     if (classifyBtn) classifyBtn.disabled = !!problem.message;
-}
-
-async function installForCreate(agent: string): Promise<void> {
-    if (await installAgentOn(createHost, agent, 'create-install-output')) {
-        const output = document.getElementById('create-install-output');
-        if (output) output.style.display = 'none';
-        await checkCreateReady();
-    }
 }
 
 function setCreateStage(stage: 'idea' | 'thinking' | 'choose' | 'building'): void {
@@ -7674,7 +7665,7 @@ async function aiCapsFor(hostId: string, fresh = false): Promise<HostAiCaps> {
 // Can this profile run on this host? An empty message means yes; anything else
 // is the sentence to show instead of starting a session. `install` names an
 // agent that is only missing, which the chooser can offer to put there.
-interface ProfileProblem { message: string; install?: string; /** Offer Settings → AI. */ settings?: boolean; }
+interface ProfileProblem { message: string; /** Offer Settings → AI. */ settings?: boolean; }
 
 async function profileProblem(profileId: string, hostId: string): Promise<ProfileProblem> {
     const hostLabel = dashboardHosts.find((h) => h.id === hostId)?.label || hostId;
@@ -7694,12 +7685,8 @@ async function profileProblem(profileId: string, hostId: string): Promise<Profil
     if (!caps.overrides) {
         return { message: tr('flow.chooser.tooOld', { host: hostLabel }) };
     }
-    if (caps.installed && !caps.installed.includes(profile.agent)) {
-        return {
-            message: tr('flow.chooser.notInstalled', { agent: AI_AGENT_NAMES[profile.agent] || profile.agent, host: hostLabel }),
-            install: profile.agent
-        };
-    }
+    // An agent that is only missing is not a problem: ensureAgentReady installs
+    // it on the way into any session, with its output in front of the user.
     return { message: '' };
 }
 
@@ -7967,27 +7954,6 @@ function cancelAgentReady(): void {
     finishAgentReady(false);
 }
 
-// Put a missing agent on a host WITHOUT making it that host's default —
-// `ai-set --install-only`. Before that existed, installing meant switching.
-async function installAgentOn(hostId: string, agent: string, outputId: string): Promise<boolean> {
-    const output = document.getElementById(outputId);
-    if (output) { output.textContent = ''; output.style.display = 'block'; }
-    aiSettingsStreaming = false;
-    installStreamTarget = outputId;
-    try {
-        const result = await ipcRenderer.invoke('execute-zeltro-stream-on', hostId,
-            'ai-set', ['--install-only', '--agent', agent]);
-        hostAiCaps.delete(hostId);
-        if (result.code !== 0) {
-            showError(tr('flow.agentInstall.failed', { agent, code: result.code }));
-            return false;
-        }
-        return true;
-    } finally {
-        installStreamTarget = '';
-    }
-}
-
 // --- The chooser Modify opens -------------------------------------------------
 
 let pendingModify: { project: string; host: string } | null = null;
@@ -8045,10 +8011,7 @@ async function confirmProfileChoice(): Promise<void> {
     if (problem.message) {
         const warning = document.getElementById('profile-chooser-warning');
         if (warning) {
-            warning.innerHTML = escapeHtml(problem.message) + (problem.install
-                ? ` <button class="btn btn-secondary btn-small" data-testid="profile-install"
-                        onclick="installFromChooser('${escapeHtml(problem.install)}')">${tr('flow.chooser.installThere')}</button>`
-                : '') + chooseAiButton(problem);
+            warning.innerHTML = escapeHtml(problem.message) + chooseAiButton(problem);
             warning.style.display = 'block';
         }
         return;
@@ -8058,17 +8021,6 @@ async function confirmProfileChoice(): Promise<void> {
     // Picked here, it becomes the project's profile from now on.
     await setProjectProfile(host, project, chosenProfileId);
     await startResumeSession(project, host, chosenProfileId);
-}
-
-async function installFromChooser(agent: string): Promise<void> {
-    if (!pendingModify) return;
-    const ok = await installAgentOn(pendingModify.host, agent, 'profile-chooser-output');
-    if (ok) {
-        const warning = document.getElementById('profile-chooser-warning');
-        if (warning) warning.style.display = 'none';
-        showSuccess(tr('flow.chooser.installedOpening', { agent: AI_AGENT_NAMES[agent] || agent }));
-        await confirmProfileChoice();
-    }
 }
 
 // Continue the AI session on an existing project.
@@ -8097,7 +8049,7 @@ async function modifyWithAI(projectName: string): Promise<void> {
     await loadAiProfiles();
     const profileId = projectProfileId(host, projectName);
     const problem = await profileProblem(profileId, host);
-    if (!problem.message || problem.install) {
+    if (!problem.message) {
         await startResumeSession(projectName, host, profileId);
         return;
     }
@@ -9468,14 +9420,12 @@ async function submitEditProject(): Promise<void> {
 (window as any).showProfileChooser = showProfileChooser;
 (window as any).chooseProfile = chooseProfile;
 (window as any).confirmProfileChoice = confirmProfileChoice;
-(window as any).installFromChooser = installFromChooser;
 (window as any).cancelAgentReady = cancelAgentReady;
 (window as any).retryAgentReady = retryAgentReady;
 (window as any).submitAgentSignInCode = submitAgentSignInCode;
 (window as any).openAgentSignInPage = openAgentSignInPage;
 (window as any).copyAgentSignInLink = copyAgentSignInLink;
 (window as any).ensureAgentReady = ensureAgentReady;
-(window as any).installForCreate = installForCreate;
 (window as any).setCreateHost = setCreateHost;
 (window as any).setCreateProfile = setCreateProfile;
 (window as any).loadAiProfiles = loadAiProfiles;

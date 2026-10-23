@@ -106,7 +106,7 @@
   "dash.projects.disabled": "{name} desactivado: lo encontrarás con el filtro \"Desactivados\".",
   "dash.projects.enableFailed": "No se pudo activar {name}: {error}",
   "dash.projects.enabled": "{name} activado. Inícialo cuando quieras.",
-  "dash.projects.firstBody": "Empieza creando un nuevo proyecto PHP, Laravel o WordPress",
+  "dash.projects.firstBody": "Describe lo que quieres y Zeltro lo construye, o empieza con un framework, una app o una carpeta.",
   "dash.projects.firstTitle": "Crea tu primer proyecto",
   "dash.projects.hiddenByFilter_many": "{count} proyectos ocultos por el filtro actual.",
   "dash.projects.hiddenByFilter_one": "{count} proyecto oculto por el filtro actual.",

@@ -4455,8 +4455,10 @@ interface LiveProcess {
 // command on the other side, so it reports its own pid (exec keeps it the
 // same) and is killed by that. The marker line is taken out of the output.
 const LIVE_PID_MARK = '__ZELTRO_PID__';
+// `command` must already end in `exec <program> ...`: assignments go before
+// exec, which passes them on ("exec PATH=... zeltro" ran a program called PATH=...).
 function livePidScript(command: string): string {
-  return `echo ${LIVE_PID_MARK} $$; exec ${command}`;
+  return `echo ${LIVE_PID_MARK} $$; ${command}`;
 }
 
 // The process and everything under it, deepest first: a signal to the zeltro
@@ -4568,10 +4570,10 @@ class SshExecutor implements Executor {
   // spawns. Both are required and for different reasons — see
   // REMOTE_ZELTRO_CANDIDATES and REMOTE_PATH_PREFIX. Shared by exec and
   // execStream so the two cannot drift apart on either point.
-  private zeltroCommand(args: string[], env: CommandEnv = {}): string {
+  private zeltroCommand(args: string[], env: CommandEnv = {}, exec = false): string {
     const bin = this.profile.zeltroPath || REMOTE_ZELTRO_CANDIDATES[0];
     const quoted = args.map((a) => `'${a.replace(/'/g, `'\\''`)}'`).join(' ');
-    return `${REMOTE_PATH_PREFIX} NO_COLOR=1 ${remoteEnvPrefix(env)} ${bin} ${quoted}`;
+    return `${REMOTE_PATH_PREFIX} NO_COLOR=1 ${remoteEnvPrefix(env)} ${exec ? 'exec ' : ''}${bin} ${quoted}`;
   }
 
   private connect(): Promise<any> {
@@ -4753,7 +4755,7 @@ class SshExecutor implements Executor {
   }
 
   live(args: string[], env: CommandEnv = {}): LiveProcess {
-    const command = livePidScript(this.zeltroCommand(args, env));
+    const command = livePidScript(this.zeltroCommand(args, env, true));
     return remoteLive((onChunk) => {
       let channel: any = null;
       const queued: string[] = [];
@@ -4828,8 +4830,8 @@ class WslExecutor implements Executor {
     return this.host.zeltroPath || REMOTE_ZELTRO_CANDIDATES[0]!;
   }
 
-  private zeltroCommand(args: string[], env: CommandEnv = {}): string {
-    return `${REMOTE_PATH_PREFIX} NO_COLOR=1 ${remoteEnvPrefix(env)} ${this.zeltroBin()} ${args.map(shq).join(' ')}`;
+  private zeltroCommand(args: string[], env: CommandEnv = {}, exec = false): string {
+    return `${REMOTE_PATH_PREFIX} NO_COLOR=1 ${remoteEnvPrefix(env)} ${exec ? 'exec ' : ''}${this.zeltroBin()} ${args.map(shq).join(' ')}`;
   }
 
   /** Run a bash script in the distro. `user` defaults to the distro's Zeltro user. */
@@ -4878,7 +4880,7 @@ class WslExecutor implements Executor {
   }
 
   live(args: string[], env: CommandEnv = {}): LiveProcess {
-    const script = livePidScript(this.zeltroCommand(args, env));
+    const script = livePidScript(this.zeltroCommand(args, env, true));
     return remoteLive((onChunk) => {
       let child: ChildProcess | null = null;
       const done = new Promise<number>((resolve) => {
