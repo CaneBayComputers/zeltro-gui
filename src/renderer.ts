@@ -918,9 +918,11 @@ function wireComposeResize(bar: HTMLElement): void {
 }
 
 // The app preview and the terminal are tabs of a session (Shawn, Oct 2026),
-// with the message box under both. Every session opens on the app (Shawn:
-// "it should default show app tab"); a project with no app has only the
-// terminal. Each session then keeps whichever tab it was switched to.
+// with the message box under both. Every session opens on the terminal, so
+// the agent starting up (a first-run setup, a question) is in plain sight;
+// on the App tab it looked as if nothing was happening (Shawn, Oct 2026,
+// reversing "open on the app" from the day before). A project with no app has
+// only the terminal. Each session then keeps whichever tab it was switched to.
 type SessionTab = 'preview' | 'terminal';
 
 function sessionTab(session: TerminalSession): SessionTab {
@@ -5405,7 +5407,12 @@ async function maybeSetUpAi(): Promise<void> {
     const host = dashboardHosts[0]?.id || 'local';
     const caps = await aiCapsFor(host).catch(() => null);
     const agent = caps?.reachable !== false ? caps?.agent || '' : '';
-    if (agent && AI_AGENT_AUTH[agent]?.subscription) {
+    // Only an agent someone actually uses is carried over without asking: one
+    // signed in to its subscription. `zeltro configure` sets claude as every
+    // fresh host's agent, so the host's setting alone skipped this step for
+    // every new Linux and Mac install (Joe's laptop, Oct 2026).
+    const status = agent ? await ipcRenderer.invoke('agent-status', host, agent).catch(() => null) : null;
+    if (agent && AI_AGENT_AUTH[agent]?.subscription && status?.signed_in === true && status?.auth === 'subscription') {
         await ipcRenderer.invoke('save-ai-profile', { name: AI_AGENT_NAMES[agent] || agent, agent, auth: 'subscription', makeDefault: true });
         await loadAiProfiles();
         markAiSetupAsked();
@@ -7582,9 +7589,6 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     const started = await ipcRenderer.invoke('pty-start-on', hostId,
         id, options.cwd, options.command, options.args, options.profileId || '',
         term.cols, term.rows);
-    // Every session opens on the app (Shawn, Oct 2026). Only now: a terminal
-    // opened hidden measures zero rows, and the agent would start with no size.
-    if (!session.view.classList.contains('no-preview')) setSessionTab(session, 'preview');
     if (started.ok) {
         const profile = aiProfiles.find((p) => p.id === options.profileId);
         track('ai_session_opened', {
