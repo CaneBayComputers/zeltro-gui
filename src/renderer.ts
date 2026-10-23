@@ -4857,6 +4857,11 @@ function renderSshProfiles(): void {
                         <option value="${escapeHtml(c.id)}"${p.credentialId === c.id ? ' selected' : ''}
                             >${escapeHtml(c.label || c.user || tr('panel.ssh.unnamed'))}</option>`).join('')}
                 </select>
+                ${sshCredentials.length ? '' : `
+                <div class="form-help" data-testid="ssh-no-profiles-${i}">${tr('panel.ssh.noProfilesHint')}
+                    <button class="btn btn-secondary btn-small" data-testid="ssh-add-profile-${i}"
+                            onclick="showRemotesTab('profiles'); addSshCredential()">${tr('panel.ssh.addProfileNow')}</button>
+                </div>`}
                 </div>
             <div class="form-group">
                 <label>${tr('panel.ssh.zeltroPath')} <span class="form-help">${tr('panel.ssh.zeltroPathHelp')}</span></label>
@@ -7797,7 +7802,13 @@ async function runAgentInstall(hostId: string, agent: string): Promise<void> {
     const result = await ipcRenderer.invoke('agent-install', hostId, agent);
     hostAiCaps.delete(hostId);
     if (agentReady?.mode !== 'install') return;
-    if (result.code === 0) {
+    // The installer's own verdict is not the last word: an install that worked
+    // was reported failed because ~/.local/bin was not on PATH yet (zeltro-cli
+    // before 7f010a6). What the host reports now is.
+    const installed = result.code === 0
+        || (await ipcRenderer.invoke('agent-status', hostId, agent).catch(() => ({})))?.installed === true;
+    if (agentReady?.mode !== 'install') return;
+    if (installed) {
         showSuccess(tr('flow.agentReady.installed', { agent: agentName(agent), host: hostLabelOf(hostId) }));
         finishAgentReady(true);
         return;
