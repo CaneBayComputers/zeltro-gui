@@ -679,6 +679,8 @@ interface UiSettings {
   /** Restarted into the firmware settings to turn on virtualization; WSL setup
    *  checks again by itself on the next launch. */
   wslAfterFirmware?: boolean;
+  /** The optional first-run AI setup has been offered (or a profile made). */
+  aiSetupAsked?: boolean;
 }
 
 function uiSettingsPath(): string {
@@ -768,13 +770,20 @@ function sendUiZoom(direction: -1 | 0 | 1): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ui-zoom', direction);
 }
 
+// Kept only to recognise what older versions stored: the app no longer has a
+// "Host default" (Shawn, Oct 2026). Every AI session runs as a profile.
 const HOST_DEFAULT_PROFILE = 'host-default';
 const AI_AGENTS = ['claude', 'codex', 'gemini', 'qwen', 'aider', 'opencode', 'hermes'];
+
+/** How a profile's agent signs in: its own subscription login, a provider key, or a custom endpoint. */
+type AiAuth = 'subscription' | 'api_key' | 'endpoint';
+const AI_AUTHS: AiAuth[] = ['subscription', 'api_key', 'endpoint'];
 
 interface StoredAiProfile {
   id: string;
   name: string;
   agent: string;
+  auth: AiAuth;
   model: string;
   apiBase: string;
   /** encryptSecret() output, or '' for none. */
@@ -782,8 +791,11 @@ interface StoredAiProfile {
 }
 
 interface AiProfileStore {
+  /** A profile's id, or '' when there are none: Zeltro works without AI. */
   defaultId: string;
   profiles: StoredAiProfile[];
+  /** "host:project" -> the profile that project's AI uses. Unset: the default. */
+  projects: Record<string, string>;
 }
 
 function aiProfilesPath(): string {
@@ -797,12 +809,19 @@ function readAiProfiles(): AiProfileStore {
       .filter((p: any) => p && typeof p.id === 'string' && AI_AGENTS.includes(p.agent))
       .map((p: any) => ({
         id: p.id, name: String(p.name || p.agent), agent: p.agent,
+        // Profiles from before sign-in types: an endpoint says endpoint, a key
+        // says key, and otherwise the agent signs in on its own.
+        auth: AI_AUTHS.includes(p.auth) ? p.auth : p.apiBase ? 'endpoint' : p.apiKey ? 'api_key' : 'subscription',
         model: String(p.model || ''), apiBase: String(p.apiBase || ''), apiKey: String(p.apiKey || '')
       }));
-    const defaultId = profiles.some((p) => p.id === raw.defaultId) ? raw.defaultId : HOST_DEFAULT_PROFILE;
-    return { defaultId, profiles };
+    const defaultId = profiles.some((p) => p.id === raw.defaultId) ? raw.defaultId : (profiles[0]?.id || '');
+    const projects: Record<string, string> = {};
+    for (const [key, id] of Object.entries(raw.projects && typeof raw.projects === 'object' ? raw.projects : {})) {
+      if (typeof id === 'string' && profiles.some((p) => p.id === id)) projects[key] = id;
+    }
+    return { defaultId, profiles, projects };
   } catch {
-    return { defaultId: HOST_DEFAULT_PROFILE, profiles: [] };
+    return { defaultId: '', profiles: [], projects: {} };
   }
 }
 
@@ -815,17 +834,29 @@ ipcMain.handle('get-ai-profiles', async () => {
   return {
     defaultId: store.defaultId,
     // hasKey, never the key.
-    profiles: store.profiles.map(({ apiKey, ...rest }) => ({ ...rest, hasKey: !!apiKey }))
+    profiles: store.profiles.map(({ apiKey, ...rest }) => ({ ...rest, hasKey: !!apiKey })),
+    projects: store.projects
   };
 });
 
+// Which profile a project's AI runs as. '' clears it, back to the default.
+ipcMain.handle('set-project-profile', async (_event: IpcMainInvokeEvent, hostId: string, project: string, profileId: string) => {
+  const store = readAiProfiles();
+  const key = `${hostId}:${project}`;
+  if (profileId && !store.profiles.some((p) => p.id === profileId)) return { ok: false };
+  if (profileId) store.projects[key] = profileId; else delete store.projects[key];
+  writeAiProfiles(store);
+  return { ok: true };
+});
+
 ipcMain.handle('save-ai-profile', async (_event: IpcMainInvokeEvent, input: {
-  id?: string; name: string; agent: string; model?: string; apiBase?: string;
-  apiKey?: string; clearKey?: boolean;
+  id?: string; name: string; agent: string; auth?: AiAuth; model?: string; apiBase?: string;
+  apiKey?: string; clearKey?: boolean; makeDefault?: boolean;
 }): Promise<{ ok: boolean; id?: string; error?: string }> => {
   const name = String(input?.name || '').trim();
   if (!name) return { ok: false, error: t('sys.profiles.nameRequired') };
   if (!AI_AGENTS.includes(input.agent)) return { ok: false, error: t('sys.profiles.unknownAgent', { agent: input.agent }) };
+  const auth: AiAuth = AI_AUTHS.includes(input.auth as AiAuth) ? input.auth as AiAuth : 'subscription';
 
   const store = readAiProfiles();
   const existing = input.id ? store.profiles.find((p) => p.id === input.id) : undefined;
@@ -836,19 +867,27 @@ ipcMain.handle('save-ai-profile', async (_event: IpcMainInvokeEvent, input: {
 
   // The key field is write-only, like the settings panel's: blank keeps what
   // is stored, and clearing has to be asked for.
-  const apiKey = input.apiKey ? encryptSecret(input.apiKey)
+  // A subscription signs in on its own, so it keeps no key; only an endpoint
+  // has an address.
+  const apiKey = auth === 'subscription' ? ''
+    : input.apiKey ? encryptSecret(input.apiKey)
     : input.clearKey ? '' : (existing?.apiKey || '');
+  const apiBase = auth === 'endpoint' ? String(input.apiBase || '').trim() : '';
+  if (auth === 'api_key' && !apiKey) return { ok: false, error: t('sys.profiles.keyRequired') };
+  if (auth === 'endpoint' && !apiBase) return { ok: false, error: t('sys.profiles.endpointRequired') };
 
   const profile: StoredAiProfile = {
     id: existing?.id || crypto.randomUUID(),
-    name, agent: input.agent,
+    name, agent: input.agent, auth,
     model: String(input.model || '').trim(),
-    apiBase: String(input.apiBase || '').trim(),
+    apiBase,
     apiKey
   };
   store.profiles = existing
     ? store.profiles.map((p) => (p.id === profile.id ? profile : p))
     : [...store.profiles, profile];
+  // The first profile, or one asked to be, is the default.
+  if (input.makeDefault || !store.defaultId) store.defaultId = profile.id;
   writeAiProfiles(store);
   return { ok: true, id: profile.id };
 });
@@ -856,16 +895,17 @@ ipcMain.handle('save-ai-profile', async (_event: IpcMainInvokeEvent, input: {
 ipcMain.handle('delete-ai-profile', async (_event: IpcMainInvokeEvent, id: string) => {
   const store = readAiProfiles();
   store.profiles = store.profiles.filter((p) => p.id !== id);
-  // Deleting the default hands the job back to the host's own setting rather
-  // than promoting some other profile nobody chose.
-  if (store.defaultId === id) store.defaultId = HOST_DEFAULT_PROFILE;
+  // Deleting the default makes the next profile the default (or none is left);
+  // projects that used the deleted one go back to the default.
+  if (store.defaultId === id) store.defaultId = store.profiles[0]?.id || '';
+  for (const [key, pid] of Object.entries(store.projects)) if (pid === id) delete store.projects[key];
   writeAiProfiles(store);
   return { ok: true };
 });
 
 ipcMain.handle('set-default-ai-profile', async (_event: IpcMainInvokeEvent, id: string) => {
   const store = readAiProfiles();
-  if (id !== HOST_DEFAULT_PROFILE && !store.profiles.some((p) => p.id === id)) return { ok: false };
+  if (!store.profiles.some((p) => p.id === id)) return { ok: false };
   store.defaultId = id;
   writeAiProfiles(store);
   return { ok: true };
@@ -4824,6 +4864,11 @@ ipcMain.handle('terms-state', async () => ({
 ipcMain.handle('terms-accept', async () => {
   writeUiSettings({ termsAccepted: TERMS_VERSION });
   return { accepted: true };
+});
+
+ipcMain.handle('ai-setup-asked', async (_event: IpcMainInvokeEvent, mark = false) => {
+  if (mark) writeUiSettings({ aiSetupAsked: true });
+  return readUiSettings().aiSetupAsked === true;
 });
 
 ipcMain.handle('terms-decline', async () => {

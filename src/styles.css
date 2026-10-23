@@ -3698,3 +3698,14 @@ body { overflow: hidden; }
     font-size: 0.82rem;
     word-break: break-all;
 }
+
+/* How an AI profile signs in: one choice per way the agent supports. */
+.auth-choices { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.auth-choice {
+    display: flex; align-items: center; gap: 0.45rem;
+    padding: 0.45rem 0.75rem;
+    border: 1px solid var(--border-subtle); border-radius: 8px;
+    cursor: pointer; font-size: 0.85rem;
+}
+.auth-choice.selected { border-color: var(--neon-cyan); }
+.auth-choice small { color: var(--text-muted); text-transform: none; letter-spacing: normal; font-weight: 400; }

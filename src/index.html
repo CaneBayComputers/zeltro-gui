@@ -174,6 +174,10 @@
                     </div>
 
                     <div id="new-folder-form" data-testid="new-folder-form" style="display: none;">
+                        <div class="form-group project-ai-profile" style="display: none;">
+                            <label for="folder-ai-profile" data-i18n="page.newProject.aiProfile">AI profile</label>
+                            <select id="folder-ai-profile" data-testid="folder-ai-profile"></select>
+                        </div>
                         <div class="form-group">
                             <label for="folder-name" data-i18n="page.newProject.name.label">Project Name</label>
                             <input type="text" id="folder-name" data-testid="folder-name" maxlength="80">
@@ -193,6 +197,10 @@
                     </div>
 
                     <div id="add-folder-form" data-testid="add-folder-form" style="display: none;">
+                        <div class="form-group project-ai-profile" style="display: none;">
+                            <label for="add-folder-ai-profile" data-i18n="page.newProject.aiProfile">AI profile</label>
+                            <select id="add-folder-ai-profile" data-testid="add-folder-ai-profile"></select>
+                        </div>
                         <div class="form-group">
                             <label for="add-folder-path" data-i18n="page.newProject.addFolder.path">Folder</label>
                             <div class="directory-input">
@@ -217,6 +225,10 @@
                     </div>
 
                     <form id="new-project-form" style="display: none;">
+                        <div class="form-group project-ai-profile" style="display: none;">
+                            <label for="project-ai-profile" data-i18n="page.newProject.aiProfile">AI profile</label>
+                            <select id="project-ai-profile" data-testid="project-ai-profile"></select>
+                        </div>
                         <div class="form-group">
                             <label data-i18n="page.newProject.name.label">Project Name</label>
                             <input type="text" id="project-name" data-testid="project-name" placeholder="My Awesome Project" data-i18n-placeholder="page.newProject.name.placeholder" required>
@@ -362,6 +374,12 @@
                         <div class="form-group">
                             <label data-i18n="page.editProject.description">Description</label>
                             <input type="text" id="edit-description" data-testid="edit-description" placeholder="Optional description" data-i18n-placeholder="page.editProject.descriptionPlaceholder">
+                        </div>
+
+                        <div class="form-group project-ai-profile" style="display: none;">
+                            <label for="edit-ai-profile" data-i18n="page.newProject.aiProfile">AI profile</label>
+                            <select id="edit-ai-profile" data-testid="edit-ai-profile"></select>
+                            <small class="form-help" data-i18n="page.editProject.aiProfileHelp">The AI agent this project's sessions use.</small>
                         </div>
 
                         <div class="form-group">
@@ -762,8 +780,8 @@
                 <div class="modal-body" data-settings-panel="ai" style="display: none;">
                     <div id="ai-profiles-view">
                         <p class="stage-intro" data-i18n="page.settings.ai.intro">
-                            The agent setups you pick from when you open a session. The default is
-                            pre-selected in Modify and in Create with AI.
+                            Each profile is an AI agent and how it signs in. New projects use the
+                            default; a project can use another one from its Edit window.
                         </p>
                         <div id="ai-profile-list" class="ai-profile-list" data-testid="ai-profile-list"></div>
                         <button class="btn btn-secondary btn-small" data-testid="ai-profile-add"
@@ -791,7 +809,6 @@
                     <div class="form-group">
                         <label for="ai-agent" data-i18n="page.settings.ai.agent">Agent</label>
                         <select id="ai-agent" data-testid="ai-agent" onchange="onAiAgentChange()">
-                            <option value="" data-i18n="page.settings.ai.agentNone">None — disable AI features</option>
                             <option value="claude">Claude Code</option>
                             <option value="codex">Codex</option>
                             <option value="gemini">Gemini</option>
@@ -802,6 +819,14 @@
                         </select>
                         <span class="form-help" id="ai-agent-status"></span>
                         <div class="agent-warning" id="ai-node-warning" style="display: none;"></div>
+                    </div>
+                    <!-- How the agent signs in: its own subscription login, a
+                         provider key, or a custom endpoint. Only what the chosen
+                         agent supports is offered. -->
+                    <div class="form-group" id="ai-auth-group">
+                        <label data-i18n="page.settings.ai.signIn">How it signs in</label>
+                        <div class="auth-choices" id="ai-auth-choices" data-testid="ai-auth-choices" role="radiogroup"></div>
+                        <span class="form-help" id="ai-auth-help" data-testid="ai-auth-help"></span>
                     </div>
 
                     <div class="form-group">
@@ -816,7 +841,7 @@
                         <div class="field-error" id="ai-model-error"></div>
                     </div>
 
-                    <div class="form-group">
+                    <div class="form-group" id="ai-api-key-group">
                         <label for="ai-api-key"><span data-i18n="page.settings.ai.apiKey">API Key</span> <span class="form-help" id="ai-key-req"></span></label>
                         <input type="password" id="ai-api-key" data-testid="ai-api-key" placeholder="Leave blank to use the agent's own sign-in" data-i18n-placeholder="page.settings.ai.apiKeyPlaceholder">
                         <span class="form-help" id="ai-key-note"></span>
@@ -890,7 +915,7 @@
                     </div>
                 </div>
                 <div class="form-actions" id="settings-footer" style="display: none;">
-                    <button class="btn btn-secondary" onclick="showAiProfileList()" data-i18n="common.cancel">Cancel</button>
+                    <button class="btn btn-secondary" onclick="cancelAiEditor()" id="ai-editor-cancel" data-testid="ai-editor-cancel" data-i18n="common.cancel">Cancel</button>
                     <button class="btn btn-primary" onclick="saveAiEditor()" data-testid="ai-settings-save" data-i18n="common.save">Save</button>
                 </div>
             </div>
@@ -1248,6 +1273,10 @@
                             <p class="app-list-empty" data-i18n="page.installApp.loading">Loading catalogue…</p>
                         </div>
 
+                        <div class="form-group project-ai-profile" style="display: none;">
+                            <label for="install-ai-profile" data-i18n="page.newProject.aiProfile">AI profile</label>
+                            <select id="install-ai-profile" data-testid="install-ai-profile"></select>
+                        </div>
                         <div class="form-group">
                             <label for="install-project-name" data-i18n="page.installApp.name">Project Name (optional):</label>
                             <input type="text" id="install-project-name" maxlength="50"
@@ -1287,6 +1316,10 @@
                 </div>
                 <div class="modal-body">
                     <form id="clone-project-form">
+                        <div class="form-group project-ai-profile" style="display: none;">
+                            <label for="clone-ai-profile" data-i18n="page.newProject.aiProfile">AI profile</label>
+                            <select id="clone-ai-profile" data-testid="clone-ai-profile"></select>
+                        </div>
                         <div class="form-group">
                             <label for="clone-repo-url" data-i18n="page.clone.url">Git Repository URL:</label>
                             <input type="url" id="clone-repo-url" data-testid="clone-repo-url" name="repoUrl" required placeholder="https://github.com/user/repo.git">
