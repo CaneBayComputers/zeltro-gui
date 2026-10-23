@@ -1110,6 +1110,21 @@ function showPreviewPage(session: TerminalSession, url: string): void {
     };
     page.addEventListener('did-navigate', navigated);
     page.addEventListener('did-navigate-in-page', navigated);
+    // A dev server that is still starting answers through nginx with 502/503/504
+    // for a while (a cloned Lovable app: about 20 s after the clone said it was
+    // done, Oct 2026). Say it is starting and try again, rather than leaving an
+    // error page up; a real error still shows once a minute has gone by.
+    let startingTries = 0;
+    page.addEventListener('did-navigate', (e: any) => {
+        if ([502, 503, 504].includes(e.httpResponseCode) && startingTries < 20) {
+            startingTries++;
+            previewMessage(session, tr('panel.preview.starting'));
+            setTimeout(() => { if (page.isConnected) page.reload(); }, 3000);
+        } else {
+            if (startingTries) previewMessage(session, '');
+            startingTries = 0;
+        }
+    });
     page.addEventListener('did-start-loading', () => {
         previewMessage(session, '');
         session.view.classList.add('preview-loading');
@@ -1318,10 +1333,6 @@ function previewOpenExternal(project: string): void {
 // On top of the interface size, for the terminal alone: A−/A+ on a session's
 // bar, Ctrl+scroll over the terminal, or Appearance. Ctrl+=/− are the
 // interface size's.
-// The built-in AI profile meaning "no override: the host's own setting". Up
-// here because several initialisers further down read it at load time.
-const HOST_DEFAULT_PROFILE = 'host-default';
-
 const TERMINAL_FONT_KEY = 'zeltro-gui-terminal-font';
 const TERMINAL_FONT_MIN = 9;
 const TERMINAL_FONT_MAX = 28;
@@ -2426,6 +2437,7 @@ async function createFolderProject(): Promise<void> {
         display_name: sanitizeMetadata(name), description: description ? sanitizeMetadata(description) : '', emoji: '📁'
     }, host);
     track('project_created', { method: 'folder' });
+    await projectCreatedWith(host, projectName, selectedProfile('folder-ai-profile'));
     closeModal();
     showSuccess(tr('flow.newProject.folderCreated', { name }));
     await loadProjects();
@@ -2467,6 +2479,7 @@ async function addExistingFolder(): Promise<void> {
     }
     const projectName = String(out.project_name || name);
     track('project_created', { method: 'add_folder' });
+    await projectCreatedWith(newProjectHost, projectName, selectedProfile('add-folder-ai-profile'));
     closeModal();
     showSuccess(tr('flow.newProject.folderAdded', { name: projectName }));
     await loadProjects();
@@ -2911,6 +2924,7 @@ function showProjectKindStep(): void {
 }
 
 async function chooseProjectKind(kind: 'framework' | 'app' | 'folder' | 'existing'): Promise<void> {
+    await Promise.all(['folder-ai-profile', 'add-folder-ai-profile', 'project-ai-profile'].map((id) => fillProfileSelect(id)));
     if (kind === 'folder' || kind === 'existing') {
         // Small forms of their own: no framework, database or GitHub options.
         clearFieldErrors();
@@ -5116,16 +5130,18 @@ function showServicesTab(which: 'status' | 'optional'): void {
 // --- AI profiles in Settings ---------------------------------------------------
 
 // null: the list is showing. Otherwise the profile being edited — '' for a new
-// one, HOST_DEFAULT_PROFILE for the host's own configuration.
+// one.
 let editingProfileId: string | null = null;
 
 async function renderAiProfileList(): Promise<void> {
     await loadAiProfiles();
     const list = document.getElementById('ai-profile-list');
     if (list) {
-        list.innerHTML = aiProfiles.map((p) => {
+        // None yet: Zeltro works without AI, and this says so.
+        list.innerHTML = aiProfiles.length === 0
+            ? `<p class="app-list-empty" data-testid="ai-profiles-empty">${tr('panel.aiProfiles.empty')}</p>`
+            : aiProfiles.map((p) => {
             const id = escapeHtml(p.id);
-            const isHost = p.id === HOST_DEFAULT_PROFILE;
             return `
             <div class="ai-profile-card${p.id === defaultAiProfileId ? ' is-default' : ''}" data-testid="ai-profile-${id}">
                 <label class="ai-profile-default" title="${tr('panel.aiProfiles.defaultTitle')}">
@@ -5136,15 +5152,13 @@ async function renderAiProfileList(): Promise<void> {
                 </label>
                 <div class="ai-profile-main">
                     <strong>${escapeHtml(aiProfileLabel(p))}</strong>
-                    <span class="form-help">${escapeHtml(isHost
-                        ? tr('panel.aiProfiles.hostDefaultDetail')
-                        : aiProfileDetail(p))}</span>
+                    <span class="form-help">${escapeHtml(aiProfileDetail(p))}</span>
                 </div>
                 <div class="ai-profile-actions">
                     <button class="icon-btn" title="${tr('common.edit')}" aria-label="${tr('panel.aiProfiles.editAria', { name: escapeHtml(aiProfileLabel(p)) })}"
                             data-testid="ai-profile-edit-${id}" onclick="editAiProfile('${id}')">${icon('edit')}</button>
-                    ${isHost ? '' : `<button class="icon-btn icon-danger" title="${tr('common.delete')}" aria-label="${tr('panel.aiProfiles.deleteAria', { name: escapeHtml(p.name) })}"
-                            data-testid="ai-profile-delete-${id}" onclick="deleteAiProfile('${id}')">${icon('trash')}</button>`}
+                    <button class="icon-btn icon-danger" title="${tr('common.delete')}" aria-label="${tr('panel.aiProfiles.deleteAria', { name: escapeHtml(p.name) })}"
+                            data-testid="ai-profile-delete-${id}" onclick="deleteAiProfile('${id}')">${icon('trash')}</button>
                 </div>
             </div>`;
         }).join('');
@@ -5169,10 +5183,14 @@ function showAiProfileList(): void {
     syncSettingsFooter();
 }
 
+// The sign-in choice being edited, and whether the editor is the optional
+// first-run step (which adds "Skip" and makes the profile the default).
+let editingAuth: AiAuth = 'subscription';
+let aiFirstRun = false;
+
 async function editAiProfile(id: string): Promise<void> {
     editingProfileId = id;
     clearFieldErrors();
-    const isHost = id === HOST_DEFAULT_PROFILE;
     const profile = aiProfiles.find((p) => p.id === id);
 
     const listView = document.getElementById('ai-profiles-view');
@@ -5181,61 +5199,150 @@ async function editAiProfile(id: string): Promise<void> {
     if (editor) editor.style.display = '';
 
     const title = document.getElementById('ai-editor-title');
-    if (title) title.textContent = isHost ? tr('panel.aiEditor.hostDefault') : profile ? tr('panel.aiEditor.editTitle', { name: profile.name }) : tr('panel.aiEditor.newProfile');
+    if (title) title.textContent = aiFirstRun ? tr('panel.aiEditor.firstRunTitle')
+        : profile ? tr('panel.aiEditor.editTitle', { name: profile.name }) : tr('panel.aiEditor.newProfile');
     const intro = document.getElementById('ai-editor-intro');
-    if (intro) {
-        intro.textContent = isHost
-            ? tr('panel.aiEditor.hostIntro')
-            : tr('panel.aiEditor.profileIntro');
-    }
+    if (intro) intro.textContent = aiFirstRun ? tr('panel.aiEditor.firstRunIntro') : tr('panel.aiEditor.profileIntro');
+    const back = document.querySelector('[data-testid="ai-profile-back"]') as HTMLElement | null;
+    if (back) back.style.display = aiFirstRun ? 'none' : '';
 
-    const nameGroup = document.getElementById('ai-profile-name-group');
-    if (nameGroup) nameGroup.style.display = isHost ? 'none' : '';
-    // "None" only means something for a host: a profile IS an agent.
-    const noneOption = document.querySelector('#ai-agent option[value=""]') as HTMLOptionElement | null;
-    if (noneOption) { noneOption.hidden = !isHost; noneOption.disabled = !isHost; }
+    const hostGroup = document.getElementById('ai-host-group');
+    if (hostGroup) hostGroup.style.display = 'none';
+    // Autonomy is a property of an agent on a host, not of a profile.
+    const unattendedGroup = document.getElementById('ai-unattended-group');
+    if (unattendedGroup) unattendedGroup.style.display = 'none';
+    cliCaps = await ipcRenderer.invoke('get-cli-capabilities');
 
-    if (isHost) {
-        // The host form, exactly as before profiles: host picker, unattended,
-        // and a save that runs `zeltro ai-set` on that host.
-        await loadAiSettingsForm();
-    } else {
-        const hostGroup = document.getElementById('ai-host-group');
-        if (hostGroup) hostGroup.style.display = 'none';
-        cliCaps = await ipcRenderer.invoke('get-cli-capabilities');
-        (document.getElementById('ai-profile-name') as HTMLInputElement).value = profile?.name || '';
-        (document.getElementById('ai-agent') as HTMLSelectElement).value = profile?.agent || 'claude';
-        (document.getElementById('ai-model') as HTMLInputElement).value = profile?.model || '';
-        (document.getElementById('ai-api-base') as HTMLInputElement).value = profile?.apiBase || '';
-        (document.getElementById('ai-api-key') as HTMLInputElement).value = '';
+    const agent = profile?.agent || 'claude';
+    (document.getElementById('ai-profile-name') as HTMLInputElement).value = profile?.name || (aiFirstRun ? AI_AGENT_NAMES[agent] || agent : '');
+    (document.getElementById('ai-agent') as HTMLSelectElement).value = agent;
+    (document.getElementById('ai-model') as HTMLInputElement).value = profile?.model || '';
+    (document.getElementById('ai-api-base') as HTMLInputElement).value = profile?.apiBase || '';
+    (document.getElementById('ai-api-key') as HTMLInputElement).value = '';
+    editingAuth = profile?.auth || authChoices(agent)[0] || 'api_key';
 
-        // Autonomy is a property of an agent on a host, not of a profile, so it
-        // is only offered on Host default.
-        const unattendedGroup = document.getElementById('ai-unattended-group');
-        if (unattendedGroup) unattendedGroup.style.display = 'none';
+    const note = document.getElementById('ai-key-note');
+    if (note) note.textContent = profile?.hasKey ? tr('panel.aiEditor.keyStored') : '';
+    const clearGroup = document.getElementById('ai-clear-key-group');
+    const clearBox = document.getElementById('ai-clear-key') as HTMLInputElement | null;
+    if (clearGroup) clearGroup.style.display = 'none';
+    if (clearBox) clearBox.checked = false;
 
-        const note = document.getElementById('ai-key-note');
-        if (note) note.textContent = profile?.hasKey ? tr('panel.aiEditor.keyStored') : tr('panel.aiEditor.noKey');
-        const clearGroup = document.getElementById('ai-clear-key-group');
-        const clearBox = document.getElementById('ai-clear-key') as HTMLInputElement | null;
-        if (clearGroup) clearGroup.style.display = profile?.hasKey ? 'block' : 'none';
-        if (clearBox) clearBox.checked = false;
-
-        const output = document.getElementById('ai-settings-output-wrap');
-        if (output) output.style.display = 'none';
-        apiBaseRevealed = false;
-        await onAiAgentChange();
-    }
+    const output = document.getElementById('ai-settings-output-wrap');
+    if (output) output.style.display = 'none';
+    apiBaseRevealed = true;
+    await onAiAgentChange();
     syncSettingsFooter();
-    if (!isHost) (document.getElementById('ai-profile-name') as HTMLInputElement | null)?.focus();
+    (document.getElementById('ai-profile-name') as HTMLInputElement | null)?.focus();
+}
+
+// The sign-in choices the selected agent supports, and the fields each needs.
+function renderAuthChoices(): void {
+    const agent = (document.getElementById('ai-agent') as HTMLSelectElement)?.value || '';
+    const choices = authChoices(agent);
+    if (!choices.includes(editingAuth)) editingAuth = choices[0] || 'api_key';
+    const sub = AI_AGENT_AUTH[agent]?.subscription || '';
+    const label: Record<AiAuth, string> = {
+        subscription: tr('panel.aiEditor.authSubscription'),
+        api_key: tr('panel.aiEditor.authKey'),
+        endpoint: tr('panel.aiEditor.authEndpoint')
+    };
+    const sublabel: Record<AiAuth, string> = {
+        subscription: sub,
+        api_key: tr('panel.aiEditor.authKeySub'),
+        endpoint: AI_AGENT_AUTH[agent]?.endpoint === 'anthropic' ? tr('panel.aiEditor.authEndpointAnthropic')
+            : AI_AGENT_AUTH[agent]?.endpoint === 'openai-responses' ? tr('panel.aiEditor.authEndpointResponses')
+            : tr('panel.aiEditor.authEndpointOpenAi')
+    };
+    const host = document.getElementById('ai-auth-choices');
+    if (host) {
+        host.innerHTML = choices.map((c) => `
+            <label class="auth-choice${c === editingAuth ? ' selected' : ''}" data-testid="ai-auth-${c}">
+                <input type="radio" name="ai-auth" value="${c}" ${c === editingAuth ? 'checked' : ''} onchange="setEditingAuth('${c}')">
+                <span>${escapeHtml(label[c])}${sublabel[c] ? ` <small>${escapeHtml(sublabel[c])}</small>` : ''}</span>
+            </label>`).join('');
+    }
+    const help = document.getElementById('ai-auth-help');
+    if (help) {
+        help.textContent = editingAuth === 'subscription'
+            ? tr('panel.aiEditor.authSubscriptionHelp', { agent: AI_AGENT_NAMES[agent] || agent, account: sub })
+            : editingAuth === 'api_key' ? tr('panel.aiEditor.authKeyHelp') : tr('panel.aiEditor.authEndpointHelp');
+    }
+    const show = (id: string, on: boolean) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+    const profile = aiProfiles.find((p) => p.id === editingProfileId);
+    show('ai-api-key-group', editingAuth !== 'subscription');
+    show('ai-clear-key-group', editingAuth === 'endpoint' && !!profile?.hasKey);
+    show('ai-api-base-group', editingAuth === 'endpoint');
+    show('ai-api-base-advanced', false);
+    show('ai-local-warning', false);
+    const keyReq = document.getElementById('ai-key-req');
+    if (keyReq) keyReq.textContent = editingAuth === 'api_key' && !profile?.hasKey ? tr('common.required') : tr('common.optional');
+    refreshModelRequirement();
+    // Model listing is about an endpoint; without one, its hint has nothing to say.
+    if (editingAuth !== 'endpoint') {
+        const hint = document.getElementById('ai-model-hint');
+        if (hint) hint.textContent = '';
+    }
+}
+
+function setEditingAuth(auth: AiAuth): void {
+    editingAuth = auth;
+    renderAuthChoices();
+}
+
+function cancelAiEditor(): void {
+    if (aiFirstRun) { finishAiFirstRun(); return; }
+    showAiProfileList();
+}
+
+// --- First run: an AI agent, optional ---------------------------------------
+//
+// Zeltro works without AI (projects, apps, the preview, services), so setting
+// one up is offered once and can be skipped (Shawn, Oct 2026). An install that
+// already ran an agent through its host's own setting gets that as its default
+// profile instead, with nothing asked: "Host default" is gone, and its users
+// must not lose their AI on the update.
+async function maybeSetUpAi(): Promise<void> {
+    if (await ipcRenderer.invoke('ai-setup-asked').catch(() => false)) return;
+    await loadAiProfiles();
+    if (aiProfiles.length) { markAiSetupAsked(); return; }
+
+    const host = dashboardHosts[0]?.id || 'local';
+    const caps = await aiCapsFor(host).catch(() => null);
+    const agent = caps?.reachable !== false ? caps?.agent || '' : '';
+    if (agent && AI_AGENT_AUTH[agent]?.subscription) {
+        await ipcRenderer.invoke('save-ai-profile', { name: AI_AGENT_NAMES[agent] || agent, agent, auth: 'subscription', makeDefault: true });
+        await loadAiProfiles();
+        markAiSetupAsked();
+        return;
+    }
+
+    // After whatever else startup shows (the license reminder, Windows' WSL setup).
+    while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 1000));
+    aiFirstRun = true;
+    await showSettings('ai');
+    await editAiProfile('');
+    const cancel = document.getElementById('ai-editor-cancel');
+    if (cancel) cancel.textContent = tr('panel.aiEditor.skip');
+}
+
+function markAiSetupAsked(): void {
+    void ipcRenderer.invoke('ai-setup-asked', true);
+}
+
+function finishAiFirstRun(): void {
+    aiFirstRun = false;
+    markAiSetupAsked();
+    const cancel = document.getElementById('ai-editor-cancel');
+    if (cancel) cancel.textContent = tr('common.cancel');
+    const back = document.querySelector('[data-testid="ai-profile-back"]') as HTMLElement | null;
+    if (back) back.style.display = '';
+    void renderAiProfileList();
+    closeModal();
 }
 
 async function saveAiEditor(): Promise<void> {
     if (editingProfileId === null) return;
-    if (editingProfileId === HOST_DEFAULT_PROFILE) {
-        await saveAiSettings();
-        return;
-    }
     clearFieldErrors();
 
     const name = (document.getElementById('ai-profile-name') as HTMLInputElement)?.value?.trim() || '';
@@ -5246,27 +5353,31 @@ async function saveAiEditor(): Promise<void> {
     const clearKey = !!(document.getElementById('ai-clear-key') as HTMLInputElement)?.checked;
     const rules = AI_AGENT_RULES[agent];
 
+    const stored = aiProfiles.find((p) => p.id === editingProfileId);
     if (!name) { showFieldError('ai-profile-name', tr('panel.aiEditor.nameRequired')); return; }
     if (!agent) { showFieldError('ai-agent', tr('panel.aiEditor.agentRequired')); return; }
-    if (modelNeeded(agent, apiBase) && !model) { showFieldError('ai-model', tr('panel.aiEditor.modelRequired', { agent })); return; }
+    if (editingAuth === 'api_key' && !apiKey && !stored?.hasKey) { showFieldError('ai-api-key', tr('panel.aiEditor.keyRequired')); return; }
+    if (editingAuth === 'endpoint' && !apiBase) { showFieldError('ai-api-base', tr('panel.aiEditor.endpointRequired')); return; }
+    if (modelNeeded(agent, editingAuth === 'endpoint' ? apiBase : '') && !model) { showFieldError('ai-model', tr('panel.aiEditor.modelRequired', { agent })); return; }
 
     const result = await ipcRenderer.invoke('save-ai-profile', {
-        id: editingProfileId || undefined, name, agent, model,
+        id: editingProfileId || undefined, name, agent, auth: editingAuth, model,
         // An endpoint the agent cannot use is not stored, so it cannot leak into
         // a session later.
-        apiBase: rules?.apiBase ? apiBase : '',
-        apiKey, clearKey
+        apiBase: editingAuth === 'endpoint' && rules?.apiBase ? apiBase : '',
+        apiKey, clearKey, makeDefault: aiFirstRun
     });
     if (!result.ok) {
         showFieldError('ai-profile-name', result.error || tr('panel.aiEditor.saveFailed'));
         return;
     }
+    if (aiFirstRun) { finishAiFirstRun(); return; }
     await renderAiProfileList();
 }
 
 async function deleteAiProfile(id: string): Promise<void> {
     const profile = aiProfiles.find((p) => p.id === id);
-    if (!profile || id === HOST_DEFAULT_PROFILE) return;
+    if (!profile) return;
     if (!confirm(tr('panel.aiProfiles.deleteConfirm', { name: profile.name }))) return;
     await ipcRenderer.invoke('delete-ai-profile', id);
     await renderAiProfileList();
@@ -5398,7 +5509,7 @@ async function onAiAgentChange(): Promise<void> {
         // A profile installs nothing: it is applied to one session on
         // whichever host that session runs on, and the chooser offers to
         // install the agent there if it is missing.
-        status.textContent = editingProfileId !== null && editingProfileId !== HOST_DEFAULT_PROFILE
+        status.textContent = editingProfileId !== null
             ? tr('panel.aiEditor.statusProfile')
             : agent
                 ? tr('panel.aiEditor.statusInstalls')
@@ -5466,6 +5577,8 @@ async function onAiAgentChange(): Promise<void> {
     if (localWarning) localWarning.style.display = isLocalEndpoint(apiBase) ? 'block' : 'none';
 
     await refreshModelOptions(apiBase);
+    // After everything above: the sign-in choice decides which of these fields show.
+    renderAuthChoices();
 }
 
 // Offer whatever models the configured endpoint actually reports.
@@ -5646,7 +5759,7 @@ let currentIdea = '';
 // The classifier runs on the same host as the build, so its agent is the one
 // the project will actually get.
 let createHost = 'local';
-let createProfileId = HOST_DEFAULT_PROFILE;
+let createProfileId = '';
 
 // The build stage shows the CLI's own output as it scaffolds or installs.
 // Like installStreamActive, cleared only when a new run starts or the modal
@@ -5825,10 +5938,17 @@ async function handleClassifyIdea(): Promise<void> {
     }
 
     currentIdea = idea;
+    if (!(await ensureAgentReady(createHost, createProfileId))) return;
     setCreateStage('thinking');
 
-    const result: Classification = await ipcRenderer.invoke('classify-idea', idea, createHost,
-        createProfileId === HOST_DEFAULT_PROFILE ? '' : createProfileId);
+    const result: Classification = await ipcRenderer.invoke('classify-idea', idea, createHost, createProfileId);
+
+    // Signed out (or the sign-in expired) since the check: sign in, then ask again.
+    if (result.error === 'ai_not_signed_in' && (result as any).agent) {
+        setCreateStage('idea');
+        if (await signInAgent(createHost, String((result as any).agent))) await handleClassifyIdea();
+        return;
+    }
 
     if (result.status !== 'success' || result.candidates.length === 0) {
         setCreateStage('idea');
@@ -5838,12 +5958,11 @@ async function handleClassifyIdea(): Promise<void> {
         // that rather than a retry. (zeltro-cli e3abeba; "no_stack" is the other
         // code, for an idea the AI couldn't place.)
         if (result.error === 'agent_failed') {
-            const host = createProfileId === HOST_DEFAULT_PROFILE;
             const err = document.getElementById('create-idea-error');
             if (err) {
                 err.insertAdjacentHTML('beforeend', ` <button class="btn btn-secondary btn-small" data-testid="create-edit-profile"
-                    onclick="closeAllModals(); showSettings('ai').then(() => ${host ? '' : `editAiProfile('${escapeHtml(createProfileId)}')`})">${
-                    tr(host ? 'panel.createAi.openAiSettings' : 'panel.createAi.editProfile')}</button>`);
+                    onclick="closeAllModals(); showSettings('ai').then(() => editAiProfile('${escapeHtml(createProfileId)}'))">${
+                    tr('panel.createAi.editProfile')}</button>`);
             }
         }
         // No usable agent: look again, so the panel offers choosing an AI
@@ -6057,6 +6176,8 @@ async function handleCreateFromChoice(): Promise<void> {
             return;
         }
         track('project_created', { method: 'ai', [args[0] === 'install' ? 'app' : 'framework']: String(args[1] || '') });
+        // The project keeps the profile it was made with.
+        await setProjectProfile(host, sanitized, profileId);
 
         // Kept with the project: otherwise the idea survives only in the agent's
         // transcript, if it keeps one. Best effort: a failed save must not stop
@@ -7298,6 +7419,10 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
         selectProject(projectKey(existing.hostId, existing.project));
         return;
     }
+    // The agent has to be on the host, and signed in if the profile runs on a
+    // subscription, before a session can do anything.
+    if (options.profileId && !(await ensureAgentReady(hostId, options.profileId))) return;
+
     // A finished session for this project is replaced, not stacked beside it.
     if (existing) killTerminal(existing.id);
 
@@ -7413,42 +7538,106 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
 // host at the moment a session starts.
 // ---------------------------------------------------------------------------
 
+// A profile is an agent and how it signs in (Shawn, Oct 2026). There is no
+// "Host default" any more: what the CLI on a host happens to be set to is not
+// something people know about, so the app always runs a profile, and one of
+// them is the default. With none at all, Zeltro simply has no AI.
+type AiAuth = 'subscription' | 'api_key' | 'endpoint';
+
 interface AiProfile {
     id: string;
     name: string;
     agent: string;
+    auth: AiAuth;
     model: string;
     apiBase: string;
     hasKey: boolean;
 }
 
 let aiProfiles: AiProfile[] = [];
-let defaultAiProfileId = HOST_DEFAULT_PROFILE;
-
-function builtInHostDefault(): AiProfile {
-    return { id: HOST_DEFAULT_PROFILE, name: 'Host default', agent: '', model: '', apiBase: '', hasKey: false };
-}
+/** '' when there are no profiles. */
+let defaultAiProfileId = '';
+/** "host:project" -> profile id, for projects not on the default. */
+let projectProfiles: Record<string, string> = {};
 
 async function loadAiProfiles(): Promise<void> {
     const store = await ipcRenderer.invoke('get-ai-profiles');
-    aiProfiles = [builtInHostDefault(), ...(store?.profiles || [])];
-    defaultAiProfileId = aiProfiles.some((p) => p.id === store?.defaultId)
-        ? store.defaultId : HOST_DEFAULT_PROFILE;
+    aiProfiles = store?.profiles || [];
+    defaultAiProfileId = aiProfiles.some((p) => p.id === store?.defaultId) ? store.defaultId : (aiProfiles[0]?.id || '');
+    projectProfiles = store?.projects || {};
+}
+
+/** The profile a project's AI runs as: its own, else the default, else '' (no AI). */
+function projectProfileId(hostId: string, project: string): string {
+    const own = projectProfiles[`${hostId}:${project}`];
+    return own && aiProfiles.some((p) => p.id === own) ? own : defaultAiProfileId;
+}
+
+// The "AI profile" dropdown in the project forms: every profile, the given one
+// (or the default) selected. Hidden when there are none: no AI, no question.
+async function fillProfileSelect(selectId: string, selected = ''): Promise<void> {
+    await loadAiProfiles();
+    const sel = document.getElementById(selectId) as HTMLSelectElement | null;
+    if (!sel) return;
+    const group = sel.closest('.project-ai-profile') as HTMLElement | null;
+    if (group) group.style.display = aiProfiles.length ? '' : 'none';
+    const pick = selected || defaultAiProfileId;
+    sel.innerHTML = aiProfiles.map((p) => `<option value="${escapeHtml(p.id)}"${p.id === pick ? ' selected' : ''}>${
+        p.id === defaultAiProfileId ? tr('panel.createAi.defaultProfileOption', { name: escapeHtml(p.name) }) : escapeHtml(p.name)}</option>`).join('');
+}
+
+function selectedProfile(selectId: string): string {
+    return (document.getElementById(selectId) as HTMLSelectElement | null)?.value || defaultAiProfileId;
+}
+
+// A new project's profile, and its agent made ready on that host right away
+// (installed, signed in), so the first session just opens.
+async function projectCreatedWith(hostId: string, project: string, profileId: string): Promise<void> {
+    await setProjectProfile(hostId, project, profileId);
+    void ensureAgentReady(hostId, profileId);
+}
+
+async function setProjectProfile(hostId: string, project: string, profileId: string): Promise<void> {
+    // Stored only when it differs from the default, so a project follows the
+    // default until someone picks something else for it.
+    const value = profileId && profileId !== defaultAiProfileId ? profileId : '';
+    await ipcRenderer.invoke('set-project-profile', hostId, project, value);
+    if (value) projectProfiles[`${hostId}:${project}`] = value; else delete projectProfiles[`${hostId}:${project}`];
 }
 
 function aiProfileLabel(p: AiProfile): string {
-    return p.id === HOST_DEFAULT_PROFILE ? tr('flow.profiles.hostDefault') : p.name;
+    return p.name;
 }
 
 // One line saying what a profile will actually run.
-function aiProfileDetail(p: AiProfile, hostAgent?: string): string {
-    if (p.id === HOST_DEFAULT_PROFILE) {
-        return hostAgent
-            ? tr('flow.profiles.hostDefaultDetail', { agent: hostAgent })
-            : tr('flow.profiles.hostDefaultDetailUnknown');
-    }
-    const where = p.apiBase ? ` ${tr('flow.profiles.via', { host: p.apiBase.replace(/^https?:\/\//, '').replace(/\/.*$/, '') })}` : '';
-    return `${AI_AGENT_NAMES[p.agent] || p.agent}${p.model ? ` · ${p.model}` : ''}${where}${p.hasKey ? ` · ${tr('flow.profiles.ownKey')}` : ''}`;
+function aiProfileDetail(p: AiProfile): string {
+    const how = p.auth === 'endpoint'
+        ? tr('flow.profiles.via', { host: p.apiBase.replace(/^https?:\/\//, '').replace(/\/.*$/, '') })
+        : p.auth === 'api_key' ? tr('flow.profiles.authKey') : tr('flow.profiles.authSubscription');
+    return `${AI_AGENT_NAMES[p.agent] || p.agent}${p.model ? ` · ${p.model}` : ''} · ${how}`;
+}
+
+// How each agent can sign in, from zeltro-gui INSTRUCTIONS.md (Oct 2026):
+// which have a subscription login, and which endpoint format each accepts.
+// Claude sign-ins are only for Claude Code itself: Anthropic forbids them in
+// other tools, so OpenCode's and Hermes's subscriptions are other accounts.
+// As `ai-set --json-output` agent_auth (zeltro-cli#125). Codex 0.128 speaks only
+// OpenAI's Responses API to an endpoint, not chat completions.
+const AI_AGENT_AUTH: Record<string, { subscription: string; apiKey: boolean; endpoint: '' | 'openai' | 'openai-responses' | 'anthropic' }> = {
+    claude:   { subscription: 'Claude Pro / Max', apiKey: true, endpoint: 'anthropic' },
+    codex:    { subscription: 'ChatGPT', apiKey: true, endpoint: 'openai-responses' },
+    gemini:   { subscription: '', apiKey: true, endpoint: '' },
+    qwen:     { subscription: '', apiKey: true, endpoint: 'openai' },
+    aider:    { subscription: '', apiKey: true, endpoint: 'openai' },
+    opencode: { subscription: 'ChatGPT', apiKey: true, endpoint: 'openai' },
+    hermes:   { subscription: 'Nous Portal / ChatGPT', apiKey: true, endpoint: 'openai' }
+};
+
+function authChoices(agent: string): AiAuth[] {
+    const a = AI_AGENT_AUTH[agent];
+    if (!a) return ['api_key'];
+    return [...(a.subscription ? ['subscription' as AiAuth] : []), ...(a.apiKey ? ['api_key' as AiAuth] : []),
+        ...(a.endpoint ? ['endpoint' as AiAuth] : [])];
 }
 
 const AI_AGENT_NAMES: Record<string, string> = {
@@ -7489,19 +7678,15 @@ interface ProfileProblem { message: string; install?: string; /** Offer Settings
 
 async function profileProblem(profileId: string, hostId: string): Promise<ProfileProblem> {
     const hostLabel = dashboardHosts.find((h) => h.id === hostId)?.label || hostId;
+    // No profile at all: Zeltro works without AI, and this is where it says
+    // how to add one.
+    if (!profileId) return { settings: true, message: tr('flow.profiles.noneYet') };
     const caps = await aiCapsFor(hostId);
     // Nothing answered: say that, not "too old". (A Windows PC whose WSL was
     // never set up got "the Zeltro CLI on local is too old".)
     if (caps.reachable === false) {
         hostAiCaps.delete(hostId);
         return { message: tr('flow.profiles.unreachable', { host: hostLabel }) };
-    }
-
-    if (profileId === HOST_DEFAULT_PROFILE) {
-        if (caps.agent) return { message: '' };
-        return { settings: true, message: hostId === 'local'
-            ? tr('flow.profiles.noAgentHere')
-            : tr('flow.profiles.noAgentOnHost', { host: hostLabel }) };
     }
 
     const profile = aiProfiles.find((p) => p.id === profileId);
@@ -7516,6 +7701,270 @@ async function profileProblem(profileId: string, hostId: string): Promise<Profil
         };
     }
     return { message: '' };
+}
+
+// --- Agent readiness: installed, and signed in for a subscription -------------
+//
+// Asked of the project's host before every session and before Create with AI,
+// and offered when a project is made (Shawn, Oct 2026). Installing needs no
+// question: a profile names its agent, so there is nothing to choose. Signing
+// in runs the agent's own sign-in on the host through `zeltro ai-login`.
+
+interface AgentStatus {
+    supported: boolean; reachable?: boolean; installed?: boolean; signed_in?: boolean;
+    account?: string; login_supported?: boolean;
+}
+
+// The one in progress: its promise, and the sign-in process on the host.
+let agentReady: {
+    host: string; agent: string; resolve: (ok: boolean) => void;
+    loginId: string; url: string; mode: 'install' | 'login' | 'manual'; localBrowser: boolean;
+} | null = null;
+
+function agentName(agent: string): string { return AI_AGENT_NAMES[agent] || agent; }
+// Mid-sentence: "Codex on this computer…".
+function hostLabelOf(hostId: string): string {
+    if (hostId === 'local') return tr('flow.agentReady.thisComputer');
+    return dashboardHosts.find((h) => h.id === hostId)?.label || hostId;
+}
+
+async function ensureAgentReady(hostId: string, profileId: string): Promise<boolean> {
+    if (!profileId) return true;
+    if (!aiProfiles.some((p) => p.id === profileId)) await loadAiProfiles();
+    const profile = aiProfiles.find((p) => p.id === profileId);
+    // A missing profile is profileProblem's to explain.
+    if (!profile) return true;
+
+    let status: AgentStatus = await ipcRenderer.invoke('agent-status', hostId, profile.agent);
+    // A CLI from before ai-status: carry on as before; the session says what's wrong.
+    if (!status.supported) return true;
+    if (!status.installed) {
+        if (!(await installAgentForReady(hostId, profile.agent))) return false;
+        status = await ipcRenderer.invoke('agent-status', hostId, profile.agent);
+        if (status.supported && !status.installed) return false;
+    }
+    if (profile.auth !== 'subscription' || status.signed_in || !status.supported) return true;
+    return signInAgent(hostId, profile.agent, status);
+}
+
+function openAgentReadyModal(title: string, intro: string): void {
+    const set = (id: string, text: string) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    set('agent-ready-title', title);
+    set('agent-ready-intro', intro);
+    set('agent-ready-status', '');
+    set('agent-ready-code-error', '');
+    const output = document.getElementById('agent-ready-output');
+    if (output) { output.textContent = ''; output.style.display = 'none'; }
+    for (const id of ['agent-ready-link', 'agent-ready-device', 'agent-ready-paste', 'agent-ready-error', 'agent-ready-retry', 'agent-ready-submit']) {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+    }
+    const code = document.getElementById('agent-ready-code') as HTMLInputElement | null;
+    if (code) code.value = '';
+    const device = document.getElementById('agent-ready-device-code');
+    if (device) device.textContent = '';
+    const cancel = document.getElementById('agent-ready-cancel');
+    if (cancel) cancel.style.display = '';
+    showModal('agent-ready-modal');
+}
+
+function finishAgentReady(ok: boolean): void {
+    const pending = agentReady;
+    agentReady = null;
+    hideModal('agent-ready-modal');
+    pending?.resolve(ok);
+}
+
+function showAgentReadyError(message: string, retry = true): void {
+    const el = document.getElementById('agent-ready-error');
+    if (el) { el.textContent = message; el.style.display = 'block'; }
+    const status = document.getElementById('agent-ready-status');
+    if (status) status.textContent = '';
+    const retryBtn = document.getElementById('agent-ready-retry');
+    if (retryBtn) retryBtn.style.display = retry ? '' : 'none';
+    for (const id of ['agent-ready-paste', 'agent-ready-submit', 'agent-ready-device']) {
+        const e = document.getElementById(id);
+        if (e) e.style.display = 'none';
+    }
+}
+
+function installAgentForReady(hostId: string, agent: string): Promise<boolean> {
+    return new Promise((resolve) => {
+        agentReady = { host: hostId, agent, resolve, loginId: '', url: '', mode: 'install', localBrowser: false };
+        openAgentReadyModal(tr('flow.agentReady.installingTitle', { agent: agentName(agent) }),
+            tr('flow.agentReady.installingIntro', { agent: agentName(agent), host: hostLabelOf(hostId) }));
+        const output = document.getElementById('agent-ready-output');
+        if (output) output.style.display = 'block';
+        // Nothing to stop half way: an installer is left to finish.
+        const cancel = document.getElementById('agent-ready-cancel');
+        if (cancel) cancel.style.display = 'none';
+        void runAgentInstall(hostId, agent);
+    });
+}
+
+async function runAgentInstall(hostId: string, agent: string): Promise<void> {
+    const result = await ipcRenderer.invoke('agent-install', hostId, agent);
+    hostAiCaps.delete(hostId);
+    if (agentReady?.mode !== 'install') return;
+    if (result.code === 0) {
+        showSuccess(tr('flow.agentReady.installed', { agent: agentName(agent), host: hostLabelOf(hostId) }));
+        finishAgentReady(true);
+        return;
+    }
+    const cancel = document.getElementById('agent-ready-cancel');
+    if (cancel) cancel.style.display = '';
+    showAgentReadyError(tr('flow.agentReady.installFailed', { agent: agentName(agent), host: hostLabelOf(hostId) }));
+}
+
+ipcRenderer.on('agent-install-data', (_event: any, chunk: string) => {
+    const output = document.getElementById('agent-ready-output');
+    if (!output || agentReady?.mode !== 'install') return;
+    output.textContent += stripAnsi(chunk);
+    output.scrollTop = output.scrollHeight;
+});
+
+// Signs the agent in on the host. Resolves true once it is.
+function signInAgent(hostId: string, agent: string, status?: AgentStatus): Promise<boolean> {
+    return new Promise((resolve) => {
+        const supported = status ? status.login_supported !== false : ['claude', 'codex'].includes(agent);
+        agentReady = { host: hostId, agent, resolve, loginId: '', url: '', mode: supported ? 'login' : 'manual',
+            // Claude's no-paste link redirects to localhost, so only where the
+            // browser is on the same machine as the agent.
+            localBrowser: hostId === 'local' && agent === 'claude' };
+        const account = AI_AGENT_AUTH[agent]?.subscription || agent;
+        if (!supported) {
+            openAgentReadyModal(tr('flow.agentReady.signInTitle', { agent: agentName(agent) }),
+                tr('flow.agentReady.manual', { agent: agentName(agent), host: hostLabelOf(hostId), account,
+                    command: AGENT_LOGIN_COMMANDS[agent] || `${agent} login` }));
+            const retry = document.getElementById('agent-ready-retry');
+            if (retry) { retry.textContent = tr('flow.agentReady.checkAgain'); retry.style.display = ''; }
+            return;
+        }
+        const retry = document.getElementById('agent-ready-retry');
+        if (retry) retry.textContent = tr('flow.agentReady.tryAgain');
+        openAgentReadyModal(tr('flow.agentReady.signInTitle', { agent: agentName(agent) }),
+            tr('flow.agentReady.signInIntro', { agent: agentName(agent), host: hostLabelOf(hostId), account }));
+        void startAgentLogin();
+    });
+}
+
+// Agents Zeltro cannot sign in yet: the command to run on the host instead.
+const AGENT_LOGIN_COMMANDS: Record<string, string> = {
+    opencode: 'opencode auth login',
+    hermes: 'hermes setup'
+};
+
+async function startAgentLogin(): Promise<void> {
+    const pending = agentReady;
+    if (!pending) return;
+    const status = document.getElementById('agent-ready-status');
+    if (status) status.textContent = tr('flow.agentReady.starting');
+    const started = await ipcRenderer.invoke('agent-login-start', pending.host, pending.agent, pending.localBrowser);
+    if (agentReady !== pending) {   // cancelled while it started
+        if (started.ok) void ipcRenderer.invoke('agent-login-cancel', started.id);
+        return;
+    }
+    if (!started.ok) { showAgentReadyError(started.error || tr('flow.agentReady.failed', { message: '' })); return; }
+    pending.loginId = started.id;
+}
+
+ipcRenderer.on('agent-login-event', (_event: any, ev: any) => {
+    const pending = agentReady;
+    if (!pending || ev.id !== pending.loginId) return;
+    const status = document.getElementById('agent-ready-status');
+    const show = (id: string, on = true) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+
+    if (ev.event === 'open') {
+        pending.url = String(ev.url || '');
+        if (/^https?:\/\//i.test(pending.url)) shell.openExternal(pending.url);
+        show('agent-ready-link');
+        if (ev.code) {
+            const code = document.getElementById('agent-ready-device-code');
+            if (code) code.textContent = String(ev.code);
+            show('agent-ready-device');
+        }
+        if (status) status.textContent = ev.code || pending.localBrowser
+            ? tr('flow.agentReady.waitingBrowser') : tr('flow.agentReady.opened');
+    } else if (ev.event === 'need_code') {
+        show('agent-ready-paste');
+        show('agent-ready-submit');
+        const submit = document.getElementById('agent-ready-submit') as HTMLButtonElement | null;
+        if (submit) submit.disabled = false;
+        const err = document.getElementById('agent-ready-code-error');
+        if (err) err.textContent = ev.retry ? tr('flow.agentReady.codeRejected') : '';
+        if (status) status.textContent = '';
+        const input = document.getElementById('agent-ready-code') as HTMLInputElement | null;
+        if (input) { if (ev.retry) input.select(); input.focus(); }
+    } else if (ev.event === 'done') {
+        const account = ev.account ? String(ev.account) : '';
+        showSuccess(account
+            ? tr('flow.agentReady.signedInAs', { agent: agentName(pending.agent), account })
+            : tr('flow.agentReady.signedIn', { agent: agentName(pending.agent) }));
+        finishAgentReady(true);
+    } else if (ev.event === 'error') {
+        pending.loginId = '';
+        // Claude's own prompt ("Paste code here if prompted >") can lead the message.
+        showAgentReadyError(tr('flow.agentReady.failed', { message: String(ev.message || '').replace(/^.*prompted\s*>\s*/i, '') }));
+    }
+});
+
+async function submitAgentSignInCode(): Promise<void> {
+    const pending = agentReady;
+    const input = document.getElementById('agent-ready-code') as HTMLInputElement | null;
+    const code = input?.value.trim() || '';
+    if (!pending?.loginId || !code) { input?.focus(); return; }
+    const submit = document.getElementById('agent-ready-submit') as HTMLButtonElement | null;
+    if (submit) submit.disabled = true;
+    const err = document.getElementById('agent-ready-code-error');
+    if (err) err.textContent = '';
+    const status = document.getElementById('agent-ready-status');
+    if (status) status.textContent = tr('flow.agentReady.checkingCode');
+    await ipcRenderer.invoke('agent-login-code', pending.loginId, code);
+}
+
+function openAgentSignInPage(): void {
+    if (agentReady && /^https?:\/\//i.test(agentReady.url)) shell.openExternal(agentReady.url);
+}
+
+function copyAgentSignInLink(): void {
+    if (agentReady?.url) {
+        void navigator.clipboard.writeText(agentReady.url);
+        showNotification(tr('flow.agentReady.linkCopied'), 'success', 2000);
+    }
+}
+
+async function retryAgentReady(): Promise<void> {
+    const pending = agentReady;
+    if (!pending) return;
+    if (pending.mode === 'install') {
+        const err = document.getElementById('agent-ready-error');
+        if (err) err.style.display = 'none';
+        const retry = document.getElementById('agent-ready-retry');
+        if (retry) retry.style.display = 'none';
+        const output = document.getElementById('agent-ready-output');
+        if (output) output.textContent = '';
+        void runAgentInstall(pending.host, pending.agent);
+        return;
+    }
+    if (pending.mode === 'manual') {
+        const status: AgentStatus = await ipcRenderer.invoke('agent-status', pending.host, pending.agent);
+        if (status.signed_in) { finishAgentReady(true); return; }
+        showAgentReadyError(tr('flow.agentReady.stillNotSignedIn', { agent: agentName(pending.agent), host: hostLabelOf(pending.host) }));
+        return;
+    }
+    if (pending.loginId) void ipcRenderer.invoke('agent-login-cancel', pending.loginId);
+    pending.loginId = '';
+    pending.url = '';
+    const account = AI_AGENT_AUTH[pending.agent]?.subscription || pending.agent;
+    openAgentReadyModal(tr('flow.agentReady.signInTitle', { agent: agentName(pending.agent) }),
+        tr('flow.agentReady.signInIntro', { agent: agentName(pending.agent), host: hostLabelOf(pending.host), account }));
+    await startAgentLogin();
+}
+
+function cancelAgentReady(): void {
+    const pending = agentReady;
+    if (pending?.loginId) void ipcRenderer.invoke('agent-login-cancel', pending.loginId);
+    finishAgentReady(false);
 }
 
 // Put a missing agent on a host WITHOUT making it that host's default —
@@ -7542,26 +7991,24 @@ async function installAgentOn(hostId: string, agent: string, outputId: string): 
 // --- The chooser Modify opens -------------------------------------------------
 
 let pendingModify: { project: string; host: string } | null = null;
-let chosenProfileId = HOST_DEFAULT_PROFILE;
+let chosenProfileId = '';
 
 async function showProfileChooser(projectName: string, host: string): Promise<void> {
     await loadAiProfiles();
     pendingModify = { project: projectName, host };
-    chosenProfileId = defaultAiProfileId;
+    chosenProfileId = projectProfileId(host, projectName);
 
     const title = document.getElementById('profile-chooser-title');
     if (title) title.textContent = tr('flow.chooser.title', { project: projectName });
     const warning = document.getElementById('profile-chooser-warning');
     if (warning) warning.style.display = 'none';
 
-    // What Host default means here depends on the host, so say it.
-    const caps = await aiCapsFor(host);
-    renderProfileChooser(caps.agent ? (AI_AGENT_NAMES[caps.agent] || caps.agent) : '');
+    renderProfileChooser();
     showModal('profile-chooser-modal');
     (document.getElementById('profile-chooser-open') as HTMLButtonElement | null)?.focus();
 }
 
-function renderProfileChooser(hostAgent: string): void {
+function renderProfileChooser(): void {
     const list = document.getElementById('profile-chooser-list');
     if (!list) return;
     list.innerHTML = aiProfiles.map((p) => `
@@ -7576,7 +8023,7 @@ function renderProfileChooser(hostAgent: string): void {
                     <strong>${escapeHtml(aiProfileLabel(p))}</strong>
                     ${p.id === defaultAiProfileId ? `<span class="rec-badge">${tr('common.default')}</span>` : ''}
                 </span>
-                <span class="form-help">${escapeHtml(aiProfileDetail(p, hostAgent))}</span>
+                <span class="form-help">${escapeHtml(aiProfileDetail(p))}</span>
             </span>
         </label>`).join('');
 }
@@ -7608,6 +8055,8 @@ async function confirmProfileChoice(): Promise<void> {
     }
     pendingModify = null;
     closeModal();
+    // Picked here, it becomes the project's profile from now on.
+    await setProjectProfile(host, project, chosenProfileId);
     await startResumeSession(project, host, chosenProfileId);
 }
 
@@ -7642,7 +8091,18 @@ async function modifyWithAI(projectName: string): Promise<void> {
         selectProject(projectKey(host, projectName));
         return;
     }
+    // A project runs as its own profile (or the default), with no question
+    // asked. The chooser only comes up when that cannot work as it is, to say
+    // why and offer the fix or another profile.
+    await loadAiProfiles();
+    const profileId = projectProfileId(host, projectName);
+    const problem = await profileProblem(profileId, host);
+    if (!problem.message || problem.install) {
+        await startResumeSession(projectName, host, profileId);
+        return;
+    }
     await showProfileChooser(projectName, host);
+    await confirmProfileChoice();
 }
 
 async function startResumeSession(projectName: string, host: string, profileId: string): Promise<void> {
@@ -7662,7 +8122,7 @@ async function startResumeSession(projectName: string, host: string, profileId: 
         fallbackHint: `cd ${projectsDir} && zeltro resume ${projectName}`,
         project: projectName,
         hostId: host,
-        profileId: profileId === HOST_DEFAULT_PROFILE ? '' : profileId
+        profileId
     });
 }
 
@@ -7688,7 +8148,7 @@ async function openBuildTerminal(projectName: string, idea: string, host: string
         fallbackHint: `cd ${projectsDir}/${projectName} && zeltro ai --interactive`,
         project: projectName,
         hostId: host,
-        profileId: profileId === HOST_DEFAULT_PROFILE ? '' : profileId
+        profileId
     });
 }
 
@@ -7900,6 +8360,7 @@ let installStreamActive = false;
 async function showInstallApp(): Promise<void> {
     selectedApp = null;
     installInProgress = false;
+    void fillProfileSelect('install-ai-profile');
 
     // Reset the modal from any previous run
     const search = document.getElementById('install-search') as HTMLInputElement;
@@ -8067,6 +8528,7 @@ async function handleInstallApp(): Promise<void> {
 
         if (result.code === 0) {
             track('project_created', { method: 'app', app: app.slug });
+            await projectCreatedWith('local', target, selectedProfile('install-ai-profile'));
             // Exit 0 is not "it works". `zeltro install` exits 0 after its
             // readiness retries are exhausted, printing "returned HTTP 000 — it
             // may still be initializing". Reporting that as success gave a green
@@ -8193,6 +8655,7 @@ function unseenStreamText(id: string, payload: { type: string; data: string }): 
 
 function cloneProject(): void {
     showModal('clone-project-modal');
+    void fillProfileSelect('clone-ai-profile');
 }
 
 async function submitCloneProject(): Promise<void> {
@@ -8250,6 +8713,7 @@ async function submitCloneProject(): Promise<void> {
         
         if (result.code === 0) {
             const finalProjectName = projectName?.trim() || repoUrl.split('/').pop()?.replace('.git', '') || 'cloned-project';
+            await projectCreatedWith('local', finalProjectName, selectedProfile('clone-ai-profile'));
             showSuccess(tr('flow.clone.success', { project: finalProjectName }));
             // Clear form
             form.reset();
@@ -8273,10 +8737,18 @@ function closeModal(): void {
     if (open.length === 0) return;
     const z = (el: HTMLElement) => Number(el.style.zIndex) || 1000;
     open.reduce((top, el) => (z(el) >= z(top) ? el : top)).classList.remove('show');
+    agentReadyClosed();
 }
 
 function closeAllModals(): void {
     document.querySelectorAll('.modal.show').forEach((m) => { if (m.id !== 'terms-modal') m.classList.remove('show'); });
+    agentReadyClosed();
+}
+
+// Closed some other way than its own buttons (Escape, a click outside): the
+// sign-in on the host is stopped too, not left waiting for a code.
+function agentReadyClosed(): void {
+    if (agentReady && agentReady.mode !== 'install' && !document.getElementById('agent-ready-modal')?.classList.contains('show')) cancelAgentReady();
 }
 
 // Function to validate project name: only allow alpha, numbers, underscore, space, dash
@@ -8525,6 +8997,7 @@ async function submitNewProject(): Promise<void> {
             return;
         }
         track('project_created', { method: 'framework', framework: String(cleanArgs[0] || '') });
+        await projectCreatedWith(newProjectHost, sanitizedContainerName, selectedProfile('project-ai-profile'));
 
         hideLoadingOverlay();
 
@@ -8771,6 +9244,7 @@ function editProject(projectName: string): void {
     if (githubBox) githubBox.checked = false;
 
     showModal('edit-project-modal');
+    void fillProfileSelect('edit-ai-profile', projectProfileId(hostOf(projectName), projectName));
     void previewRename(projectName);
 }
 
@@ -8894,6 +9368,9 @@ async function submitEditProject(): Promise<void> {
         }
     }
 
+    // The project's AI profile, under the name it now has.
+    if (aiProfiles.length) await setProjectProfile(hostOf(currentProjectName), currentProjectName, selectedProfile('edit-ai-profile'));
+
     try {
         closeModal();
         showLoadingOverlay(tr('flow.edit.overlayTitle'), tr('flow.edit.overlayMessage', { project: displayName }));
@@ -8992,6 +9469,12 @@ async function submitEditProject(): Promise<void> {
 (window as any).chooseProfile = chooseProfile;
 (window as any).confirmProfileChoice = confirmProfileChoice;
 (window as any).installFromChooser = installFromChooser;
+(window as any).cancelAgentReady = cancelAgentReady;
+(window as any).retryAgentReady = retryAgentReady;
+(window as any).submitAgentSignInCode = submitAgentSignInCode;
+(window as any).openAgentSignInPage = openAgentSignInPage;
+(window as any).copyAgentSignInLink = copyAgentSignInLink;
+(window as any).ensureAgentReady = ensureAgentReady;
 (window as any).installForCreate = installForCreate;
 (window as any).setCreateHost = setCreateHost;
 (window as any).setCreateProfile = setCreateProfile;
@@ -9076,6 +9559,8 @@ async function submitEditProject(): Promise<void> {
 (window as any).closeAllModals = closeAllModals;
 (window as any).refreshServicesPanel = refreshServicesPanel;
 (window as any).editAiProfile = editAiProfile;
+(window as any).cancelAiEditor = cancelAiEditor;
+(window as any).setEditingAuth = setEditingAuth;
 (window as any).showAiProfileList = showAiProfileList;
 (window as any).saveAiEditor = saveAiEditor;
 (window as any).deleteAiProfile = deleteAiProfile;
@@ -10121,8 +10606,9 @@ function declineTerms(): void {
 let appStartReported = false;
 
 // What waits for the terms: the launch count, and then anything that would
-// otherwise pop up over them (Windows' WSL setup).
+// otherwise pop up over them (Windows' WSL setup, the optional AI setup).
 function afterTermsAccepted(): void {
+    void maybeSetUpAi();
     if (!appStartReported) {
         appStartReported = true;
         track('app_start', {

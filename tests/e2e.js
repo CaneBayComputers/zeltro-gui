@@ -1872,7 +1872,7 @@ async function run() {
       const real = window.openAgentTerminal;
       let seen = null;
       window.openAgentTerminal = async (options) => { seen = options; };
-      try { await openBuildTerminal('e2e-build', 'make a thing', 'local', HOST_DEFAULT_PROFILE); }
+      try { await openBuildTerminal('e2e-build', 'make a thing', 'local', ''); }
       finally { window.openAgentTerminal = real; }
       return seen && { command: seen.command, args: seen.args, project: seen.project };
     });
@@ -2097,7 +2097,7 @@ async function run() {
         };
         try {
           hostAiCaps.clear();
-          createProfileId = HOST_DEFAULT_PROFILE; createHost = dashboardHosts[0]?.id || 'local';
+          createProfileId = ''; createHost = dashboardHosts[0]?.id || 'local';
           await checkCreateReady();
           const w = document.getElementById('create-no-agent');
           return { html: w.innerHTML, asked };
@@ -2462,7 +2462,7 @@ async function run() {
         try {
           dashboardHosts.splice(0, dashboardHosts.length);
           platformCaps = { ...(savedCaps || {}), platform: 'win32', localZeltro: false, remoteOnly: true, wslSupported: true, wsl: false };
-          createProfileId = HOST_DEFAULT_PROFILE; createHost = 'local';
+          createProfileId = ''; createHost = 'local';
           await checkCreateReady();
           const w = document.getElementById('create-no-agent');
           out.none = { html: w.innerHTML, disabled: document.getElementById('create-classify-btn').disabled };
@@ -3279,10 +3279,11 @@ async function run() {
     await win.waitForTimeout(150);
     // The tab opens on the profile list; the form is one step in.
     check('AI tab opens on the profile list', await win.isVisible(t('ai-profile-list'))
-      && await win.isVisible(t('ai-profile-host-default')) && !(await win.isVisible('#ai-agent')));
-    await win.click(t('ai-profile-edit-host-default'));
+      && !(await win.isVisible('#ai-agent')));
+    await win.click(t('ai-profile-add'));
     await win.waitForSelector('#ai-agent', { state: 'visible', timeout: 15000 });
-    check('editing Host default reveals the agent form', await win.isVisible('#ai-agent'));
+    check('adding a profile reveals the agent form and how it signs in',
+      await win.isVisible('#ai-agent') && await win.isVisible(t('ai-auth-choices')));
     // The form finishes loading from the host a moment after it is shown.
     await win.waitForSelector(t('ai-settings-save'), { state: 'visible', timeout: 15000 }).catch(() => {});
     const saveBox = await win.locator(t('ai-settings-save')).boundingBox();
@@ -4429,15 +4430,24 @@ async function run() {
       const ipc = (ch, ...a) => win.evaluate(([c, args]) => require('electron').ipcRenderer.invoke(c, ...args), [ch, a]);
       await win.evaluate(() => window.showSettings('ai'));
       await win.waitForSelector(t('ai-profile-list'), { state: 'visible', timeout: 8000 });
-      check('Host default is always listed, and is the default out of the box',
-        await win.isVisible(t('ai-profile-host-default'))
-        && (await win.evaluate(() => window.__defaultAiProfile())) === 'host-default');
-      check('Host default cannot be deleted', await win.locator(t('ai-profile-delete-host-default')).count() === 0);
+      // No "Host default" any more (Oct 2026): with no profiles there is no AI,
+      // and the list says Zeltro works without it.
+      check('with no profiles, there is no default and the list says AI is optional',
+        await win.isVisible(t('ai-profiles-empty')) && (await win.evaluate(() => window.__defaultAiProfile())) === '');
 
       await win.click(t('ai-profile-add'));
       await win.waitForSelector(t('ai-profile-name'), { state: 'visible' });
       check('a new profile does not offer "None" as its agent',
-        await win.evaluate(() => document.querySelector('#ai-agent option[value=""]').hidden));
+        await win.evaluate(() => !document.querySelector('#ai-agent option[value=""]')));
+      await win.selectOption('#ai-agent', 'aider');
+      await win.waitForTimeout(100);
+      check('a key-only agent offers no subscription sign-in',
+        (await win.locator(t('ai-auth-subscription')).count()) === 0 && (await win.locator(t('ai-auth-api_key')).count()) === 1);
+      await win.selectOption('#ai-agent', 'claude');
+      await win.click(t('ai-auth-subscription'));
+      await win.waitForTimeout(100);
+      check('a subscription profile asks for no key or endpoint',
+        await win.isChecked(`${t('ai-auth-subscription')} input`) && !(await win.isVisible(t('ai-api-key'))) && !(await win.isVisible(t('ai-api-base'))));
       check('a profile does not offer autonomy, which belongs to a host',
         !(await win.isVisible('#ai-unattended-group')));
       await win.click(t('ai-settings-save'));
@@ -4445,13 +4455,17 @@ async function run() {
 
       await win.fill(t('ai-profile-name'), 'Suite Haiku');
       await win.selectOption('#ai-agent', 'claude');
+      await win.click(t('ai-auth-api_key'));
+      await win.click(t('ai-settings-save'));
+      check('an API-key profile needs its key', ((await win.textContent('#ai-api-key-error')) || '').length > 0);
       await win.fill(t('ai-model'), 'claude-haiku-4-5');
       await win.fill(t('ai-api-key'), 'sk-ant-suite-000');
       await win.click(t('ai-settings-save'));
       await win.waitForSelector(t('ai-profile-list'), { state: 'visible', timeout: 5000 });
       const created = (await win.evaluate(() => window.__aiProfiles())).find((p) => p.name === 'Suite Haiku');
-      check('saving adds the profile to the list', !!created && created.hasKey && created.model === 'claude-haiku-4-5',
-        JSON.stringify(created));
+      check('saving adds the profile to the list', !!created && created.hasKey && created.model === 'claude-haiku-4-5'
+        && created.auth === 'api_key', JSON.stringify(created));
+      check('the first profile becomes the default', (await win.evaluate(() => window.__defaultAiProfile())) === created.id);
       const store = await ipc('get-ai-profiles');
       check('a profile\'s key never comes back to the page', !JSON.stringify(store).includes('sk-ant-suite'));
       const onDisk = require('fs').readFileSync(require('path').join(require('./helpers').testUserDataDir(), 'ai-profiles.json'), 'utf8');
@@ -4462,16 +4476,11 @@ async function run() {
       check('a profile can be made the default', (await win.evaluate(() => window.__defaultAiProfile())) === created.id);
       await win.evaluate(() => window.closeAllModals());
 
-      // The default is pre-selected where a session starts.
+      // A project runs as its own profile, else the default, with no question asked.
       if (expectedProjects > 0) {
         const target = await win.evaluate(() => window.__visibleProjects().filter((p) => !window.isDisabled(p))[0]?.name);
-        await win.click(`[data-testid="modify-${target}"]`);
-        await win.waitForSelector('#profile-chooser-modal.show', { timeout: 15000 });
-        check('Modify asks which profile to use, with the default pre-selected',
-          await win.isChecked(`[data-testid="profile-choice-${created.id}"] input`)
-          && await win.locator('#profile-chooser-list .profile-choice').count() >= 2);
-        await screenshot(win, '09-profile-chooser');
-        await win.evaluate(() => window.closeAllModals());
+        check('a project with no profile of its own uses the default',
+          (await win.evaluate((n) => projectProfileId(hostOf(n), n), target)) === created.id);
       }
       await win.evaluate(() => window.showCreateWithAI());
       await win.waitForSelector('#create-ai-modal.show', { timeout: 8000 });
@@ -4479,15 +4488,15 @@ async function run() {
       check('Create with AI pre-selects the default profile', (await win.inputValue(t('create-profile'))) === created.id);
       await win.evaluate(() => window.closeAllModals());
 
-      // Deleting the default hands the job back to the host's own setting.
+      // Deleting the only (default) profile leaves Zeltro with no AI.
       await win.evaluate(() => window.showSettings('ai'));
       await win.waitForSelector(t(`ai-profile-delete-${created.id}`), { state: 'visible' });
       await win.evaluate(() => { window.__realConfirm = window.confirm; window.confirm = () => true; });
       await win.click(t(`ai-profile-delete-${created.id}`));
       await win.waitForTimeout(400);
       await win.evaluate(() => { window.confirm = window.__realConfirm; });
-      check('deleting the default profile falls back to Host default',
-        (await win.evaluate(() => window.__defaultAiProfile())) === 'host-default'
+      check('deleting the only profile leaves no default',
+        (await win.evaluate(() => window.__defaultAiProfile())) === ''
         && !(await win.evaluate(() => window.__aiProfiles())).some((p) => p.name === 'Suite Haiku'));
       await win.evaluate(() => window.closeAllModals());
 
@@ -4566,6 +4575,11 @@ async function run() {
           /spawn\('sudo', \['-n', \.\.\.pkg\.install\(linuxUpdateFile\)\]/.test(mainU)
           && /password is required\|[^\n]*\.test\(result\.stderr\)\) \{\s*result = await collect\(spawn\('pkexec'/.test(mainU));
       }
+      {
+        const mainA = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
+        check('the Linux account is made even when a group by its name already exists',
+          /useradd -m -s \/bin\/bash -G sudo \$\(getent group \$\{user\} >\/dev\/null && echo "-g \$\{user\}"\) \$\{user\}/.test(mainA));
+      }
       check('a distro WSL can\'t find is named as one',
         W.classifyInstallFailure('Error code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND') === 'wsl.error.distroNotFound');
       {
@@ -4604,6 +4618,8 @@ async function run() {
           && /if \(isFolder\(project\)\) return null;/.test(rendP)
           && /if \(!session\.view\.classList\.contains\('no-preview'\)\) setSessionTab\(session, 'preview'\);/.test(rendP)
           && /sessionTab\(session\) !== 'terminal'\) return;/.test(rendP));
+        check('a preview of a dev server still starting (502/503/504) says so and retries',
+          /\[502, 503, 504\]\.includes\(e\.httpResponseCode\) && startingTries < 20/.test(rendP));
         check('the agent can refresh the preview, and a finished turn refreshes it',
           /case 'preview': \{[^]*?refreshSessionPreview\(src\.session, path\)/.test(rendP)
           && /if \(event === 'turn-done' \|\| event === 'build-done'\) refreshSessionPreview\(src\.session\);/.test(rendP));

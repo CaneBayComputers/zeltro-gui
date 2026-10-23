@@ -679,6 +679,8 @@ interface UiSettings {
   /** Restarted into the firmware settings to turn on virtualization; WSL setup
    *  checks again by itself on the next launch. */
   wslAfterFirmware?: boolean;
+  /** The optional first-run AI setup has been offered (or a profile made). */
+  aiSetupAsked?: boolean;
 }
 
 function uiSettingsPath(): string {
@@ -768,13 +770,20 @@ function sendUiZoom(direction: -1 | 0 | 1): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ui-zoom', direction);
 }
 
+// Kept only to recognise what older versions stored: the app no longer has a
+// "Host default" (Shawn, Oct 2026). Every AI session runs as a profile.
 const HOST_DEFAULT_PROFILE = 'host-default';
 const AI_AGENTS = ['claude', 'codex', 'gemini', 'qwen', 'aider', 'opencode', 'hermes'];
+
+/** How a profile's agent signs in: its own subscription login, a provider key, or a custom endpoint. */
+type AiAuth = 'subscription' | 'api_key' | 'endpoint';
+const AI_AUTHS: AiAuth[] = ['subscription', 'api_key', 'endpoint'];
 
 interface StoredAiProfile {
   id: string;
   name: string;
   agent: string;
+  auth: AiAuth;
   model: string;
   apiBase: string;
   /** encryptSecret() output, or '' for none. */
@@ -782,8 +791,11 @@ interface StoredAiProfile {
 }
 
 interface AiProfileStore {
+  /** A profile's id, or '' when there are none: Zeltro works without AI. */
   defaultId: string;
   profiles: StoredAiProfile[];
+  /** "host:project" -> the profile that project's AI uses. Unset: the default. */
+  projects: Record<string, string>;
 }
 
 function aiProfilesPath(): string {
@@ -797,12 +809,19 @@ function readAiProfiles(): AiProfileStore {
       .filter((p: any) => p && typeof p.id === 'string' && AI_AGENTS.includes(p.agent))
       .map((p: any) => ({
         id: p.id, name: String(p.name || p.agent), agent: p.agent,
+        // Profiles from before sign-in types: an endpoint says endpoint, a key
+        // says key, and otherwise the agent signs in on its own.
+        auth: AI_AUTHS.includes(p.auth) ? p.auth : p.apiBase ? 'endpoint' : p.apiKey ? 'api_key' : 'subscription',
         model: String(p.model || ''), apiBase: String(p.apiBase || ''), apiKey: String(p.apiKey || '')
       }));
-    const defaultId = profiles.some((p) => p.id === raw.defaultId) ? raw.defaultId : HOST_DEFAULT_PROFILE;
-    return { defaultId, profiles };
+    const defaultId = profiles.some((p) => p.id === raw.defaultId) ? raw.defaultId : (profiles[0]?.id || '');
+    const projects: Record<string, string> = {};
+    for (const [key, id] of Object.entries(raw.projects && typeof raw.projects === 'object' ? raw.projects : {})) {
+      if (typeof id === 'string' && profiles.some((p) => p.id === id)) projects[key] = id;
+    }
+    return { defaultId, profiles, projects };
   } catch {
-    return { defaultId: HOST_DEFAULT_PROFILE, profiles: [] };
+    return { defaultId: '', profiles: [], projects: {} };
   }
 }
 
@@ -815,17 +834,29 @@ ipcMain.handle('get-ai-profiles', async () => {
   return {
     defaultId: store.defaultId,
     // hasKey, never the key.
-    profiles: store.profiles.map(({ apiKey, ...rest }) => ({ ...rest, hasKey: !!apiKey }))
+    profiles: store.profiles.map(({ apiKey, ...rest }) => ({ ...rest, hasKey: !!apiKey })),
+    projects: store.projects
   };
 });
 
+// Which profile a project's AI runs as. '' clears it, back to the default.
+ipcMain.handle('set-project-profile', async (_event: IpcMainInvokeEvent, hostId: string, project: string, profileId: string) => {
+  const store = readAiProfiles();
+  const key = `${hostId}:${project}`;
+  if (profileId && !store.profiles.some((p) => p.id === profileId)) return { ok: false };
+  if (profileId) store.projects[key] = profileId; else delete store.projects[key];
+  writeAiProfiles(store);
+  return { ok: true };
+});
+
 ipcMain.handle('save-ai-profile', async (_event: IpcMainInvokeEvent, input: {
-  id?: string; name: string; agent: string; model?: string; apiBase?: string;
-  apiKey?: string; clearKey?: boolean;
+  id?: string; name: string; agent: string; auth?: AiAuth; model?: string; apiBase?: string;
+  apiKey?: string; clearKey?: boolean; makeDefault?: boolean;
 }): Promise<{ ok: boolean; id?: string; error?: string }> => {
   const name = String(input?.name || '').trim();
   if (!name) return { ok: false, error: t('sys.profiles.nameRequired') };
   if (!AI_AGENTS.includes(input.agent)) return { ok: false, error: t('sys.profiles.unknownAgent', { agent: input.agent }) };
+  const auth: AiAuth = AI_AUTHS.includes(input.auth as AiAuth) ? input.auth as AiAuth : 'subscription';
 
   const store = readAiProfiles();
   const existing = input.id ? store.profiles.find((p) => p.id === input.id) : undefined;
@@ -836,19 +867,27 @@ ipcMain.handle('save-ai-profile', async (_event: IpcMainInvokeEvent, input: {
 
   // The key field is write-only, like the settings panel's: blank keeps what
   // is stored, and clearing has to be asked for.
-  const apiKey = input.apiKey ? encryptSecret(input.apiKey)
+  // A subscription signs in on its own, so it keeps no key; only an endpoint
+  // has an address.
+  const apiKey = auth === 'subscription' ? ''
+    : input.apiKey ? encryptSecret(input.apiKey)
     : input.clearKey ? '' : (existing?.apiKey || '');
+  const apiBase = auth === 'endpoint' ? String(input.apiBase || '').trim() : '';
+  if (auth === 'api_key' && !apiKey) return { ok: false, error: t('sys.profiles.keyRequired') };
+  if (auth === 'endpoint' && !apiBase) return { ok: false, error: t('sys.profiles.endpointRequired') };
 
   const profile: StoredAiProfile = {
     id: existing?.id || crypto.randomUUID(),
-    name, agent: input.agent,
+    name, agent: input.agent, auth,
     model: String(input.model || '').trim(),
-    apiBase: String(input.apiBase || '').trim(),
+    apiBase,
     apiKey
   };
   store.profiles = existing
     ? store.profiles.map((p) => (p.id === profile.id ? profile : p))
     : [...store.profiles, profile];
+  // The first profile, or one asked to be, is the default.
+  if (input.makeDefault || !store.defaultId) store.defaultId = profile.id;
   writeAiProfiles(store);
   return { ok: true, id: profile.id };
 });
@@ -856,16 +895,17 @@ ipcMain.handle('save-ai-profile', async (_event: IpcMainInvokeEvent, input: {
 ipcMain.handle('delete-ai-profile', async (_event: IpcMainInvokeEvent, id: string) => {
   const store = readAiProfiles();
   store.profiles = store.profiles.filter((p) => p.id !== id);
-  // Deleting the default hands the job back to the host's own setting rather
-  // than promoting some other profile nobody chose.
-  if (store.defaultId === id) store.defaultId = HOST_DEFAULT_PROFILE;
+  // Deleting the default makes the next profile the default (or none is left);
+  // projects that used the deleted one go back to the default.
+  if (store.defaultId === id) store.defaultId = store.profiles[0]?.id || '';
+  for (const [key, pid] of Object.entries(store.projects)) if (pid === id) delete store.projects[key];
   writeAiProfiles(store);
   return { ok: true };
 });
 
 ipcMain.handle('set-default-ai-profile', async (_event: IpcMainInvokeEvent, id: string) => {
   const store = readAiProfiles();
-  if (id !== HOST_DEFAULT_PROFILE && !store.profiles.some((p) => p.id === id)) return { ok: false };
+  if (!store.profiles.some((p) => p.id === id)) return { ok: false };
   store.defaultId = id;
   writeAiProfiles(store);
   return { ok: true };
@@ -961,6 +1001,89 @@ app.on('before-quit', () => { for (const cleanup of [...liveKeyFiles]) void clea
 // Which hosts' CLIs understand `zeltro gui` (gui_actions). Remembered here so a
 // session is only given ZELTRO_GUI_SESSION where something will read it.
 const hostGuiActions = new Map<string, boolean>();
+
+// --- Agent readiness: installed and signed in on a host (zeltro-cli#125) -----
+
+// The last JSON object line in some output (progress lines may come first).
+function parseJsonLine(text: string): any {
+  const lines = String(text || '').split('\n').map((l) => l.trim()).filter((l) => l.startsWith('{'));
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try { return JSON.parse(lines[i]!); } catch { /* not this one */ }
+  }
+  return null;
+}
+
+// `zeltro ai-status`. Only `installed` and the subscription sign-in matter
+// here: a key or endpoint profile brings its own credentials to every run.
+// `supported: false` is a CLI too old to have the command, which the app then
+// treats as it always has (the session itself says what is wrong).
+ipcMain.handle('agent-status', async (_event: IpcMainInvokeEvent, hostId: string, agent: string) => {
+  const result = await executorFor(hostId).exec(['ai-status', '--agent', agent, '--json-output']);
+  const out = parseJsonLine(result.stdout);
+  if (out?.action !== 'ai_status') return { supported: false, reachable: result.code === 0 || !!result.stdout };
+  return { supported: true, ...out };
+});
+
+ipcMain.handle('agent-install', async (event: IpcMainInvokeEvent, hostId: string, agent: string) => {
+  return executorFor(hostId).execStream(['ai-install', '--agent', agent], (chunk) => {
+    if (!event.sender.isDestroyed()) event.sender.send('agent-install-data', chunk);
+  });
+});
+
+// `zeltro ai-login`: the agent's own sign-in, run on the host, its JSON-line
+// events passed to the window (open / need_code / done / error) and the code
+// the user pastes written back to it. One at a time per window is plenty.
+const agentLogins = new Map<string, LiveProcess>();
+
+ipcMain.handle('agent-login-start', async (event: IpcMainInvokeEvent, hostId: string, agent: string, localBrowser = false) => {
+  const executor = executorFor(hostId);
+  if (!executor.live) return { ok: false, error: t('sys.ssh.unknownHost', { host: hostId }) };
+  const id = crypto.randomUUID();
+  const proc = executor.live(['ai-login', '--agent', agent, '--json-output', ...(localBrowser ? ['--local-browser'] : [])]);
+  agentLogins.set(id, proc);
+  const send = (ev: any) => { if (!event.sender.isDestroyed()) event.sender.send('agent-login-event', { id, ...ev }); };
+  let buffered = '';
+  let tail = '';
+  let finished = false;
+  proc.onData((chunk) => {
+    buffered += chunk;
+    let nl: number;
+    while ((nl = buffered.indexOf('\n')) >= 0) {
+      const line = buffered.slice(0, nl).trim();
+      buffered = buffered.slice(nl + 1);
+      const ev = line.startsWith('{') ? parseJsonLine(line) : null;
+      if (ev?.event) {
+        if (ev.event === 'done' || ev.event === 'error') finished = true;
+        send(ev);
+      } else if (line) {
+        tail = (tail + '\n' + stripAnsi(line)).slice(-600);
+      }
+    }
+  });
+  void proc.done.then((code) => {
+    agentLogins.delete(id);
+    // Ended without saying how: an old CLI, a dropped connection or a kill.
+    if (!finished) send({ event: 'error', message: tail.trim() || t('sys.agentLogin.ended', { code }), exit: code });
+  });
+  return { ok: true, id };
+});
+
+ipcMain.handle('agent-login-code', async (_event: IpcMainInvokeEvent, id: string, code: string) => {
+  const proc = agentLogins.get(id);
+  if (!proc) return { ok: false };
+  // One line: a pasted code with a stray newline in it must not answer twice.
+  proc.write(String(code).replace(/[\r\n]+/g, '').trim() + '\n');
+  return { ok: true };
+});
+
+ipcMain.handle('agent-login-cancel', async (_event: IpcMainInvokeEvent, id: string) => {
+  const proc = agentLogins.get(id);
+  agentLogins.delete(id);
+  proc?.kill();
+  return { ok: true };
+});
+
+app.on('before-quit', () => { for (const proc of agentLogins.values()) proc.kill(); });
 
 ipcMain.handle('get-ai-caps', async (_event: IpcMainInvokeEvent, hostId: string = 'local') => aiCapsOf(hostId));
 
@@ -4315,7 +4438,56 @@ interface Executor {
    * a blank overlay followed by everything at once.
    */
   execStream(args: string[], onData: (chunk: string) => void, env?: CommandEnv): Promise<CommandResult>;
+  /** A zeltro command whose stdin stays open for answers typed later (agent sign-in). */
+  live?(args: string[], env?: CommandEnv): LiveProcess;
   dispose(): void;
+}
+
+interface LiveProcess {
+  onData(cb: (chunk: string) => void): void;
+  write(text: string): void;
+  /** Ends it, and with it whatever it started. */
+  kill(): void;
+  done: Promise<number>;
+}
+
+// Over SSH and WSL, ending the channel or wsl.exe does not reliably end the
+// command on the other side, so it reports its own pid (exec keeps it the
+// same) and is killed by that. The marker line is taken out of the output.
+const LIVE_PID_MARK = '__ZELTRO_PID__';
+function livePidScript(command: string): string {
+  return `echo ${LIVE_PID_MARK} $$; exec ${command}`;
+}
+
+// The process and everything under it, deepest first: a signal to the zeltro
+// script alone leaves the agent's sign-in running.
+function killTreeScript(pid: string): string {
+  return `t() { for c in $(pgrep -P "$1"); do t "$c"; done; kill -TERM "$1" 2>/dev/null; }; t ${Number(pid)}`;
+}
+
+function remoteLive(start: (onChunk: (chunk: string) => void) => { write: (t: string) => void; end: () => void; done: Promise<number> },
+                    killPid: (pid: string) => Promise<unknown>): LiveProcess {
+  const listeners: Array<(chunk: string) => void> = [];
+  let pid = '';
+  let pending = '';
+  const proc = start((chunk) => {
+    if (!pid) {
+      pending += chunk;
+      const m = pending.match(new RegExp(`${LIVE_PID_MARK} (\\d+)\\r?\\n`));
+      if (!m) return;
+      pid = m[1]!;
+      chunk = pending.replace(m[0], '');
+      pending = '';
+      if (!chunk) return;
+    }
+    for (const cb of listeners) cb(chunk);
+  });
+  return {
+    onData: (cb) => { listeners.push(cb); },
+    write: (t) => proc.write(t),
+    kill: () => { if (pid) void killPid(pid); proc.end(); },
+    done: proc.done
+  };
 }
 
 class LocalExecutor implements Executor {
@@ -4340,6 +4512,37 @@ class LocalExecutor implements Executor {
       child.on('error', (e) => resolve({ code: 1, stdout: '', stderr: e.message }));
       child.stdin?.end();
     });
+  }
+
+  live(args: string[], env: CommandEnv = {}): LiveProcess {
+    assertEnvNames(env);
+    const zeltro = resolveIfZeltro('zeltro', args);
+    // Its own process group, so a kill reaches the agent's sign-in under it:
+    // a signal to the zeltro script alone leaves that running.
+    const child = spawn(zeltro.command, zeltro.args, {
+      cwd: os.homedir(),
+      stdio: ['pipe', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+      env: { ...process.env, NO_COLOR: '1', ...env }
+    });
+    const listeners: Array<(chunk: string) => void> = [];
+    const emit = (d: Buffer) => { const s = d.toString(); for (const cb of listeners) cb(s); };
+    child.stdout?.on('data', emit);
+    child.stderr?.on('data', emit);
+    return {
+      onData: (cb) => { listeners.push(cb); },
+      write: (t) => { child.stdin?.write(t); },
+      kill: () => {
+        try {
+          if (child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGTERM');
+          else child.kill('SIGTERM');
+        } catch { /* gone */ }
+      },
+      done: new Promise((resolve) => {
+        child.on('close', (code) => resolve(code ?? 1));
+        child.on('error', () => resolve(1));
+      })
+    };
   }
 
   dispose(): void { /* nothing to release */ }
@@ -4549,6 +4752,31 @@ class SshExecutor implements Executor {
     });
   }
 
+  live(args: string[], env: CommandEnv = {}): LiveProcess {
+    const command = livePidScript(this.zeltroCommand(args, env));
+    return remoteLive((onChunk) => {
+      let channel: any = null;
+      const queued: string[] = [];
+      let ended = false;
+      const done = new Promise<number>((resolve) => {
+        this.connect().then((conn) => conn.exec(command, (err: any, stream: any) => {
+          if (err) { onChunk(`${this.label}: ${err.message}\n`); return resolve(1); }
+          channel = stream;
+          stream.on('data', (d: Buffer) => onChunk(d.toString()));
+          stream.stderr.on('data', (d: Buffer) => onChunk(d.toString()));
+          stream.on('close', (code: number) => resolve(code ?? 1));
+          for (const t of queued) stream.write(t);
+          if (ended) stream.close();
+        }), (error: Error) => { onChunk(`${this.label}: ${error.message}\n`); resolve(1); });
+      });
+      return {
+        write: (t) => { if (channel) channel.write(t); else queued.push(t); },
+        end: () => { ended = true; try { channel?.close(); } catch { /* gone */ } },
+        done
+      };
+    }, (pid) => this.execRaw(killTreeScript(pid)));
+  }
+
   /** Run a raw command rather than a zeltro subcommand. Used for probes. */
   async execRaw(command: string): Promise<CommandResult> {
     let conn;
@@ -4647,6 +4875,34 @@ class WslExecutor implements Executor {
 
   execRawWithInput(command: string, input: string | Buffer): Promise<CommandResult> {
     return this.run(command, { input });
+  }
+
+  live(args: string[], env: CommandEnv = {}): LiveProcess {
+    const script = livePidScript(this.zeltroCommand(args, env));
+    return remoteLive((onChunk) => {
+      let child: ChildProcess | null = null;
+      const done = new Promise<number>((resolve) => {
+        let args2: string[];
+        try {
+          args2 = wslArgs(this.host.distro, this.host.user, script);
+        } catch (error) {
+          onChunk(`${(error as Error).message}\n`);
+          return resolve(1);
+        }
+        child = spawn(wslExe(), args2, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, WSL_UTF8: '1' } });
+        const outDecoder = new WslStreamDecoder();
+        const errDecoder = new WslStreamDecoder();
+        child.stdout?.on('data', (d: Buffer) => onChunk(outDecoder.write(d)));
+        child.stderr?.on('data', (d: Buffer) => onChunk(errDecoder.write(d)));
+        child.on('close', (code) => resolve(code ?? 1));
+        child.on('error', () => resolve(1));
+      });
+      return {
+        write: (t) => { child?.stdin?.write(t); },
+        end: () => { try { child?.stdin?.end(); } catch { /* gone */ } },
+        done
+      };
+    }, (pid) => this.run(killTreeScript(pid)));
   }
 
   /**
@@ -4824,6 +5080,11 @@ ipcMain.handle('terms-state', async () => ({
 ipcMain.handle('terms-accept', async () => {
   writeUiSettings({ termsAccepted: TERMS_VERSION });
   return { accepted: true };
+});
+
+ipcMain.handle('ai-setup-asked', async (_event: IpcMainInvokeEvent, mark = false) => {
+  if (mark) writeUiSettings({ aiSetupAsked: true });
+  return readUiSettings().aiSetupAsked === true;
 });
 
 ipcMain.handle('terms-decline', async () => {
@@ -5447,7 +5708,11 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
     "cat > /etc/wsl.conf <<'CONF'",
     '[boot]', 'systemd=true', '[user]', `default=${user}`,
     'CONF',
-    `id ${user} >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo ${user}`,
+    // A group by that name may already exist (a name Ubuntu ships as a group, or
+    // one left by an earlier attempt), and useradd then refuses with exit 9
+    // ("group exists - use -g"), on every retry. A real user hit it (Oct 2026).
+    // The user then joins that group instead.
+    `id ${user} >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo $(getent group ${user} >/dev/null && echo "-g ${user}") ${user}`,
     `echo '${user} ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/${user}`,
     `chmod 440 /etc/sudoers.d/${user}`
   ].join('\n'), { user: 'root', onData: log });
