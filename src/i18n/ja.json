@@ -839,6 +839,8 @@
   "sys.hostSetup.installing": "Zeltro CLI と Docker をインストールしています…",
   "sys.hostSetup.installFailed": "Zeltro のインストーラーが停止しました（終了コード {code}）。Zeltro はまだ準備できていません。",
   "sys.hostSetup.configuring": "Zeltro を設定しています…",
+  "sys.hostSetup.startingServices": "共有サービスを起動しています…",
+  "sys.hostSetup.servicesFailed": "共有サービスの起動に失敗しました（終了コード {code}）。理由は上の出力を確認してください。",
   "sys.hostSetup.configureFailed": "Zeltro の設定に失敗しました（終了コード {code}）。",
   "sys.ssh.notJson": "zeltro は実行されましたが、出力が JSON ではありませんでした",
   "sys.ssh.ok_other": "{count} 件のプロジェクト · {path}",

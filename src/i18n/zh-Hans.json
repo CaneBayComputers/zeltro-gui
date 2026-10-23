@@ -839,6 +839,8 @@
   "sys.hostSetup.installing": "正在安装 Zeltro CLI 和 Docker…",
   "sys.hostSetup.installFailed": "Zeltro 安装程序在 Zeltro 就绪前停止了（退出码 {code}）。",
   "sys.hostSetup.configuring": "正在配置 Zeltro…",
+  "sys.hostSetup.startingServices": "正在启动共享服务…",
+  "sys.hostSetup.servicesFailed": "共享服务启动失败（退出码 {code}）。原因见上方输出。",
   "sys.hostSetup.configureFailed": "配置 Zeltro 失败（退出码 {code}）。",
   "sys.ssh.notJson": "zeltro 已运行，但输出不是 JSON",
   "sys.ssh.ok_other": "{count} 个项目 · {path}",
