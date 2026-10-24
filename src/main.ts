@@ -773,7 +773,7 @@ function sendUiZoom(direction: -1 | 0 | 1): void {
 // Kept only to recognise what older versions stored: the app no longer has a
 // "Host default" (Shawn, Oct 2026). Every AI session runs as a profile.
 const HOST_DEFAULT_PROFILE = 'host-default';
-const AI_AGENTS = ['claude', 'codex', 'gemini', 'qwen', 'aider', 'opencode', 'hermes'];
+const AI_AGENTS = ['claude', 'codex', 'agy', 'qwen', 'aider', 'opencode', 'hermes', 'gemini'];
 
 /** How a profile's agent signs in: its own subscription login, a provider key, or a custom endpoint. */
 type AiAuth = 'subscription' | 'api_key' | 'endpoint';

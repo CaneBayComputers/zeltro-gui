@@ -813,11 +813,13 @@
                         <select id="ai-agent" data-testid="ai-agent" onchange="onAiAgentChange()">
                             <option value="claude">Claude Code</option>
                             <option value="codex">Codex</option>
-                            <option value="gemini">Gemini</option>
+                            <option value="agy">Antigravity CLI</option>
                             <option value="qwen">Qwen Code</option>
                             <option value="aider">Aider</option>
                             <option value="opencode">OpenCode</option>
                             <option value="hermes">Hermes Agent</option>
+                            <!-- Deprecated (zeltro-cli ecef49e): shown only for a profile that already uses it. -->
+                            <option value="gemini" data-i18n="page.settings.ai.geminiDeprecated">Gemini CLI (deprecated)</option>
                         </select>
                         <span class="form-help" id="ai-agent-status"></span>
                         <div class="agent-warning" id="ai-node-warning" style="display: none;"></div>

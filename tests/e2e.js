@@ -3290,10 +3290,10 @@ async function run() {
     check('Save appears while editing, on screen without scrolling',
       !!saveBox && saveBox.y + saveBox.height <= (win.viewportSize()?.height || 10000), JSON.stringify(saveBox));
 
-    const agentOptions = await win.locator('#ai-agent option').evaluateAll((o) => o.map((x) => x.value));
-    check('offers every agent the CLI supports plus none',
-      ['', 'claude', 'codex', 'gemini', 'aider'].every((a) => agentOptions.includes(a)),
-      agentOptions.join(','));
+    const agentOptions = await win.locator('#ai-agent option:not([hidden])').evaluateAll((o) => o.map((x) => x.value));
+    check('offers the agents, Antigravity CLI included, and hides deprecated Gemini CLI from a new profile',
+      ['claude', 'codex', 'agy', 'aider'].every((a) => agentOptions.includes(a)) && !agentOptions.includes('gemini')
+      && !agentOptions.includes(''), agentOptions.join(','));
 
     // aider is the only agent needing a model and an endpoint — ai-set --help
     // marks model and key required for it, and --api-base is aider-only.
@@ -3366,9 +3366,9 @@ async function run() {
     check('the preset dropdown is gone', await win.locator('#ai-preset').count() === 0);
 
     // --api-base is no longer aider-only: the CLI passes it to whichever env var
-    // each agent reads. gemini is the only one with no endpoint at all. claude
-    // has one but keeps it folded behind a reveal.
-    for (const [agent, shouldShow] of [['codex', true], ['qwen', true], ['gemini', false]]) {
+    // each agent reads. agy (like the deprecated gemini) has no endpoint at all.
+    // claude has one but keeps it folded behind a reveal.
+    for (const [agent, shouldShow] of [['codex', true], ['qwen', true], ['agy', false]]) {
       await win.selectOption('#ai-agent', agent);
       await win.waitForTimeout(250);
       check(`${agent} endpoint field ${shouldShow ? 'shown' : 'hidden'}`,
