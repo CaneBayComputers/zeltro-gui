@@ -3290,10 +3290,10 @@ async function run() {
     check('Save appears while editing, on screen without scrolling',
       !!saveBox && saveBox.y + saveBox.height <= (win.viewportSize()?.height || 10000), JSON.stringify(saveBox));
 
-    const agentOptions = await win.locator('#ai-agent option').evaluateAll((o) => o.map((x) => x.value));
-    check('offers every agent the CLI supports plus none',
-      ['', 'claude', 'codex', 'gemini', 'aider'].every((a) => agentOptions.includes(a)),
-      agentOptions.join(','));
+    const agentOptions = await win.locator('#ai-agent option:not([hidden])').evaluateAll((o) => o.map((x) => x.value));
+    check('offers the agents, Antigravity CLI included, and hides deprecated Gemini CLI from a new profile',
+      ['claude', 'codex', 'agy', 'aider'].every((a) => agentOptions.includes(a)) && !agentOptions.includes('gemini')
+      && !agentOptions.includes(''), agentOptions.join(','));
 
     // aider is the only agent needing a model and an endpoint — ai-set --help
     // marks model and key required for it, and --api-base is aider-only.
@@ -3366,9 +3366,9 @@ async function run() {
     check('the preset dropdown is gone', await win.locator('#ai-preset').count() === 0);
 
     // --api-base is no longer aider-only: the CLI passes it to whichever env var
-    // each agent reads. gemini is the only one with no endpoint at all. claude
-    // has one but keeps it folded behind a reveal.
-    for (const [agent, shouldShow] of [['codex', true], ['qwen', true], ['gemini', false]]) {
+    // each agent reads. agy (like the deprecated gemini) has no endpoint at all.
+    // claude has one but keeps it folded behind a reveal.
+    for (const [agent, shouldShow] of [['codex', true], ['qwen', true], ['agy', false]]) {
       await win.selectOption('#ai-agent', agent);
       await win.waitForTimeout(250);
       check(`${agent} endpoint field ${shouldShow ? 'shown' : 'hidden'}`,
@@ -4665,6 +4665,20 @@ async function run() {
         check('the picker runs isolated from the page, only in this window\'s preview, and freezes it',
           /executeJavaScriptInIsolatedWorld\(PICKER_WORLD/.test(mainP) && /guest\.hostWebContents === event\.sender/.test(mainP)
           && /'submit'\]/.test(script) && /stopImmediatePropagation/.test(script) && !/addEventListener\('mousemove'/.test(script));
+        // Electron runs no script in a page until it has finished loading, so
+        // on a page that never finished the picker never started and the click
+        // pressed the page's button (Shawn, Oct 2026).
+        check('a page still loading is stopped so the picker starts, and the spinner stops once the page is up',
+          /pageSettled\(guest, \(\) => over\)/.test(mainP) && /guest\.isLoadingMainFrame\(\)\) guest\.stop\(\);/.test(mainP)
+          && /page\.addEventListener\('dom-ready', loaded\);/.test(rendP)
+          && /querySelector\('webview'\)\?\.remove\(\);\s*\/\/[^\n]*\n\s*session\.view\.classList\.remove\('preview-loading'\);/.test(rendP));
+        // Electron cancels the reload of a page that answered a form POST
+        // without a word (Bugsink ZELTRO-GUI-9).
+        check('a refresh of a page that answered a POST loads the page the form came from, since Electron will not reload it',
+          /details\.method === 'POST'\) \{\s*previewPosted\.add/.test(mainP)
+          && /if \(previewPosted\.has\(guest\.id\)\) await guest\.loadURL\(previewLastGet\.get\(guest\.id\) \|\| guest\.getURL\(\)\)/.test(mainP)
+          && /function refreshSessionPreview[^]*?reloadPreviewPage\(page\);[^]*?\n}/.test(rendP)
+          && !/function (refreshSessionPreview|previewReload)\([^]*?page\.reload\(\);[^]*?\n}/.test(rendP.replace(/function reloadPreviewPage[^]*?\n}/, '')));
       }
       // A failed WSL setup reports why, as a code: the step alone left a real
       // user's two failures unexplained (Oct 2026).

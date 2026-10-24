@@ -1077,6 +1077,7 @@ function syncSessionPreview(session: TerminalSession): void {
     const page = session.view.querySelector('webview');
     if (url === null) {
         page?.remove();
+        session.view.classList.remove('preview-loading');
         return;
     }
     if (page) return;
@@ -1092,6 +1093,8 @@ function showPreviewPage(session: TerminalSession, url: string): void {
     const address = session.view.querySelector('.preview-address') as HTMLInputElement | null;
     if (!body || !address) return;
     session.view.querySelector('webview')?.remove();
+    // A page taken down mid-load never says it stopped.
+    session.view.classList.remove('preview-loading');
 
     const page = document.createElement('webview') as any;
     page.className = 'preview-page';
@@ -1131,7 +1134,12 @@ function showPreviewPage(session: TerminalSession, url: string): void {
         previewMessage(session, '');
         session.view.classList.add('preview-loading');
     });
-    page.addEventListener('did-stop-loading', () => session.view.classList.remove('preview-loading'));
+    // The spinner stops once the page is up. A page can go on "loading" for
+    // good, waiting on a font or a dev server's client it can't reach, and the
+    // reload button spun on and on over a page that was there (Oct 2026).
+    const loaded = () => session.view.classList.remove('preview-loading');
+    page.addEventListener('dom-ready', loaded);
+    page.addEventListener('did-stop-loading', loaded);
     // -3 is a load cut short by another one, not a failure.
     page.addEventListener('did-fail-load', (e: any) => {
         if (!e.isMainFrame || e.errorCode === -3) return;
@@ -1161,11 +1169,17 @@ function refreshSessionPreview(session: TerminalSession | undefined, path = ''):
         showPreviewPage(session, `${base.replace(/\/$/, '')}/${path.replace(/^\//, '')}`);
     } else if (page) {
         previewMessage(session, '');
-        page.reload();
+        reloadPreviewPage(page);
     } else {
         syncSessionPreview(session);
     }
     flagSessionTab(session, 'preview');
+}
+
+// Through main, which knows a page that answered a form POST: Electron won't
+// reload one, so it is loaded again instead.
+function reloadPreviewPage(page: any): void {
+    void ipcRenderer.invoke('preview-reload', page.getWebContentsId()).catch(() => page.reload());
 }
 
 function previewReload(project: string): void {
@@ -1174,7 +1188,7 @@ function previewReload(project: string): void {
     const page = session.view.querySelector('webview') as any;
     if (page) {
         previewMessage(session, '');
-        page.reload();
+        reloadPreviewPage(page);
     } else {
         syncSessionPreview(session);
         void loadProjects();
@@ -4189,6 +4203,10 @@ const AI_AGENT_RULES: Record<string, {
               apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible', endpoints: ['ollama', 'lmstudio', 'openrouter'] },
     gemini: { modelRequired: false, keyRequired: false, apiBase: false,
               apiBaseNoteKey: '' },
+    // Antigravity CLI, Google's replacement for Gemini CLI: a Google account
+    // signed in inside agy, or a Gemini API key; no custom endpoint.
+    agy:    { modelRequired: false, keyRequired: false, apiBase: false,
+              apiBaseNoteKey: '' },
     qwen:   { modelRequired: true,  keyRequired: false, apiBase: true,
               apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible',
               endpoints: ['ollama', 'lmstudio', 'openrouter'], minNode: 22 },
@@ -5312,6 +5330,9 @@ async function editAiProfile(id: string): Promise<void> {
 
     const agent = profile?.agent || 'claude';
     (document.getElementById('ai-profile-name') as HTMLInputElement).value = profile?.name || (aiFirstRun ? AI_AGENT_NAMES[agent] || agent : '');
+    // Gemini CLI is deprecated: offered only to a profile that already uses it.
+    const geminiOption = document.querySelector('#ai-agent option[value="gemini"]') as HTMLOptionElement | null;
+    if (geminiOption) { geminiOption.hidden = agent !== 'gemini'; geminiOption.disabled = agent !== 'gemini'; }
     (document.getElementById('ai-agent') as HTMLSelectElement).value = agent;
     (document.getElementById('ai-model') as HTMLInputElement).value = profile?.model || '';
     (document.getElementById('ai-api-base') as HTMLInputElement).value = profile?.apiBase || '';
@@ -5617,7 +5638,10 @@ async function onAiAgentChange(): Promise<void> {
         // A profile installs nothing: it is applied to one session on
         // whichever host that session runs on, and the chooser offers to
         // install the agent there if it is missing.
-        status.textContent = editingProfileId !== null
+        status.textContent = agent === 'gemini'
+            // Deprecated (zeltro-cli ecef49e): say why, and what replaces it.
+            ? tr('panel.aiEditor.geminiDeprecated')
+            : editingProfileId !== null
             ? tr('panel.aiEditor.statusProfile')
             : agent
                 ? tr('panel.aiEditor.statusInstalls')
@@ -7717,6 +7741,7 @@ const AI_AGENT_AUTH: Record<string, { subscription: string; apiKey: boolean; end
     claude:   { subscription: 'Claude Pro / Max', apiKey: true, endpoint: 'anthropic' },
     codex:    { subscription: 'ChatGPT', apiKey: true, endpoint: 'openai-responses' },
     gemini:   { subscription: '', apiKey: true, endpoint: '' },
+    agy:      { subscription: 'Google', apiKey: true, endpoint: '' },
     qwen:     { subscription: '', apiKey: true, endpoint: 'openai' },
     aider:    { subscription: '', apiKey: true, endpoint: 'openai' },
     opencode: { subscription: 'ChatGPT', apiKey: true, endpoint: 'openai' },
@@ -7731,7 +7756,7 @@ function authChoices(agent: string): AiAuth[] {
 }
 
 const AI_AGENT_NAMES: Record<string, string> = {
-    claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', qwen: 'Qwen Code', aider: 'Aider',
+    claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity CLI', gemini: 'Gemini CLI', qwen: 'Qwen Code', aider: 'Aider',
     opencode: 'OpenCode', hermes: 'Hermes Agent'
 };
 
@@ -7944,7 +7969,9 @@ function signInAgent(hostId: string, agent: string, status?: AgentStatus): Promi
 // Agents Zeltro cannot sign in yet: the command to run on the host instead.
 const AGENT_LOGIN_COMMANDS: Record<string, string> = {
     opencode: 'opencode auth login',
-    hermes: 'hermes setup'
+    hermes: 'hermes setup',
+    // agy signs in to a Google account inside its own first screen.
+    agy: 'agy'
 };
 
 async function startAgentLogin(): Promise<void> {

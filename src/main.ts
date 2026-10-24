@@ -773,7 +773,7 @@ function sendUiZoom(direction: -1 | 0 | 1): void {
 // Kept only to recognise what older versions stored: the app no longer has a
 // "Host default" (Shawn, Oct 2026). Every AI session runs as a profile.
 const HOST_DEFAULT_PROFILE = 'host-default';
-const AI_AGENTS = ['claude', 'codex', 'gemini', 'qwen', 'aider', 'opencode', 'hermes'];
+const AI_AGENTS = ['claude', 'codex', 'agy', 'qwen', 'aider', 'opencode', 'hermes', 'gemini'];
 
 /** How a profile's agent signs in: its own subscription login, a provider key, or a custom endpoint. */
 type AiAuth = 'subscription' | 'api_key' | 'endpoint';
@@ -2581,7 +2581,41 @@ app.on('web-contents-created', (_event, contents) => {
       if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
       return { action: 'deny' };
     });
+    watchPreviewPosts(contents.session);
+    contents.once('destroyed', () => { previewPosted.delete(contents.id); previewLastGet.delete(contents.id); });
   }
+});
+
+// Previews whose page is the answer to a form POST. Electron cancels a reload
+// of one without a word (Chromium's "Confirm form resubmission" has no dialog
+// here), so after an agent's edit `zeltro gui preview` reloaded nothing, while
+// --path / did (Bugsink ZELTRO-GUI-9, Oct 2026). The page the form was sent
+// from is loaded again instead: sending the form again could repeat what it
+// did, and its own address often answers only POST (a GET of a Laravel search
+// route is a 405).
+const previewPosted = new Set<number>();
+const previewLastGet = new Map<number, string>();
+const watchedSessions = new WeakSet<Electron.Session>();
+
+function watchPreviewPosts(ses: Electron.Session): void {
+  if (watchedSessions.has(ses)) return;
+  watchedSessions.add(ses);
+  ses.webRequest.onSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details) => {
+    if (details.resourceType !== 'mainFrame' || !details.webContentsId) return;
+    if (details.method === 'POST') {
+      previewPosted.add(details.webContentsId);
+    } else {
+      previewPosted.delete(details.webContentsId);
+      previewLastGet.set(details.webContentsId, details.url);
+    }
+  });
+}
+
+ipcMain.handle('preview-reload', async (event: IpcMainInvokeEvent, contentsId: number) => {
+  const guest = previewGuest(event, contentsId);
+  if (!guest) return;
+  if (previewPosted.has(guest.id)) await guest.loadURL(previewLastGet.get(guest.id) || guest.getURL()).catch(() => null);
+  else guest.reload();
 });
 
 // "Chat about element" in the app preview (element-picker.ts). The script runs in a
@@ -2599,7 +2633,9 @@ ipcMain.handle('preview-pick', async (event: IpcMainInvokeEvent, contentsId: num
   const guest = previewGuest(event, contentsId);
   if (!guest) return null;
   return new Promise<PickedElement | null>((resolve) => {
+    let over = false;
     const done = (value: PickedElement | null) => {
+      over = true;
       guest.off('destroyed', gone);
       guest.off('did-start-navigation', navigated);
       resolve(value);
@@ -2612,10 +2648,27 @@ ipcMain.handle('preview-pick', async (event: IpcMainInvokeEvent, contentsId: num
     };
     guest.once('destroyed', gone);
     guest.on('did-start-navigation', navigated);
-    guest.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [{ code: pickerScript(labels) }], true)
+    void pageSettled(guest, () => over)
+      .then(() => (over ? null : guest.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [{ code: pickerScript(labels) }], true)))
       .then((value) => done(value || null), () => done(null));
   });
 });
+
+// Electron runs a script only once the page has finished loading, and a page
+// waiting on something that never comes (a font host that doesn't answer, a dev
+// server's client at an address this computer can't reach) never finishes.
+// The picker then never started: the button showed it on, the click went to
+// the page and pressed whatever was there, and the reload button spun for good
+// (Oct 2026). A page that is up is stopped, as Esc does in a browser, so the
+// picker starts; one whose document hasn't arrived yet is waited for first.
+// `over`: the pick ended meanwhile (the page went), so nothing is stopped.
+async function pageSettled(guest: Electron.WebContents, over: () => boolean): Promise<void> {
+  if (!guest.isLoadingMainFrame()) return;
+  // The page's own world, which Electron doesn't hold back while loading.
+  const state = await guest.mainFrame.executeJavaScript('document.readyState').catch(() => 'loading');
+  if (state === 'loading') await new Promise<void>((resolve) => guest.once('dom-ready', () => resolve()));
+  if (!over() && !guest.isDestroyed() && guest.isLoadingMainFrame()) guest.stop();
+}
 
 ipcMain.handle('preview-pick-cancel', async (event: IpcMainInvokeEvent, contentsId: number) => {
   const guest = previewGuest(event, contentsId);
