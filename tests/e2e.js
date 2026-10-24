@@ -4674,9 +4674,9 @@ async function run() {
           && /querySelector\('webview'\)\?\.remove\(\);\s*\/\/[^\n]*\n\s*session\.view\.classList\.remove\('preview-loading'\);/.test(rendP));
         // Electron cancels the reload of a page that answered a form POST
         // without a word (Bugsink ZELTRO-GUI-9).
-        check('a refresh loads a page that answered a POST again, since Electron will not reload it',
-          /details\.method === 'POST'\) previewPosted\.add/.test(mainP)
-          && /if \(previewPosted\.has\(guest\.id\)\) await guest\.loadURL\(guest\.getURL\(\)\)/.test(mainP)
+        check('a refresh of a page that answered a POST loads the page the form came from, since Electron will not reload it',
+          /details\.method === 'POST'\) \{\s*previewPosted\.add/.test(mainP)
+          && /if \(previewPosted\.has\(guest\.id\)\) await guest\.loadURL\(previewLastGet\.get\(guest\.id\) \|\| guest\.getURL\(\)\)/.test(mainP)
           && /function refreshSessionPreview[^]*?reloadPreviewPage\(page\);[^]*?\n}/.test(rendP)
           && !/function (refreshSessionPreview|previewReload)\([^]*?page\.reload\(\);[^]*?\n}/.test(rendP.replace(/function reloadPreviewPage[^]*?\n}/, '')));
       }

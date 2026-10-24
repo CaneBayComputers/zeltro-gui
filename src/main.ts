@@ -2582,17 +2582,19 @@ app.on('web-contents-created', (_event, contents) => {
       return { action: 'deny' };
     });
     watchPreviewPosts(contents.session);
-    contents.once('destroyed', () => previewPosted.delete(contents.id));
+    contents.once('destroyed', () => { previewPosted.delete(contents.id); previewLastGet.delete(contents.id); });
   }
 });
 
 // Previews whose page is the answer to a form POST. Electron cancels a reload
 // of one without a word (Chromium's "Confirm form resubmission" has no dialog
 // here), so after an agent's edit `zeltro gui preview` reloaded nothing, while
-// --path / did (Bugsink ZELTRO-GUI-9, Oct 2026). Those pages are loaded again
-// by GET instead, as Enter in a browser's address bar does; sending the form
-// again could repeat what it did.
+// --path / did (Bugsink ZELTRO-GUI-9, Oct 2026). The page the form was sent
+// from is loaded again instead: sending the form again could repeat what it
+// did, and its own address often answers only POST (a GET of a Laravel search
+// route is a 405).
 const previewPosted = new Set<number>();
+const previewLastGet = new Map<number, string>();
 const watchedSessions = new WeakSet<Electron.Session>();
 
 function watchPreviewPosts(ses: Electron.Session): void {
@@ -2600,15 +2602,19 @@ function watchPreviewPosts(ses: Electron.Session): void {
   watchedSessions.add(ses);
   ses.webRequest.onSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details) => {
     if (details.resourceType !== 'mainFrame' || !details.webContentsId) return;
-    if (details.method === 'POST') previewPosted.add(details.webContentsId);
-    else previewPosted.delete(details.webContentsId);
+    if (details.method === 'POST') {
+      previewPosted.add(details.webContentsId);
+    } else {
+      previewPosted.delete(details.webContentsId);
+      previewLastGet.set(details.webContentsId, details.url);
+    }
   });
 }
 
 ipcMain.handle('preview-reload', async (event: IpcMainInvokeEvent, contentsId: number) => {
   const guest = previewGuest(event, contentsId);
   if (!guest) return;
-  if (previewPosted.has(guest.id)) await guest.loadURL(guest.getURL()).catch(() => null);
+  if (previewPosted.has(guest.id)) await guest.loadURL(previewLastGet.get(guest.id) || guest.getURL()).catch(() => null);
   else guest.reload();
 });
 
