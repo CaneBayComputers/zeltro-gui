@@ -1077,6 +1077,7 @@ function syncSessionPreview(session: TerminalSession): void {
     const page = session.view.querySelector('webview');
     if (url === null) {
         page?.remove();
+        session.view.classList.remove('preview-loading');
         return;
     }
     if (page) return;
@@ -1092,6 +1093,8 @@ function showPreviewPage(session: TerminalSession, url: string): void {
     const address = session.view.querySelector('.preview-address') as HTMLInputElement | null;
     if (!body || !address) return;
     session.view.querySelector('webview')?.remove();
+    // A page taken down mid-load never says it stopped.
+    session.view.classList.remove('preview-loading');
 
     const page = document.createElement('webview') as any;
     page.className = 'preview-page';
@@ -1131,7 +1134,12 @@ function showPreviewPage(session: TerminalSession, url: string): void {
         previewMessage(session, '');
         session.view.classList.add('preview-loading');
     });
-    page.addEventListener('did-stop-loading', () => session.view.classList.remove('preview-loading'));
+    // The spinner stops once the page is up. A page can go on "loading" for
+    // good, waiting on a font or a dev server's client it can't reach, and the
+    // reload button spun on and on over a page that was there (Oct 2026).
+    const loaded = () => session.view.classList.remove('preview-loading');
+    page.addEventListener('dom-ready', loaded);
+    page.addEventListener('did-stop-loading', loaded);
     // -3 is a load cut short by another one, not a failure.
     page.addEventListener('did-fail-load', (e: any) => {
         if (!e.isMainFrame || e.errorCode === -3) return;
@@ -1161,11 +1169,17 @@ function refreshSessionPreview(session: TerminalSession | undefined, path = ''):
         showPreviewPage(session, `${base.replace(/\/$/, '')}/${path.replace(/^\//, '')}`);
     } else if (page) {
         previewMessage(session, '');
-        page.reload();
+        reloadPreviewPage(page);
     } else {
         syncSessionPreview(session);
     }
     flagSessionTab(session, 'preview');
+}
+
+// Through main, which knows a page that answered a form POST: Electron won't
+// reload one, so it is loaded again instead.
+function reloadPreviewPage(page: any): void {
+    void ipcRenderer.invoke('preview-reload', page.getWebContentsId()).catch(() => page.reload());
 }
 
 function previewReload(project: string): void {
@@ -1174,7 +1188,7 @@ function previewReload(project: string): void {
     const page = session.view.querySelector('webview') as any;
     if (page) {
         previewMessage(session, '');
-        page.reload();
+        reloadPreviewPage(page);
     } else {
         syncSessionPreview(session);
         void loadProjects();

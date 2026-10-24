@@ -135,7 +135,9 @@ function runPicker(labels: PickerLabels): Promise<PickedElement | null> {
         const h = el as HTMLElement & { placeholder?: string; value?: string };
         const said = (h.innerText || el.textContent || '').replace(/\s+/g, ' ').trim()
             || el.getAttribute('aria-label') || el.getAttribute('alt') || el.getAttribute('title')
-            || h.placeholder || (typeof h.value === 'string' ? h.value : '') || '';
+            || h.placeholder
+            // A field's value; a button's is only what it submits ("on" for a switch).
+            || (/^(INPUT|TEXTAREA|SELECT)$/.test(tagOf(el)) && typeof h.value === 'string' ? h.value : '') || '';
         return clip(said, 160);
     };
 

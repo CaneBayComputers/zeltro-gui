@@ -4665,6 +4665,20 @@ async function run() {
         check('the picker runs isolated from the page, only in this window\'s preview, and freezes it',
           /executeJavaScriptInIsolatedWorld\(PICKER_WORLD/.test(mainP) && /guest\.hostWebContents === event\.sender/.test(mainP)
           && /'submit'\]/.test(script) && /stopImmediatePropagation/.test(script) && !/addEventListener\('mousemove'/.test(script));
+        // Electron runs no script in a page until it has finished loading, so
+        // on a page that never finished the picker never started and the click
+        // pressed the page's button (Shawn, Oct 2026).
+        check('a page still loading is stopped so the picker starts, and the spinner stops once the page is up',
+          /pageSettled\(guest, \(\) => over\)/.test(mainP) && /guest\.isLoadingMainFrame\(\)\) guest\.stop\(\);/.test(mainP)
+          && /page\.addEventListener\('dom-ready', loaded\);/.test(rendP)
+          && /querySelector\('webview'\)\?\.remove\(\);\s*\/\/[^\n]*\n\s*session\.view\.classList\.remove\('preview-loading'\);/.test(rendP));
+        // Electron cancels the reload of a page that answered a form POST
+        // without a word (Bugsink ZELTRO-GUI-9).
+        check('a refresh loads a page that answered a POST again, since Electron will not reload it',
+          /details\.method === 'POST'\) previewPosted\.add/.test(mainP)
+          && /if \(previewPosted\.has\(guest\.id\)\) await guest\.loadURL\(guest\.getURL\(\)\)/.test(mainP)
+          && /function refreshSessionPreview[^]*?reloadPreviewPage\(page\);[^]*?\n}/.test(rendP)
+          && !/function (refreshSessionPreview|previewReload)\([^]*?page\.reload\(\);[^]*?\n}/.test(rendP.replace(/function reloadPreviewPage[^]*?\n}/, '')));
       }
       // A failed WSL setup reports why, as a code: the step alone left a real
       // user's two failures unexplained (Oct 2026).
