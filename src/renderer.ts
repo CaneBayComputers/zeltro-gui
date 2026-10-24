@@ -7597,9 +7597,10 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     term.onTitleChange((title: string) => {
         const clean = String(title || '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
         // Only a title that says what the agent is on. Where it is ("shawn:
-        // ~/zeltro-projects/app", a path) or which program ("Claude Code") says
+        // ~/zeltro-projects/app", a path) or which program ("Claude Code", or
+        // ConPTY's "C:\WINDOWS\System32\wsl.exe" until the agent sets one) says
         // nothing the panel needs.
-        session.activityTitle = /^[^\s:]+:\s*[~/]|^[~/]|^(claude( code)?|codex|gemini|qwen|aider|opencode)$/i.test(clean) ? '' : clean;
+        session.activityTitle = /^[^\s:]+:\s*[~/]|^[~/]|^[a-z]:[\\/]|^(claude( code)?|codex|gemini|qwen( code)?|aider|opencode|agy|antigravity( cli)?|hermes( agent)?)$/i.test(clean) ? '' : clean;
         renderAgentSummary(session);
     });
     watchWorkspaceSize();
