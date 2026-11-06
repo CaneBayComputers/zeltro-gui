@@ -296,3 +296,56 @@ export function writeSetupState(files: WslFiles, state: WslSetupState | null): v
 export function rebootedSince(state: WslSetupState, bootedAtNow: number): boolean {
   return bootedAtNow - state.bootedAt > 60_000;
 }
+
+// --- What the installer already did -----------------------------------------
+//
+// The Windows installer is per-machine, so it runs as administrator, and on a
+// fresh install it does the admin-only part of setup (packaging/
+// windows-prepare.ps1): the two Windows features and the WSL runtime. It leaves
+// what it found in resources/windows-prepare.json, read here.
+
+export interface WindowsPrepare {
+  /** When the installer ran (ms since epoch). */
+  at: number;
+  virtualization: 'on' | 'off' | 'hypervisor' | 'unknown';
+  features: 'already' | 'enabled' | 'failed';
+  /** Turning the features on needs a Windows restart. */
+  restart: boolean;
+  wslUpdate: 'current' | 'updated' | 'failed';
+  /** An error code only, e.g. 0x800F0922 or Wsl/…; '' when none. */
+  error: string;
+}
+
+const PREPARE_VALUES: Record<string, string[]> = {
+  virtualization: ['on', 'off', 'hypervisor', 'unknown'],
+  features: ['already', 'enabled', 'failed'],
+  wslUpdate: ['current', 'updated', 'failed']
+};
+
+export function parseWindowsPrepare(text: string): WindowsPrepare | null {
+  let p: any;
+  try { p = JSON.parse(String(text).replace(/^﻿/, '')); } catch { return null; }
+  if (!p || typeof p.at !== 'number') return null;
+  const pick = (key: string) => (PREPARE_VALUES[key]!.includes(p[key]) ? p[key] : key === 'virtualization' ? 'unknown' : 'failed');
+  return {
+    at: p.at,
+    virtualization: pick('virtualization'),
+    features: pick('features'),
+    restart: p.restart === true,
+    wslUpdate: pick('wslUpdate'),
+    error: typeof p.error === 'string' ? p.error.slice(0, 80) : ''
+  } as WindowsPrepare;
+}
+
+/**
+ * What the installer leaves the app to do. `prepared`: the admin-only part is
+ * done, so setup needs no administrator permission. `restartPending`: it turned
+ * the features on and Windows hasn't restarted since.
+ */
+export function prepareStatus(prep: WindowsPrepare | null, bootedAtNow: number): { prepared: boolean; restartPending: boolean } {
+  if (!prep) return { prepared: false, restartPending: false };
+  return {
+    prepared: prep.features !== 'failed' && prep.wslUpdate !== 'failed',
+    restartPending: prep.restart && bootedAtNow <= prep.at
+  };
+}

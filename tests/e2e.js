@@ -4601,6 +4601,38 @@ async function run() {
           /shutdown\.exe \/r \/fw/.test(mainW) && /id="wsl-bios-help"/.test(htmlW)
           && /wslFailReason === 'wsl\.check\.vtDisabled'/.test(rendW) && /if \(s\.afterFirmware\)/.test(rendW)
           && /wslAfterFirmware: false/.test(mainW));
+        // Windows first run, Nov 2026: the per-machine installer does the
+        // admin-only part, so the app asks nothing and just carries on.
+        const pkgW = JSON.parse(fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'package.json'), 'utf8'));
+        const nshW = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'packaging/installer.nsh'), 'utf8');
+        const prepW = W.parseWindowsPrepare('﻿{"version":1,"at":1000,"virtualization":"off","features":"enabled","restart":true,"wslUpdate":"updated","error":""}');
+        check('the installer is per-machine and turns on WSL on a fresh install only, with the restart on its finish page',
+          pkgW.build.nsis.perMachine === true && /\$\{ifNot\} \$\{isUpdated\}[\s\S]*windows-prepare\.ps1[\s\S]*\$\{If\} \$0 == 3010\s*SetRebootFlag true/.test(nshW)
+          && /Sysnative\\WindowsPowerShell/.test(nshW)
+          && fsW.existsSync(pathW.join(require('./helpers').ROOT, 'packaging/windows-prepare.ps1')));
+        check('what the installer did is read back: its restart is pending until Windows boots after it',
+          prepW && prepW.virtualization === 'off' && W.prepareStatus(prepW, 999).restartPending
+          && !W.prepareStatus(prepW, 1001).restartPending && W.prepareStatus(prepW, 1001).prepared
+          && !W.prepareStatus(W.parseWindowsPrepare('{"at":1,"features":"enabled","wslUpdate":"failed"}'), 2).prepared
+          && W.parseWindowsPrepare('nonsense') === null && !W.prepareStatus(null, 1).prepared);
+        check('the app asks for admin once, for the features and the WSL update together',
+          /const alsoUpdate = !\(await runtimeCurrent\(\)\);/.test(mainW) && /\.\.\.\(alsoUpdate \? \['try \{'/.test(mainW)
+          && /prepPending && !saved/.test(mainW) && /'wsl\.setup\.rebootBodyAdmin'/.test(rendW));
+        check('the first screen leads with the payoff, hides the steps until they run, and carries on by itself after the installer',
+          /id="wsl-setup-lead"/.test(htmlW) && /id="wsl-setup-payoff"/.test(htmlW) && /class="wsl-what"/.test(htmlW)
+          && /list\.style\.display = wslPhase === 'idle' \? 'none' : ''/.test(rendW)
+          && /s\.prepared && localStorage\.getItem\('zeltro-wsl-autostart'\) !== 'done'/.test(rendW));
+        check('the setup screen counts being shown, the choice made, and the BIOS help and its outcome',
+          /track\('wsl_setup_shown'/.test(rendW) && /track\('wsl_setup_choice'/.test(rendW)
+          && /track\('wsl_bios_shown'/.test(rendW) && /track\('wsl_bios_after'/.test(rendW)
+          && /wslSetupClosed\(\);\n\}/.test(rendW) && /reportUsage\('wsl_installer'/.test(mainW));
+        const signW = require(pathW.join(require('./helpers').ROOT, 'scripts/azure-sign.js'));
+        const fullW = { endpoint: 'e', account: 'a', profile: 'p', publisher: 'CN=x' };
+        const credsW = { AZURE_TENANT_ID: 't', AZURE_CLIENT_ID: 'c', AZURE_CLIENT_SECRET: 's' };
+        check('Windows builds are code signed only when the Azure account and credentials are all there',
+          pkgW.build.win.sign === 'scripts/azure-sign.js' && !pkgW.build.win.publisherName
+          && /AZURE_TENANT_ID/.test(signW.whyNotSigning({ endpoint: '' }, {}, 'win32'))
+          && signW.whyNotSigning(fullW, credsW, 'win32') === '' && signW.whyNotSigning(fullW, credsW, 'linux') !== '');
       }
       {
         // The app preview shows whatever page a project serves, inside an app

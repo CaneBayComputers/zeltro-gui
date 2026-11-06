@@ -11,7 +11,8 @@ import {
   WSL_HOST_ID, DEFAULT_DISTRO, CLI_INSTALLER_URL, WslHostRecord, WslFiles, WslStreamDecoder,
   wslExe, wslArgs, shq, stripAnsi, decodeWslOutput, distroListed, linuxUserName, windowsBuild,
   assessBuild, assessVirtualization, classifyInstallFailure, uacDeclined, wslReason, wslFiles, readWslHost,
-  writeWslHost, readSetupState, writeSetupState, rebootedSince
+  writeWslHost, readSetupState, writeSetupState, rebootedSince, parseWindowsPrepare, prepareStatus,
+  WindowsPrepare
 } from './wsl';
 import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage, webContents } from 'electron';
 import * as path from 'path';
@@ -681,6 +682,8 @@ interface UiSettings {
   wslAfterFirmware?: boolean;
   /** The optional first-run AI setup has been offered (or a profile made). */
   aiSetupAsked?: boolean;
+  /** The installer's WSL step (windows-prepare.json `at`) has been counted. */
+  prepareReported?: number;
 }
 
 function uiSettingsPath(): string {
@@ -5060,6 +5063,14 @@ function wslStateFiles(): WslFiles {
   return wslFiles(app.getPath('userData'));
 }
 
+// What the per-machine installer did for WSL (packaging/windows-prepare.ps1),
+// written next to the app's resources. None for a copy installed before it
+// (per-user, up to beta.34), an update, or a run from source.
+function windowsPrepare(): WindowsPrepare | null {
+  if (process.platform !== 'win32') return null;
+  try { return parseWindowsPrepare(fs.readFileSync(path.join(process.resourcesPath, 'windows-prepare.json'), 'utf8')); } catch { return null; }
+}
+
 // Cached so connections are reused across calls. Rebuilt when a profile changes,
 // since host, user or key may all have moved.
 const executors = new Map<string, Executor>();
@@ -5634,7 +5645,7 @@ async function restartDistro(exec: WslExecutor): Promise<void> {
 interface WslSetupInput { gitName?: string; gitEmail?: string; }
 
 async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
-    Promise<{ ok: boolean; reboot?: boolean; error?: string }> {
+    Promise<{ ok: boolean; reboot?: boolean; adminAfterRestart?: boolean; error?: string }> {
   const files = wslStateFiles();
   const saved = readSetupState(files);
   const distro = saved?.distro || DEFAULT_DISTRO;
@@ -5693,8 +5704,30 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
     : t('wsl.check.ok', { edition: build.edition, build: build.build }));
 
   // 2. The Windows features. The one step that needs a restart.
+  //
+  // Normally the installer turned them on already (it runs as administrator).
+  // When it didn't — a copy installed before it did, or features turned off
+  // since — this asks for admin itself, ONCE for both the features and the WSL
+  // runtime: they used to be two prompts, sometimes with a restart in between,
+  // and each one showed as "Windows PowerShell", not Zeltro.
   step('features', 'running');
+  const prepPending = prepareStatus(windowsPrepare(), windowsBootedAt()).restartPending;
+  const runtimeCurrent = async () => (await wslManage(['--version'])).code === 0;
+  const updateLines = [
+    "$env:WSL_UTF8 = '1'",
+    '$o = (& wsl.exe --update 2>&1 | Out-String) -replace "`0", ""',
+    '$o | Out-File -Append -Encoding utf8 $out',
+    'if ($LASTEXITCODE -ne 0) { "EXIT=$LASTEXITCODE" | Out-File -Append -Encoding utf8 $out; exit $LASTEXITCODE }'
+  ];
+  // After a restart the runtime may still be old: the update, when it was
+  // tried before the restart, can fail until Windows has restarted.
+  let adminAfterRestart = false;
   if (saved && !rebootedSince(saved, windowsBootedAt())) {
+    step('features', 'done', t('wsl.setup.rebootBody'));
+    emit({ type: 'reboot' });
+    return { ok: false, reboot: true };
+  }
+  if (prepPending && !saved) {
     step('features', 'done', t('wsl.setup.rebootBody'));
     emit({ type: 'reboot' });
     return { ok: false, reboot: true };
@@ -5705,18 +5738,24 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   } else if (facts.wsl === 1 && facts.vmp === 1) {
     step('features', 'skipped');
   } else {
+    const alsoUpdate = !(await runtimeCurrent());
     const enabled = await powershellElevated([
       '$a = Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Windows-Subsystem-Linux -All -NoRestart -WarningAction SilentlyContinue',
       '$b = Enable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -All -NoRestart -WarningAction SilentlyContinue',
-      '"RESTART=$([bool]($a.RestartNeeded -or $b.RestartNeeded))" | Out-File -Encoding ascii $out'
+      '"RESTART=$([bool]($a.RestartNeeded -or $b.RestartNeeded))" | Out-File -Encoding ascii $out',
+      // The update in the same elevated run. Its failure isn't this step's: the
+      // runtime step below sees it and tries again.
+      ...(alsoUpdate ? ['try {', ...updateLines.slice(0, 3), '"UPDATE_EXIT=$LASTEXITCODE" | Out-File -Append -Encoding ascii $out', '} catch { }'] : [])
     ].join('\r\n'));
     if (enabled.declined) return fail('features', t('wsl.error.uacDeclined'), 'uac_declined');
     if (enabled.code !== 0) { log(enabled.output); return fail('features', t('wsl.error.exited', { code: enabled.code }), codeIn(enabled.output, `exit_${enabled.code}`)); }
+    if (alsoUpdate) log(enabled.output.replace(/^(RESTART|UPDATE_EXIT)=.*$/gm, '').trim() + '\n');
     if (/RESTART=True/i.test(enabled.output)) {
+      adminAfterRestart = alsoUpdate && !/UPDATE_EXIT=0\b/.test(enabled.output);
       writeSetupState(files, { stage: 'reboot', distro, user, gitName, gitEmail, bootedAt: windowsBootedAt() });
       step('features', 'done', t('wsl.setup.rebootBody'));
-      emit({ type: 'reboot' });
-      return { ok: false, reboot: true };
+      emit({ type: 'reboot', adminAfterRestart });
+      return { ok: false, reboot: true, adminAfterRestart };
     }
     step('features', 'done');
   }
@@ -5724,14 +5763,8 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   // 3. The WSL runtime. The copy Windows ships is old — no --version, a weaker
   // localhost relay — and `wsl --update` replaces it with the current one.
   step('runtime', 'running');
-  const updateWsl = () => powershellElevated([
-    "$env:WSL_UTF8 = '1'",
-    '$o = (& wsl.exe --update 2>&1 | Out-String) -replace "`0", ""',
-    '$o | Out-File -Append -Encoding utf8 $out',
-    'if ($LASTEXITCODE -ne 0) { "EXIT=$LASTEXITCODE" | Out-File -Append -Encoding utf8 $out; exit $LASTEXITCODE }'
-  ].join('\r\n'));
-  const version = await wslManage(['--version']);
-  if (version.code === 0) {
+  const updateWsl = () => powershellElevated(updateLines.join('\r\n'));
+  if (await runtimeCurrent()) {
     step('runtime', 'skipped');
   } else {
     const updated = await updateWsl();
@@ -5860,11 +5893,15 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
 ipcMain.handle('wsl-status', async () => {
   const files = wslStateFiles();
   const pending = wslSupported() ? readSetupState(files) : null;
+  const prep = prepareStatus(wslSupported() ? windowsPrepare() : null, windowsBootedAt());
   return {
     supported: wslSupported(),
     host: wslSupported() ? readWslHost(files) : null,
-    pendingReboot: !!pending,
+    // The installer's restart counts too: it turned the features on.
+    pendingReboot: !!pending || prep.restartPending,
     rebooted: !!pending && rebootedSince(pending, windowsBootedAt()),
+    // The installer did the admin-only part: setup asks nothing of Windows.
+    prepared: prep.prepared,
     running: wslSetupRunning,
     distro: pending?.distro || DEFAULT_DISTRO,
     afterFirmware: wslSupported() && readUiSettings().wslAfterFirmware === true,
@@ -5913,6 +5950,18 @@ ipcMain.handle('wsl-setup-run', async (event: IpcMainInvokeEvent, input: WslSetu
   } finally {
     wslSetupRunning = false;
   }
+});
+
+// What the installer's admin step found, once per install, for the usage
+// counts (sent only after the terms are accepted, like everything else).
+ipcMain.on('report-windows-prepare', () => {
+  const prep = windowsPrepare();
+  if (!prep || !termsAccepted() || readUiSettings().prepareReported === prep.at) return;
+  writeUiSettings({ prepareReported: prep.at });
+  void reportUsage('wsl_installer', {
+    features: prep.features, restart: prep.restart, wsl_update: prep.wslUpdate,
+    virtualization: prep.virtualization, ...(prep.error ? { error: prep.error } : {})
+  });
 });
 
 ipcMain.handle('wsl-restart-windows', async () => {

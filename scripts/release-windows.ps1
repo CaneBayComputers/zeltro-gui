@@ -26,6 +26,17 @@ function Run([string]$Command) {
 Run 'node -p "process.version + \" \" + process.arch"'
 Run 'npm ci --no-audit --no-fund'
 Run "npm version --no-git-tag-version --allow-same-version $Version"
+
+# Code signing (scripts/azure-sign.js): the Azure service principal lives on
+# this PC only, as KEY=VALUE lines in signing.env. Without it the build is
+# unsigned, and says so in its log.
+$signingEnv = "$root\signing.env"
+if (Test-Path $signingEnv) {
+    foreach ($line in Get-Content $signingEnv) {
+        if ($line -match '^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*$') { Set-Item "env:$($Matches[1])" $Matches[2] }
+    }
+}
+Run 'node scripts/azure-sign.js --prepare-package'
 Run 'npm run build-ts'
 Run 'npm run protect'
 

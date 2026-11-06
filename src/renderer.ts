@@ -1827,7 +1827,7 @@ function renderProjects(): void {
                 <h3>${tr('dash.projects.noHostsTitle')}</h3>
                 <p>${platformCaps?.wslSupported ? tr('wsl.empty.body') : tr('dash.projects.noHostsBody')}</p>
                 ${platformCaps?.wslSupported
-                    ? `<button class="btn btn-primary" data-testid="wsl-setup-empty" onclick="showWslSetup()">${tr('wsl.card.setUp')}</button>`
+                    ? `<button class="btn btn-primary" data-testid="wsl-setup-empty" onclick="showWslSetup('empty')">${tr('wsl.card.setUp')}</button>`
                     : ''}
                 <button class="btn ${platformCaps?.wslSupported ? 'btn-secondary' : 'btn-primary'}" onclick="showSettings('hosts')">${tr('dash.projects.addHost')}</button>
             </div>`
@@ -2875,7 +2875,7 @@ async function showProjectHostStep(): Promise<void> {
             </p>
             ${caps.wslSupported
                 ? `<button class="btn btn-primary" data-testid="no-hosts-wsl"
-                           onclick="closeModal(); showWslSetup()">${tr('wsl.card.setUp')}</button>`
+                           onclick="closeModal(); showWslSetup('create')">${tr('wsl.card.setUp')}</button>`
                 : ''}
             <button class="btn ${caps.wslSupported ? 'btn-secondary' : 'btn-primary'}" data-testid="no-hosts-settings"
                     onclick="closeModal(); showSettings('hosts')">${tr('dash.newProject.openHostSettings')}</button>`;
@@ -4547,6 +4547,8 @@ interface WslStatus {
     afterFirmware?: boolean;
     /** The firmware is UEFI, so Windows can restart into its settings. */
     uefi?: boolean;
+    /** The installer did the admin-only part: setup needs no admin permission. */
+    prepared?: boolean;
 }
 
 // The host id main.ts gives Zeltro in WSL (wsl.ts WSL_HOST_ID).
@@ -4569,6 +4571,12 @@ let wslMessage = '';
 let wslFailReason = '';
 /** Said under the BIOS help when restarting into the firmware didn't happen. */
 let wslBiosNote = '';
+/** The screen is waiting on a choice (start, remote host, close), for the usage counts. */
+let wslChoicePending = false;
+/** The BIOS help has been counted as shown for this run. */
+let wslBiosCounted = false;
+/** This run started on its own after a restart into the firmware settings. */
+let wslAfterBios = false;
 
 async function loadWslStatus(): Promise<WslStatus> {
     wslStatus = await ipcRenderer.invoke('wsl-status');
@@ -4695,6 +4703,19 @@ function wslStepIcon(status: string): string {
 function renderWslSetup(): void {
     const list = document.getElementById('wsl-setup-steps');
     const distro = wslStatus?.distro || 'Ubuntu';
+    const prepared = !!wslStatus?.prepared;
+    // Before it starts, the steps are jargon (WSL, runtime, distro): shown once
+    // they are progress.
+    if (list) list.style.display = wslPhase === 'idle' ? 'none' : '';
+    const lead = document.getElementById('wsl-setup-lead');
+    if (lead) {
+        lead.style.display = wslPhase === 'done' || wslPhase === 'reboot' ? 'none' : '';
+        lead.textContent = prepared && wslPhase === 'running' ? tr('wsl.setup.leadFinishing') : tr('wsl.setup.lead');
+    }
+    const payoff = document.getElementById('wsl-setup-payoff');
+    if (payoff) payoff.style.display = wslPhase === 'idle' || wslPhase === 'running' ? '' : 'none';
+    const payoffList = document.getElementById('wsl-payoff-list');
+    if (payoffList) payoffList.innerHTML = tr('wsl.setup.payoff').split('\n').map((l) => `<li>${escapeHtml(l)}</li>`).join('');
     if (list) {
         list.innerHTML = WSL_STEPS.map((id) => {
             const s = wslSteps[id] || { status: 'pending', detail: '' };
@@ -4719,10 +4740,17 @@ function renderWslSetup(): void {
     // a prompt nobody expected is easy to say No to.
     const intro = document.getElementById('wsl-setup-intro');
     if (intro) intro.style.display = wslPhase === 'idle' || (wslPhase === 'failed' && wslFailReason === 'uac_declined') ? '' : 'none';
+    // Only when this PC will see a prompt: not after the installer did that part.
+    const admin = document.getElementById('wsl-setup-admin');
+    if (admin) admin.style.display = prepared ? 'none' : '';
     // Virtualization off in the firmware: the top reason real Windows users
     // stopped (Oct 2026). Windows can't change it, but can restart into it.
     const bios = document.getElementById('wsl-bios-help');
     const vtOff = wslPhase === 'failed' && wslFailReason === 'wsl.check.vtDisabled';
+    if (vtOff && !wslBiosCounted) {
+        wslBiosCounted = true;
+        track('wsl_bios_shown', { uefi: wslStatus?.uefi !== false, after_bios: wslAfterBios });
+    }
     if (bios) {
         bios.style.display = vtOff ? '' : 'none';
         bios.innerHTML = vtOff ? `
@@ -4758,11 +4786,39 @@ function renderWslSetup(): void {
     if (first) first.style.display = wslPhase === 'done' ? '' : 'none';
 }
 
-async function showWslSetup(): Promise<void> {
+// `source` says where it was opened from, for the usage counts: a real
+// question was whether new Windows users ever saw this screen (Nov 2026).
+async function showWslSetup(source = 'card'): Promise<void> {
     const s = await loadWslStatus();
     if (s.running) wslPhase = 'running';
     renderWslSetup();
     showModal('wsl-setup-modal');
+    wslChoicePending = wslPhase === 'idle' || wslPhase === 'failed';
+    track('wsl_setup_shown', { source, phase: wslPhase, prepared: !!s.prepared });
+}
+
+// What someone did with the screen: start (or retry), a remote host instead,
+// or close it. Once per showing, and again after a failed run.
+function wslChoice(choice: string): void {
+    if (!wslChoicePending) return;
+    wslChoicePending = false;
+    track('wsl_setup_choice', { choice, prepared: !!wslStatus?.prepared, ...(wslFailReason ? { after: wslFailReason } : {}) });
+}
+
+function closeWslSetup(): void {
+    wslChoice('close');
+    closeModal();
+}
+
+function wslRemoteInstead(): void {
+    wslChoice('remote');
+    closeModal();
+    showSettings('hosts');
+}
+
+// Closed some other way than its own buttons (Escape, a click outside).
+function wslSetupClosed(): void {
+    if (wslChoicePending && !document.getElementById('wsl-setup-modal')?.classList.contains('show')) wslChoice('close');
 }
 
 function wslElapsed(step: string): string {
@@ -4801,8 +4857,10 @@ function appendWslLog(text: string): void {
     if (last) last.textContent = wslLastLine;
 }
 
-async function startWslSetup(): Promise<void> {
+async function startWslSetup(auto = false): Promise<void> {
     if (wslPhase === 'running') return;
+    wslChoice(auto ? 'auto' : wslPhase === 'failed' ? 'retry' : 'start');
+    wslBiosCounted = false;
     wslPhase = 'running';
     wslSteps = {};
     wslMessage = '';
@@ -4838,11 +4896,14 @@ async function startWslSetup(): Promise<void> {
         await loadProjects();
     } else if (result.reboot) {
         wslPhase = 'reboot';
-        wslMessage = tr('wsl.setup.rebootBody');
+        // Said now, so the prompt after the restart isn't a surprise.
+        wslMessage = tr(result.adminAfterRestart ? 'wsl.setup.rebootBodyAdmin' : 'wsl.setup.rebootBody');
     } else {
         wslPhase = 'failed';
         wslMessage = tr('wsl.setup.failed', { detail: result.error || '' });
+        wslChoicePending = true;
     }
+    wslAfterBios = false;
     renderWslSetup();
     void renderWslCard();
 }
@@ -4882,15 +4943,33 @@ async function maybeResumeWslSetup(): Promise<void> {
     if (!s.supported || s.host || s.running) return;
     // Back from the firmware settings: see whether virtualization is on now.
     if (s.afterFirmware) {
-        await showWslSetup();
-        await startWslSetup();
+        wslAfterBios = true;
+        await showWslSetup('after_bios');
+        await startWslSetup(true);
         return;
     }
     if (s.pendingReboot && s.rebooted) {
-        await showWslSetup();
-        await startWslSetup();
-    } else if (!s.pendingReboot && dashboardHosts.length === 0) {
-        await showWslSetup();
+        await showWslSetup('after_restart');
+        await startWslSetup(true);
+    } else if (s.pendingReboot) {
+        // Turned on, and waiting on the restart (the installer's, or setup's
+        // own): say so, rather than show nothing.
+        if (dashboardHosts.length === 0) {
+            wslPhase = 'reboot';
+            wslMessage = tr('wsl.setup.rebootBody');
+            await showWslSetup('restart_pending');
+        }
+    } else if (dashboardHosts.length === 0) {
+        // The installer already did the part that needs admin, so there is
+        // nothing to ask: carry on with it, once. Closed or failed, later
+        // launches show the screen with its Start button as before.
+        if (s.prepared && localStorage.getItem('zeltro-wsl-autostart') !== 'done') {
+            localStorage.setItem('zeltro-wsl-autostart', 'done');
+            await showWslSetup('installer');
+            await startWslSetup(true);
+        } else {
+            await showWslSetup('launch');
+        }
     }
 }
 
@@ -4899,6 +4978,11 @@ ipcRenderer.on('wsl-setup-event', (_event: any, ev: { type: string; step?: strin
         wslSteps[ev.step] = { status: ev.status || 'running', detail: ev.detail || '' };
         if ((ev.status || 'running') === 'running') { wslStepStarted[ev.step] = Date.now(); wslLastLine = ''; }
         if (ev.status === 'failed') wslFailReason = ev.reason || 'unknown';
+        // Whether the trip into the BIOS settings worked.
+        if (wslAfterBios && ev.step === 'check' && ev.status !== 'running') {
+            track('wsl_bios_after', { result: ev.status === 'failed'
+                ? (ev.reason === 'wsl.check.vtDisabled' ? 'still_off' : 'failed') : 'on' });
+        }
         if (ev.status === 'done' || ev.status === 'failed' || ev.status === 'skipped') {
             // A failure says why, as a code (the step alone told us nothing).
             track('wsl_setup', ev.status === 'failed'
@@ -5975,7 +6059,7 @@ async function checkCreateReady(): Promise<void> {
                 <div class="create-setup-actions">
                 ${platformCaps?.wslSupported
                     ? `<button class="btn btn-primary btn-small" data-testid="create-setup-wsl"
-                               onclick="closeModal(); showWslSetup()">${tr('wsl.card.setUp')}</button>` : ''}
+                               onclick="closeModal(); showWslSetup('create')">${tr('wsl.card.setUp')}</button>` : ''}
                 <button class="btn btn-secondary btn-small" data-testid="create-open-hosts"
                         onclick="closeModal(); showSettings('hosts')">${tr('dash.newProject.openHostSettings')}</button>
                 </div>`;
@@ -8824,11 +8908,13 @@ function closeModal(): void {
     const z = (el: HTMLElement) => Number(el.style.zIndex) || 1000;
     open.reduce((top, el) => (z(el) >= z(top) ? el : top)).classList.remove('show');
     agentReadyClosed();
+    wslSetupClosed();
 }
 
 function closeAllModals(): void {
     document.querySelectorAll('.modal.show').forEach((m) => { if (m.id !== 'terms-modal') m.classList.remove('show'); });
     agentReadyClosed();
+    wslSetupClosed();
 }
 
 // Closed some other way than its own buttons (Escape, a click outside): the
@@ -9716,6 +9802,8 @@ async function submitEditProject(): Promise<void> {
 (window as any).stopAutoRefresh = stopAutoRefresh;
 (window as any).showCreateProject = showCreateProject;
 (window as any).restartIntoFirmware = restartIntoFirmware;
+(window as any).closeWslSetup = closeWslSetup;
+(window as any).wslRemoteInstead = wslRemoteInstead;
 (window as any).onFrameworkChange = onFrameworkChange;
 (window as any).onRuntimeChange = onRuntimeChange;
 (window as any).sendCompose = sendCompose;
@@ -10694,6 +10782,8 @@ let appStartReported = false;
 // otherwise pop up over them (Windows' WSL setup, the optional AI setup).
 function afterTermsAccepted(): void {
     void maybeSetUpAi();
+    // What the Windows installer's WSL step did, once per install.
+    ipcRenderer.send('report-windows-prepare');
     if (!appStartReported) {
         appStartReported = true;
         track('app_start', {
