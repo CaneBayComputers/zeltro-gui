@@ -4704,18 +4704,6 @@ function renderWslSetup(): void {
     const list = document.getElementById('wsl-setup-steps');
     const distro = wslStatus?.distro || 'Ubuntu';
     const prepared = !!wslStatus?.prepared;
-    // Before it starts, the steps are jargon (WSL, runtime, distro): shown once
-    // they are progress.
-    if (list) list.style.display = wslPhase === 'idle' ? 'none' : '';
-    const lead = document.getElementById('wsl-setup-lead');
-    if (lead) {
-        lead.style.display = wslPhase === 'done' || wslPhase === 'reboot' ? 'none' : '';
-        lead.textContent = prepared && wslPhase === 'running' ? tr('wsl.setup.leadFinishing') : tr('wsl.setup.lead');
-    }
-    const payoff = document.getElementById('wsl-setup-payoff');
-    if (payoff) payoff.style.display = wslPhase === 'idle' || wslPhase === 'running' ? '' : 'none';
-    const payoffList = document.getElementById('wsl-payoff-list');
-    if (payoffList) payoffList.innerHTML = tr('wsl.setup.payoff').split('\n').map((l) => `<li>${escapeHtml(l)}</li>`).join('');
     if (list) {
         list.innerHTML = WSL_STEPS.map((id) => {
             const s = wslSteps[id] || { status: 'pending', detail: '' };

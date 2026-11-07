@@ -3485,14 +3485,9 @@ body { overflow: hidden; }
 .wsl-bios p { margin: 0.5rem 0; }
 .wsl-bios-keys { margin: 0.3rem 0 0; padding-left: 1.2rem; }
 .wsl-bios-keys li { padding: 0.1rem 0; }
-.wsl-lead { margin: 0 0 0.6rem; font-size: 1.05rem; color: var(--text-primary); }
 .wsl-what { margin: 0.4rem 0 0.8rem; }
 .wsl-what summary { cursor: pointer; color: var(--text-muted); font-size: 0.85rem; }
 .wsl-what p { margin: 0.4rem 0 0; }
-.wsl-payoff { margin: 0.4rem 0 0.8rem; }
-.wsl-payoff p { margin: 0 0 0.3rem; }
-.wsl-payoff ul { margin: 0; padding-left: 1.2rem; }
-.wsl-payoff li { padding: 0.1rem 0; }
 .wsl-log { margin-top: 0.8rem; }
 .wsl-log summary { cursor: pointer; color: var(--text-muted); font-size: 0.85rem; }
 .wsl-log .install-output { margin-top: 0.5rem; max-height: 30vh; }

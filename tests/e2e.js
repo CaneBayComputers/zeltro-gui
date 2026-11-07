@@ -4623,9 +4623,10 @@ async function run() {
         check('the app asks for admin once, for the features and the WSL update together',
           /const alsoUpdate = !\(await runtimeCurrent\(\)\);/.test(mainW) && /\.\.\.\(alsoUpdate \? \['try \{'/.test(mainW)
           && /prepPending && !saved/.test(mainW) && /'wsl\.setup\.rebootBodyAdmin'/.test(rendW));
-        check('the first screen leads with the payoff, hides the steps until they run, and carries on by itself after the installer',
-          /id="wsl-setup-lead"/.test(htmlW) && /id="wsl-setup-payoff"/.test(htmlW) && /class="wsl-what"/.test(htmlW)
-          && /list\.style\.display = wslPhase === 'idle' \? 'none' : ''/.test(rendW)
+        // Shawn, Nov 2026: no lead line and no marketing bullets, just the steps.
+        check('the first screen is just the steps, and carries on by itself after the installer',
+          !/id="wsl-setup-lead"/.test(htmlW) && !/id="wsl-setup-payoff"/.test(htmlW) && /class="wsl-what"/.test(htmlW)
+          && !/list\.style\.display = wslPhase === 'idle'/.test(rendW)
           && /s\.prepared && localStorage\.getItem\('zeltro-wsl-autostart'\) !== 'done'/.test(rendW));
         check('the setup screen counts being shown, the choice made, and the BIOS help and its outcome',
           /track\('wsl_setup_shown'/.test(rendW) && /track\('wsl_setup_choice'/.test(rendW)
