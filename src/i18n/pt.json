@@ -895,7 +895,6 @@
   "sys.update.buildFailed": "Atualizado, mas o build falhou, então a versão anterior continua em execução. {detail}",
   "sys.update.noCheckout": "Nenhum checkout encontrado para {repo}.",
   "sys.update.pullFailed": "git pull falhou",
-  "sys.update.shortcutsFailed": "Atualizado, mas os atalhos da Área de Trabalho e do Menu Iniciar não puderam ser atualizados — execute install-windows.bat de novo para recriá-los.",
   "sys.update.uncommitted": "{repo} tem alterações não commitadas. Faça commit ou stash antes — baixar por cima delas pode perder trabalho.",
   "sys.update.unreachable": "Não foi possível acessar o remoto: {detail}",
   "sys.update.updated": "Atualizado.",

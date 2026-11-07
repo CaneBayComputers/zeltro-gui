@@ -146,33 +146,31 @@ not create the confusion.
 
 ---
 
-## 3. Installers for the GUI — piggyback the CLI's
+## 3. Installing: packages for people, `setup-dev.sh` for developers
 
-Four installers matching the CLI's, same platforms, same shape — **these exist**
-(`install-ubuntu.sh` is the reference and the only one run end to end on real
-hardware; the other three are syntax- and guard-checked by the suite):
+**People install the packaged app** (deb, rpm, pacman, dmg, the Windows installer),
+and the app puts the CLI on whichever computer needs it, using the CLI's own
+installers. The GUI's per-platform source installers (`install-ubuntu.sh`,
+`install-fedora.sh`, `install-arch.sh`, `install-mac.sh`, `scripts/install-windows.*`)
+were removed in Nov 2026: nothing called them any more.
 
-`install-ubuntu.sh`, `install-fedora.sh`, `install-arch.sh`, `install-mac.sh`
+**`setup-dev.sh` sets up a development machine** (Ubuntu, Debian, Mint) the way the
+main workstation is. Clone this repo, then run it from the checkout:
 
-They are not reinvented — the CLI's four are the template. These behaviours are
-lint-asserted by the e2e suite so they cannot be dropped silently, and each was
-found by running installers on clean machines:
+- the CLI checkout beside it (`../zeltro-cli`), linked in as the system's `zeltro`
+  by running the **CLI's own** `install-ubuntu.sh` from that checkout (Docker comes
+  with it);
+- Node 20 through nvm, `npm ci`, the TypeScript build and node-pty rebuilt for
+  Electron;
+- the packages for the test suite (Xvfb) and for `scripts/release.sh`;
+- "Zeltro" in the app menu and `/usr/local/bin/zeltro-gui`, both running
+  `scripts/zeltro-gui-dev.sh` (build, then start Electron on the checkout);
+- on Ubuntu, where AppArmor blocks Electron's sandbox, a profile for this
+  checkout's Electron (Mint turns the restriction off itself).
 
-- Probe `sudo -n true` **before** `sudo -v`. Cloud images and CI runners grant NOPASSWD
-  alongside a password-requiring rule, and plain `sudo -v` prompts anyway — it aborted
-  the installer outright on Fedora and Ubuntu cloud images.
-- Guard the sudo-keepalive loop with `|| true`, and capture `$?` in the EXIT trap.
-  Without both, a successful install exits non-zero.
-- Detect a local checkout from `BASH_SOURCE`, falling back to `pwd` — otherwise running
-  `./zeltro-gui/install-ubuntu.sh` from the parent directory silently re-clones instead
-  of linking the checkout.
-- Arch: initialise the pacman keyring if absent, and detect when `pacman -Syu` replaced
-  the running kernel (Docker cannot start until reboot).
-- Fedora: `dnf5` dropped `config-manager --add-repo` in favour of `addrepo`.
-
-**The intended flow is: the GUI installer calls the CLI installer first** (or checks
-`command -v zeltro` and installs it if missing), then installs the GUI itself. The GUI
-is useless without the CLI, so it should never be installable alone.
+It keeps the guards the old installers learned on clean machines, and the suite
+lint-checks them: probe `sudo -n true` before `sudo -v`; guard the sudo keepalive
+with `|| true` and keep `$?` in the EXIT trap; find the checkout from `BASH_SOURCE`.
 
 ### First run → `zeltro configure`
 

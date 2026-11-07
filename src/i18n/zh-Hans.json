@@ -863,7 +863,6 @@
   "sys.update.buildFailed": "已更新，但构建失败，因此运行的仍是之前的版本。{detail}",
   "sys.update.noCheckout": "找不到 {repo} 的检出副本。",
   "sys.update.pullFailed": "git pull 失败",
-  "sys.update.shortcutsFailed": "已更新，但无法刷新桌面和开始菜单快捷方式——请重新运行 install-windows.bat 以获取它们。",
   "sys.update.uncommitted": "{repo} 有未提交的更改。请先提交或暂存（stash）——在这些更改之上拉取可能会丢失工作。",
   "sys.update.unreachable": "无法连接到远程仓库：{detail}",
   "sys.update.updated": "已更新。",

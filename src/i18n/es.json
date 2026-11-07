@@ -895,7 +895,6 @@
   "sys.update.buildFailed": "Se actualizó, pero falló la compilación, así que se sigue ejecutando la versión anterior. {detail}",
   "sys.update.noCheckout": "No se encontró una copia local de {repo}.",
   "sys.update.pullFailed": "falló git pull",
-  "sys.update.shortcutsFailed": "Se actualizó, pero no se pudieron renovar los accesos directos del escritorio y del menú Inicio: vuelve a ejecutar install-windows.bat para obtenerlos.",
   "sys.update.uncommitted": "{repo} tiene cambios sin commit. Haz commit o stash primero: hacer pull encima podría perder trabajo.",
   "sys.update.unreachable": "No se pudo acceder al remoto: {detail}",
   "sys.update.updated": "Actualizado.",

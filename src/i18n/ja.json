@@ -863,7 +863,6 @@
   "sys.update.buildFailed": "更新しましたが、ビルドに失敗したため、以前のバージョンのまま動作しています。{detail}",
   "sys.update.noCheckout": "{repo} のチェックアウトが見つかりません。",
   "sys.update.pullFailed": "git pull に失敗しました",
-  "sys.update.shortcutsFailed": "更新しましたが、デスクトップとスタートメニューのショートカットを更新できませんでした。install-windows.bat を再実行してください。",
   "sys.update.uncommitted": "{repo} に未コミットの変更があります。先にコミットまたはスタッシュしてください。上書きで pull すると作業内容が失われる可能性があります。",
   "sys.update.unreachable": "リモートに到達できませんでした: {detail}",
   "sys.update.updated": "更新しました。",

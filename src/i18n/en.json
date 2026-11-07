@@ -879,7 +879,6 @@
   "sys.update.buildFailed": "Updated, but the build failed, so the previous version is still what runs. {detail}",
   "sys.update.noCheckout": "No checkout found for {repo}.",
   "sys.update.pullFailed": "git pull failed",
-  "sys.update.shortcutsFailed": "Updated, but the Desktop and Start Menu shortcuts could not be refreshed — re-run install-windows.bat to get them.",
   "sys.update.uncommitted": "{repo} has uncommitted changes. Commit or stash them first — pulling over them could lose work.",
   "sys.update.unreachable": "Could not reach the remote: {detail}",
   "sys.update.updated": "Updated.",

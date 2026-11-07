@@ -879,7 +879,6 @@
   "sys.update.buildFailed": "Aktualisiert, aber der Build ist fehlgeschlagen, daher läuft weiterhin die vorherige Version. {detail}",
   "sys.update.noCheckout": "Kein Checkout für {repo} gefunden.",
   "sys.update.pullFailed": "git pull fehlgeschlagen",
-  "sys.update.shortcutsFailed": "Aktualisiert, aber die Verknüpfungen auf dem Desktop und im Startmenü konnten nicht erneuert werden — führe install-windows.bat erneut aus, um sie zu bekommen.",
   "sys.update.uncommitted": "{repo} hat nicht committete Änderungen. Committe oder stashe sie zuerst — ein Pull darüber könnte Arbeit vernichten.",
   "sys.update.unreachable": "Remote nicht erreichbar: {detail}",
   "sys.update.updated": "Aktualisiert.",

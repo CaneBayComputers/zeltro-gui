@@ -879,7 +879,6 @@
   "sys.update.buildFailed": "Update ho gaya, lekin build fail ho gaya, isliye abhi bhi purana version hi chal raha hai. {detail}",
   "sys.update.noCheckout": "{repo} ka koi checkout nahi mila.",
   "sys.update.pullFailed": "git pull fail ho gaya",
-  "sys.update.shortcutsFailed": "Update ho gaya, lekin Desktop aur Start Menu shortcuts refresh nahi ho paaye — unhe paane ke liye install-windows.bat dobara chalayein.",
   "sys.update.uncommitted": "{repo} mein uncommitted changes hain. Pehle unhe commit ya stash karein — unke upar pull karne se kaam kho sakta hai.",
   "sys.update.unreachable": "Remote tak nahi pahunch paaye: {detail}",
   "sys.update.updated": "Update ho gaya.",

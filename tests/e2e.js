@@ -5135,18 +5135,20 @@ async function run() {
       // A bare `exit` returns the status of `kill`, reporting failure after a
       // fully successful install.
       ['trap preserves the exit status', /trap 'rc=\$\?;/],
-      // Otherwise ./zeltro-gui/install-*.sh from the parent silently re-clones
-      // instead of installing the checkout you are standing in.
-      ['detects a local checkout', /BASH_SOURCE\[0\]/],
-      // The GUI is useless without the CLI, so it is never installable alone.
-      ['installs the CLI first', /command -v zeltro/],
-      // Ubuntu 24.04 still ships Node 18; presence is not enough.
-      ['checks the Node VERSION, not just presence', /NODE_MIN_MAJOR/],
+      // The checkout is found from the script's own path, so running it from
+      // the parent directory still uses the checkout it sits in.
+      ['finds its checkout from its own path', /BASH_SOURCE\[0\]/],
+      // The CLI is installed by the CLI's own installer, from its checkout.
+      ['installs the CLI with its own installer', /bash "\$CLI_DIR\/install-ubuntu\.sh"/],
+      // Node through nvm at the version the workstation runs.
+      ['pins Node through nvm', /nvm alias default "\$NODE_MAJOR"/],
       // node-pty must match Electron's ABI or the embedded terminal fails.
       ['rebuilds native modules for Electron', /electron\/rebuild/]
     ];
 
-    for (const file of ['install-ubuntu.sh', 'install-fedora.sh', 'install-arch.sh', 'install-mac.sh']) {
+    // Developer setup only (Nov 2026): people install the packaged app, which
+    // installs the CLI itself; the per-platform source installers are gone.
+    for (const file of ['setup-dev.sh']) {
       const full = pathMod.join(ROOT, file);
       check(`${file} exists and is executable`,
         fsMod.existsSync(full) && (fsMod.statSync(full).mode & 0o111) !== 0);
@@ -5284,7 +5286,7 @@ async function run() {
       ['|& pipe', /\|&/]
     ];
     for (const file of ['scripts/zeltro-sync.sh', 'scripts/zeltro-gui-dev.sh',
-                        'install-mac.sh', 'packaging/after-install.sh']) {
+                        'packaging/after-install.sh']) {
       const full = pathMod.join(ROOT, file);
       if (!fsMod.existsSync(full)) { check(`${file} exists`, false); continue; }
       // Strip full-line comments before matching. A comment explaining WHY
@@ -5522,83 +5524,12 @@ async function run() {
       check('a downloaded update waits for the person to restart', /update-install-app/.test(rows.ready));
     }
 
-    // Arch-only landmines, both from the CLI's installer.
-    const archBody = fsMod.readFileSync(pathMod.join(ROOT, 'install-arch.sh'), 'utf8');
-    check('arch initialises the pacman keyring', /pacman-key --init/.test(archBody));
-    check('arch warns when the running kernel was replaced',
-      /usr\/lib\/modules\/\$\(uname -r\)/.test(archBody));
-
     // The menu entry must invoke the launcher. `zeltro gui` is not a CLI
     // subcommand — it printed "Unknown command: gui" and did nothing.
     const desktop = fsMod.readFileSync(
       pathMod.join(ROOT, 'packaging/debian-package/usr/share/applications/zeltro-gui.desktop'), 'utf8');
     check('desktop entry execs the launcher, not a nonexistent subcommand',
       /^Exec=zeltro-gui$/m.test(desktop), desktop.match(/^Exec=.*$/m)?.[0] || '');
-
-    // Windows will only pin a shortcut to the taskbar when its target is a real
-    // executable; a .bat target is silently refused, with no error to explain
-    // why the option is missing. So the shortcut must point at electron.exe.
-    const winBody = fsMod.readFileSync(pathMod.join(ROOT, 'scripts/install-windows.ps1'), 'utf8');
-    const target = winBody.match(/\$sc\.TargetPath\s*=\s*(.*)/)?.[1] || '';
-    check('windows shortcut targets electron.exe so it can be pinned',
-      /electron\.exe/.test(target) && !/\.bat/.test(target), target);
-    check('windows shortcut passes the built entrypoint as an argument',
-      /\$sc\.Arguments\s*=\s*'dist\\main\.js'/.test(winBody));
-
-    // The shortcut script is GENERATED, so reading the source proves nothing:
-    // `'dist\main.js'` inside a template literal produces `dist` + `main.js`,
-    // because \m is not an escape and the backslash is silently dropped. That
-    // shipped once. So run the built function with child_process stubbed out,
-    // decode the command it would have executed, and assert on the real script.
-    {
-      const built = fsMod.readFileSync(pathMod.join(ROOT, 'dist/main.js'), 'utf8');
-      const at = built.indexOf('function refreshWindowsShortcuts');
-      check('the built main.js still has refreshWindowsShortcuts', at >= 0);
-      if (at >= 0) {
-        let depth = 0; let end = -1;
-        for (let j = built.indexOf('{', at); j < built.length; j++) {
-          if (built[j] === '{') depth++;
-          else if (built[j] === '}') { depth--; if (depth === 0) { end = j + 1; break; } }
-        }
-        let cmd = '';
-        // eslint-disable-next-line no-eval
-        const fn = eval(`(${built.slice(at, end).replace('function refreshWindowsShortcuts', 'function')})`
-          .replace('child_process_1.execSync', 'CAPTURE'));
-        // eslint-disable-next-line no-unused-vars
-        global.CAPTURE = (c) => { cmd = c; return ''; };
-        fn('C:\\zeltro-gui');
-        const b64 = (cmd.match(/-EncodedCommand (\S+)/) || [])[1] || '';
-        const script = Buffer.from(b64, 'base64').toString('utf16le');
-
-        check('generated script quotes the repo path verbatim, not JSON-escaped',
-          script.includes("$repo = 'C:\\zeltro-gui'"), script.split('\n')[1] || '');
-        check('generated script keeps single backslashes in its paths',
-          script.includes("'node_modules\\electron\\dist\\electron.exe'")
-          && script.includes("'assets\\icon.ico'")
-          && script.includes("'dist\\main.js'")
-          && !/\\\\/.test(script),
-          script);
-        check('generated script targets electron.exe, never a .bat',
-          /electron\.exe/.test(script) && !/\.bat/.test(script));
-      }
-    }
-
-    // Anything the installer writes INTO the checkout has to be gitignored.
-    // The launcher was not, so every Windows install had an untracked file in
-    // its tree, `git status --porcelain` was never empty, and the in-app
-    // updater refused every update as "uncommitted changes". Nobody on Windows
-    // could update from the app at all.
-    const ignored = fsMod.readFileSync(pathMod.join(ROOT, '.gitignore'), 'utf8')
-      .split('\n').map((l) => l.trim());
-    for (const m of winBody.matchAll(/Set-Content -Path \$(\w+)/g)) {
-      const assigned = winBody.match(
-        new RegExp(`\\$${m[1]}\\s*=\\s*["']([^"'\\n]+)["']`));
-      const target = assigned?.[1] || '';
-      if (!target.includes('$REPO_DIR')) continue;   // outside the checkout
-      const name = target.split('\\').pop();
-      check(`installer-generated ${name} is gitignored`,
-        ignored.includes(name), `add ${name} to .gitignore`);
-    }
   } finally {
     await app.close();
     fakeServer.close();

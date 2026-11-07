@@ -895,7 +895,6 @@
   "sys.update.buildFailed": "Mis à jour, mais la compilation a échoué : c'est donc toujours la version précédente qui tourne. {detail}",
   "sys.update.noCheckout": "Aucun checkout trouvé pour {repo}.",
   "sys.update.pullFailed": "échec de git pull",
-  "sys.update.shortcutsFailed": "Mis à jour, mais les raccourcis du Bureau et du menu Démarrer n'ont pas pu être actualisés — relancez install-windows.bat pour les obtenir.",
   "sys.update.uncommitted": "{repo} contient des modifications non commitées. Faites d'abord un commit ou un stash — un pull par-dessus pourrait faire perdre du travail.",
   "sys.update.unreachable": "Impossible de joindre le dépôt distant : {detail}",
   "sys.update.updated": "Mis à jour.",
