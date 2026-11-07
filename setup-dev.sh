@@ -21,7 +21,8 @@
 # this replaced install-ubuntu.sh.
 #
 # Clone the GUI, then run this from the checkout:
-#   git clone -b dev https://github.com/CaneBayComputers/zeltro-gui.git ~/repos/zeltro/zeltro-gui
+#   git clone -b dev git@github.com:CaneBayComputers/zeltro-gui.git ~/repos/zeltro/zeltro-gui
+#   (or https://github.com/CaneBayComputers/zeltro-gui.git without a GitHub SSH key)
 #   ~/repos/zeltro/zeltro-gui/setup-dev.sh
 # The CLI is cloned beside it (~/repos/zeltro/zeltro-cli) if it isn't there.
 # Every step is safe to re-run.
@@ -136,6 +137,10 @@ step "CLI checkout"
 if [[ -d "$CLI_DIR/.git" ]]; then
     ok "CLI checkout already there"
 else
+    # Cloned the same way as the GUI: over SSH when the GUI came over SSH, so
+    # pushing works the same in both.
+    [[ "$(git -C "$GUI_DIR" remote get-url origin 2>/dev/null)" == git@* ]] \
+        && CLI_REPO_URL="git@github.com:CaneBayComputers/zeltro-cli.git"
     git clone "$CLI_REPO_URL" "$CLI_DIR"
 fi
 ok "GUI checkout: $GUI_DIR (branch $(git -C "$GUI_DIR" branch --show-current))"
