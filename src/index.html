@@ -849,6 +849,13 @@
                         <label for="ai-api-key"><span data-i18n="page.settings.ai.apiKey">API Key</span> <span class="form-help" id="ai-key-req"></span></label>
                         <input type="password" id="ai-api-key" data-testid="ai-api-key" placeholder="Leave blank to use the agent's own sign-in" data-i18n-placeholder="page.settings.ai.apiKeyPlaceholder">
                         <span class="form-help" id="ai-key-note"></span>
+                        <!-- OpenRouter's own sign-in fills the key: a key on the person's
+                             own account, paid for on openrouter.ai, never through Zeltro. -->
+                        <div id="ai-openrouter-signin" class="ai-openrouter-signin" data-testid="ai-openrouter-signin" style="display: none;">
+                            <button type="button" class="btn btn-secondary btn-small" data-testid="ai-openrouter-signin-btn"
+                                    onclick="signInOpenRouter()" data-i18n="panel.aiEditor.openrouterSignIn">Sign in with OpenRouter</button>
+                            <span class="form-help" id="ai-openrouter-note" data-testid="ai-openrouter-note"></span>
+                        </div>
                         <div class="field-error" id="ai-api-key-error"></div>
                     </div>
 

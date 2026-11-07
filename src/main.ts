@@ -14,6 +14,9 @@ import {
   writeWslHost, readSetupState, writeSetupState, rebootedSince, parseWindowsPrepare, prepareStatus,
   WindowsPrepare
 } from './wsl';
+import {
+  newPkce, authUrl, readCallback, exchangeBody, keyFromExchange, OPENROUTER_KEYS_URL, SIGN_IN_TIMEOUT_MS
+} from './openrouter';
 import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage, webContents } from 'electron';
 import * as path from 'path';
 import { spawn, spawnSync, ChildProcess, execSync } from 'child_process';
@@ -3037,6 +3040,60 @@ ipcMain.handle('check-project-url', async (
 // Ollama exposes what the user has actually pulled. Turning the hardest step of
 // a local setup — "type the exact model tag" — into a picker is most of the value
 // of the local presets. Fails quietly to free text when Ollama is not running.
+// "Sign in with OpenRouter" (openrouter.ts): the browser signs in on
+// openrouter.ai and comes back to a one-off server on localhost with a code,
+// which is swapped for a key on the person's own OpenRouter account. One
+// sign-in at a time; a second click replaces the first.
+let openRouterSignIn: { cancel: () => void } | null = null;
+
+ipcMain.handle('openrouter-sign-in', async (): Promise<{ ok: boolean; key?: string; reason?: string }> => {
+  openRouterSignIn?.cancel();
+  const pkce = newPkce();
+  return await new Promise((resolve) => {
+    let finished = false;
+    const page = (title: string, body: string) => `<!doctype html><meta charset="utf-8"><title>${title}</title>
+      <body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.5">
+      <h2>${title}</h2><p>${body}</p></body>`;
+    const server = http.createServer((req, res) => {
+      const got = readCallback(req.url || '', pkce.state);
+      if ('error' in got && got.error === 'not_callback') { res.writeHead(404); res.end(); return; }
+      if ('error' in got) {
+        res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(page(t('openrouter.page.failedTitle'), t('openrouter.page.failedBody')));
+        if (got.error === 'no_code') finish({ ok: false, reason: 'declined' });
+        return;
+      }
+      void postJson(OPENROUTER_KEYS_URL, exchangeBody(got.code, pkce), {}, 15000).then(({ status, body }) => {
+        const key = keyFromExchange(status, body);
+        res.writeHead(key ? 200 : 502, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(key ? page(t('openrouter.page.doneTitle'), t('openrouter.page.doneBody'))
+          : page(t('openrouter.page.failedTitle'), t('openrouter.page.failedBody')));
+        finish(key ? { ok: true, key } : { ok: false, reason: status ? `exchange_${status}` : 'network' });
+      });
+    });
+    const timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), SIGN_IN_TIMEOUT_MS);
+    function finish(result: { ok: boolean; key?: string; reason?: string }): void {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      server.close();
+      if (openRouterSignIn === current) openRouterSignIn = null;
+      if (result.ok && mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
+      resolve(result);
+    }
+    const current = { cancel: () => finish({ ok: false, reason: 'replaced' }) };
+    openRouterSignIn = current;
+    server.on('error', () => finish({ ok: false, reason: 'server' }));
+    // Loopback only: nothing else on the network can reach the callback.
+    server.listen(0, '127.0.0.1', () => {
+      const port = (server.address() as { port: number }).port;
+      void shell.openExternal(authUrl(port, pkce)).catch(() => finish({ ok: false, reason: 'browser' }));
+    });
+  });
+});
+
+ipcMain.handle('openrouter-sign-in-cancel', async () => { openRouterSignIn?.cancel(); });
+
 // What models an endpoint offers.
 //
 // Generalised from an Ollama-only lookup, which could not reach anything else:

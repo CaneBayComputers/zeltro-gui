@@ -4885,6 +4885,41 @@ async function run() {
         !(await win.evaluate(() => window.__dashboardHosts())).some((h) => h.id === 'wsl'));
     }
 
+    // --- Sign in with OpenRouter (OAuth PKCE) ----------------------------------
+    // Pure pieces here. The handler itself was driven in the real app with the
+    // browser step intercepted (Nov 2026): a wrong state is refused and keeps
+    // waiting, a code reaches OpenRouter's exchange, and a second click replaces
+    // the first.
+    console.log('\nsign in with OpenRouter');
+    {
+      const pathO = require('path');
+      const fsO = require('fs');
+      const OR = require(pathO.join(require('./helpers').ROOT, 'dist/openrouter.js'));
+      const pk = OR.newPkce();
+      const au = new URL(OR.authUrl(51423, pk));
+      const sha = require('crypto').createHash('sha256').update(pk.verifier).digest('base64')
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      check('the sign-in sends an S256 challenge of its verifier and a localhost callback',
+        au.origin + au.pathname === 'https://openrouter.ai/auth' && au.searchParams.get('code_challenge') === sha
+        && au.searchParams.get('code_challenge_method') === 'S256'
+        && au.searchParams.get('callback_url') === 'http://localhost:51423/callback');
+      check('the callback takes a code with our state or none, and refuses another state',
+        OR.readCallback(`/callback?code=c1&state=${pk.state}`, pk.state).code === 'c1'
+        && OR.readCallback('/callback?code=c2', pk.state).code === 'c2'
+        && OR.readCallback('/callback?code=c3&state=other', pk.state).error === 'state'
+        && OR.readCallback(`/callback?state=${pk.state}`, pk.state).error === 'no_code'
+        && OR.readCallback('/favicon.ico', pk.state).error === 'not_callback');
+      check('only a successful exchange with a key in it gives a key',
+        OR.keyFromExchange(200, '{"key":"sk-or-v1-0123456789abcdef"}') === 'sk-or-v1-0123456789abcdef'
+        && OR.keyFromExchange(400, '{"key":"sk-or-v1-0123456789abcdef"}') === ''
+        && OR.keyFromExchange(200, 'not json') === '' && OR.keyFromExchange(200, '{"key":""}') === ''
+        && JSON.parse(OR.exchangeBody('c', pk)).code_verifier === pk.verifier);
+      const mainO = fsO.readFileSync(pathO.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
+      check('the callback server listens on loopback only, and the button shows only for an OpenRouter endpoint',
+        /server\.listen\(0, '127\.0\.0\.1'/.test(mainO)
+        && /editingAuth === 'endpoint' && \/\(\^\|\\\/\\\/\)openrouter\\\.ai\\\/\/i/.test(fsO.readFileSync(pathO.join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8')));
+    }
+
     // --- License key, terms, usage counts and error reports -------------------
     console.log('\nlicense and telemetry');
     {

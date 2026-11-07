@@ -3728,3 +3728,4 @@ body { overflow: hidden; }
     background: var(--bg-secondary); border: 1px solid var(--border-color); user-select: all;
 }
 .auth-choice small { color: var(--text-muted); text-transform: none; letter-spacing: normal; font-weight: 400; }
+.ai-openrouter-signin { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.4rem; }

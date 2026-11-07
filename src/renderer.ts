@@ -4233,6 +4233,9 @@ function refreshModelRequirement(): void {
     const agent = (document.getElementById('ai-agent') as HTMLSelectElement)?.value || '';
     const apiBase = (document.getElementById('ai-api-base') as HTMLInputElement)?.value || '';
     const rules = AI_AGENT_RULES[agent];
+    // OpenRouter as the endpoint: its own sign-in can fill the key.
+    const orSignIn = document.getElementById('ai-openrouter-signin');
+    if (orSignIn) orSignIn.style.display = editingAuth === 'endpoint' && /(^|\/\/)openrouter\.ai\//i.test(apiBase.trim()) ? '' : 'none';
     const modelReq = document.getElementById('ai-model-req');
     if (modelReq) modelReq.textContent = modelNeeded(agent, apiBase) ? tr('common.required') : tr('common.optional');
     const format = document.getElementById('ai-model-format');
@@ -4284,6 +4287,29 @@ async function applyEndpoint(key: string): Promise<void> {
     if (preset.key && keyInput && !keyInput.value) keyInput.value = preset.key;
 
     await onAiAgentChange();
+}
+
+// "Sign in with OpenRouter": the browser signs in on openrouter.ai and main
+// hands back a key on the person's own account, which fills the key field.
+// Saving the form then sets it up like any pasted key.
+async function signInOpenRouter(): Promise<void> {
+    const note = document.getElementById('ai-openrouter-note');
+    const btn = document.querySelector('[data-testid="ai-openrouter-signin-btn"]') as HTMLButtonElement | null;
+    if (note) note.textContent = tr('panel.aiEditor.openrouterWaiting');
+    if (btn) btn.disabled = true;
+    let result: { ok: boolean; key?: string; reason?: string } = { ok: false, reason: 'ipc' };
+    try { result = await ipcRenderer.invoke('openrouter-sign-in'); } catch { /* reported below */ }
+    if (btn) btn.disabled = false;
+    if (result.reason === 'replaced') return;
+    track('openrouter_sign_in', result.ok ? { result: 'ok' } : { result: 'failed', reason: result.reason || 'unknown' });
+    if (result.ok && result.key) {
+        const keyInput = document.getElementById('ai-api-key') as HTMLInputElement | null;
+        if (keyInput) keyInput.value = result.key;
+        if (note) note.textContent = tr('panel.aiEditor.openrouterDone');
+        void refreshModelOptions((document.getElementById('ai-api-base') as HTMLInputElement)?.value || '');
+    } else if (note) {
+        note.textContent = tr(result.reason === 'declined' ? 'panel.aiEditor.openrouterDeclined' : 'panel.aiEditor.openrouterFailed');
+    }
 }
 
 function debugAiState(state: any): void {
@@ -9685,6 +9711,7 @@ async function submitEditProject(): Promise<void> {
 (window as any).openProjectFolder = openProjectFolder;
 (window as any).__sshProfiles = () => sshProfiles;
 (window as any).applyEndpoint = applyEndpoint;
+(window as any).signInOpenRouter = signInOpenRouter;
 (window as any).revealApiBase = revealApiBase;
 (window as any).saveAiSettings = saveAiSettings;
 (window as any).showCreateWithAI = showCreateWithAI;
