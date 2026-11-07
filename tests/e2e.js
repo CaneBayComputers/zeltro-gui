@@ -4610,6 +4610,11 @@ async function run() {
           pkgW.build.nsis.perMachine === true && /\$\{ifNot\} \$\{isUpdated\}[\s\S]*windows-prepare\.ps1[\s\S]*\$\{If\} \$0 == 3010\s*SetRebootFlag true/.test(nshW)
           && /Sysnative\\WindowsPowerShell/.test(nshW)
           && fsW.existsSync(pathW.join(require('./helpers').ROOT, 'packaging/windows-prepare.ps1')));
+        // The progress page shows it on one line and cut the first version off
+        // mid-word (seen on the HP laptop, Nov 2026).
+        const prepLinesW = [...nshW.matchAll(/LangString zeltroPrepareWsl \d+ "(.*)"/g)].map(m => m[1]);
+        check('the installer\'s WSL status line fits on its progress page, in all 7 installer languages',
+          prepLinesW.length === 7 && prepLinesW.every(l => l.length <= 85));
         check('what the installer did is read back: its restart is pending until Windows boots after it',
           prepW && prepW.virtualization === 'off' && W.prepareStatus(prepW, 999).restartPending
           && !W.prepareStatus(prepW, 1001).restartPending && W.prepareStatus(prepW, 1001).prepared

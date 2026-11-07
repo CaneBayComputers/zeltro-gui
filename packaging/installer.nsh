@@ -17,13 +17,14 @@
 ; Updates (--updated) skip it: they must not change Windows behind someone's
 ; back, and the app still has its own way to do it.
 
-LangString zeltroPrepareWsl 1033 "Turning on Windows Subsystem for Linux, which Zeltro runs your projects in. This can take a few minutes…"
-LangString zeltroPrepareWsl 3082 "Activando el Subsistema de Windows para Linux, donde Zeltro ejecuta tus proyectos. Puede tardar unos minutos…"
-LangString zeltroPrepareWsl 1046 "Ativando o Subsistema do Windows para Linux, onde o Zeltro executa seus projetos. Isso pode levar alguns minutos…"
-LangString zeltroPrepareWsl 1036 "Activation du Sous-système Windows pour Linux, dans lequel Zeltro exécute vos projets. Cela peut prendre quelques minutes…"
-LangString zeltroPrepareWsl 1031 "Windows-Subsystem für Linux wird aktiviert, in dem Zeltro Ihre Projekte ausführt. Das kann einige Minuten dauern…"
-LangString zeltroPrepareWsl 2052 "正在启用适用于 Linux 的 Windows 子系统，Zeltro 在其中运行你的项目。这可能需要几分钟…"
-LangString zeltroPrepareWsl 1041 "Zeltro がプロジェクトを実行する Windows Subsystem for Linux を有効にしています。数分かかることがあります…"
+; One line on the progress page, which cuts off anything past ~90 characters.
+LangString zeltroPrepareWsl 1033 "Turning on Windows Subsystem for Linux. This can take a few minutes…"
+LangString zeltroPrepareWsl 3082 "Activando el Subsistema de Windows para Linux. Puede tardar unos minutos…"
+LangString zeltroPrepareWsl 1046 "Ativando o Subsistema do Windows para Linux. Pode levar alguns minutos…"
+LangString zeltroPrepareWsl 1036 "Activation du Sous-système Windows pour Linux. Cela peut prendre quelques minutes…"
+LangString zeltroPrepareWsl 1031 "Windows-Subsystem für Linux wird aktiviert. Das kann einige Minuten dauern…"
+LangString zeltroPrepareWsl 2052 "正在启用适用于 Linux 的 Windows 子系统。这可能需要几分钟…"
+LangString zeltroPrepareWsl 1041 "Windows Subsystem for Linux を有効にしています。数分かかることがあります…"
 
 !macro customInstall
   FileOpen $0 "$INSTDIR\resources\installer-language.txt" w
