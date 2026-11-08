@@ -188,7 +188,12 @@ fi
 ###############################
 step "Launcher"
 ###############################
-sudo ln -sf "$GUI_DIR/scripts/zeltro-gui-dev.sh" /usr/local/bin/zeltro-gui
+# The menu entry runs the checkout's launcher script directly, as on the
+# workstation: no `zeltro-gui` command, which reads like the packaged app's.
+# One left by the old source installer, or an earlier run of this, goes.
+LAUNCHER="$GUI_DIR/scripts/zeltro-gui-dev.sh"
+chmod +x "$LAUNCHER"
+[[ -L /usr/local/bin/zeltro-gui ]] && sudo rm -f /usr/local/bin/zeltro-gui
 # A menu entry left by the old source installer would show a second "Zeltro".
 # One that belongs to an installed package is left alone.
 if [[ -f /usr/share/applications/zeltro-gui.desktop ]] && ! dpkg -S /usr/share/applications/zeltro-gui.desktop >/dev/null 2>&1; then
@@ -202,7 +207,7 @@ Type=Application
 Name=Zeltro
 GenericName=PHP Development Platform
 Comment=Run Zeltro from the source checkout, rebuilding TypeScript first
-Exec=/usr/local/bin/zeltro-gui
+Exec=$LAUNCHER
 Icon=$GUI_DIR/packaging/debian-package/usr/share/icons/hicolor/256x256/apps/zeltro-gui.png
 Terminal=false
 Categories=Development;IDE;
@@ -211,7 +216,7 @@ StartupWMClass=zeltro-gui
 Keywords=zeltro;php;docker;development;
 DESKTOP
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
-ok "\"Zeltro\" is in the app menu, and \`zeltro-gui\` starts it from a terminal"
+ok "\"Zeltro\" is in the app menu, running $LAUNCHER"
 
 echo
 echo -e "${GREEN}Done.${NC}"

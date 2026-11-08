@@ -163,8 +163,8 @@ main workstation is. Clone this repo, then run it from the checkout:
 - Node 20 through nvm, `npm ci`, the TypeScript build and node-pty rebuilt for
   Electron;
 - the packages for the test suite (Xvfb) and for `scripts/release.sh`;
-- "Zeltro" in the app menu and `/usr/local/bin/zeltro-gui`, both running
-  `scripts/zeltro-gui-dev.sh` (build, then start Electron on the checkout);
+- "Zeltro" in the app menu, running the checkout's `scripts/zeltro-gui-dev.sh`
+  directly (build, then start Electron on the checkout);
 - on Ubuntu, where AppArmor blocks Electron's sandbox, a profile for this
   checkout's Electron (Mint turns the restriction off itself).
 
