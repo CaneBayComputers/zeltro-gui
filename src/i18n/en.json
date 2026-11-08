@@ -1124,6 +1124,7 @@
   "aiSetup.starter.own": "Use my own plan or key",
   "aiSetup.starter.ownDesc": "A subscription you already have, or an API key.",
   "aiSetup.starter.unavailable": "The free start isn't available on this computer, so connect your own plan or key.",
+  "aiSetup.starter.rateLimited": "Too many people on your network tried the free start just now. Try again later, or connect your own plan or key.",
   "aiSetup.starter.profile": "Starter",
   "aiSetup.how.title": "How do you want to connect {agent}?",
   "aiSetup.how.subscription": "Sign in with my {account} plan",

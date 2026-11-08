@@ -1124,6 +1124,7 @@
   "aiSetup.starter.own": "Apna plan ya key use karein",
   "aiSetup.starter.ownDesc": "Aapka maujooda subscription, ya API key.",
   "aiSetup.starter.unavailable": "Is computer par free start available nahi hai, isliye apna plan ya key connect karein.",
+  "aiSetup.starter.rateLimited": "Aapke network se abhi bahut logon ne free start try kiya hai. Thodi der baad try karein, ya apna plan ya key connect karein.",
   "aiSetup.starter.profile": "Starter",
   "aiSetup.how.title": "{agent} ko kaise connect karna hai?",
   "aiSetup.how.subscription": "Apne {account} plan se sign in karein",

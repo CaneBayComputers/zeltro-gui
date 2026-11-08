@@ -1140,6 +1140,7 @@
   "aiSetup.starter.own": "Utiliser mon propre abonnement ou ma clé",
   "aiSetup.starter.ownDesc": "Un abonnement que vous avez déjà, ou une clé d'API.",
   "aiSetup.starter.unavailable": "Le démarrage offert n'est pas disponible sur cet ordinateur : connectez votre propre abonnement ou clé.",
+  "aiSetup.starter.rateLimited": "Trop de personnes de votre réseau ont essayé le démarrage offert à l'instant. Réessayez plus tard, ou connectez votre propre abonnement ou clé.",
   "aiSetup.starter.profile": "Démarrage",
   "aiSetup.how.title": "Comment voulez-vous connecter {agent} ?",
   "aiSetup.how.subscription": "Me connecter avec mon abonnement {account}",

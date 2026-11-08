@@ -5895,8 +5895,11 @@ async function chooseAiStarter(): Promise<void> {
     if (!claim?.ok) {
         track('ai_setup_starter', { agent: s.agent, result: 'failed', reason: claim?.reason || 'unknown' });
         // Gone or not available after all: on to their own.
-        if (err) err.textContent = tr('aiSetup.starter.unavailable');
+        // Too many tries from one network is temporary; anything else means
+        // it isn't there for this computer (main.ts decides what's final).
         aiSetupGo('how');
+        const after = document.getElementById('ai-setup-error');
+        if (after) after.textContent = tr(claim?.reason === 'rate_limited' ? 'aiSetup.starter.rateLimited' : 'aiSetup.starter.unavailable');
         return;
     }
     try {

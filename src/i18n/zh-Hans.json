@@ -1108,6 +1108,7 @@
   "aiSetup.starter.own": "使用我自己的订阅或密钥",
   "aiSetup.starter.ownDesc": "你已有的订阅，或 API 密钥。",
   "aiSetup.starter.unavailable": "这台电脑无法使用免费开始，请连接你自己的订阅或密钥。",
+  "aiSetup.starter.rateLimited": "你所在网络中刚才有太多人尝试免费开始。请稍后再试，或连接你自己的订阅或密钥。",
   "aiSetup.starter.profile": "入门",
   "aiSetup.how.title": "你想如何连接 {agent}？",
   "aiSetup.how.subscription": "用我的 {account} 订阅登录",
