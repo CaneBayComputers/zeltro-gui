@@ -1112,6 +1112,7 @@
   "aiSetup.how.title": "你想如何连接 {agent}？",
   "aiSetup.how.subscription": "用我的 {account} 订阅登录",
   "aiSetup.how.subscriptionDesc": "使用你已付费的订阅，不另收费。",
+  "aiSetup.how.signedInAs": "已在此电脑上以 {account} 登录，无需其他操作。",
   "aiSetup.how.key": "使用 API 密钥",
   "aiSetup.how.keyDesc": "按用量付费：{providers}。",
   "aiSetup.sub.title": "{agent} 已设置好",

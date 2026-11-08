@@ -4951,6 +4951,10 @@ async function run() {
       check('the free start is offered without asking the server, and only claimed on the click',
         status.length > 0 && !/postJson|fetch|https?:/.test(status) && /readUiSettings\(\)\.starterDone !== true/.test(status)
         && /chooseAiStarter[\s\S]{0,300}'starter-claim'/.test(rendA));
+      check('a first run always shows the AI screens; only an update carries a signed-in AI over silently',
+        /const firstLaunch = !i18nState\.chosen;/.test(rendA)
+        && /agent && !firstLaunch \? await ipcRenderer\.invoke\('agent-status'/.test(rendA)
+        && /signedInAs[\s\S]{0,200}aiSetup\.how\.signedInAs/.test(rendA));
       check('a used-up or spent free start is never offered again',
         /reason === 'used_up' \|\| reason === 'pool_exhausted'[^\n]*starterDone: true/.test(mainA));
     }

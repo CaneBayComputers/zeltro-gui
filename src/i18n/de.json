@@ -1128,6 +1128,7 @@
   "aiSetup.how.title": "Wie möchten Sie {agent} verbinden?",
   "aiSetup.how.subscription": "Mit meinem {account}-Abo anmelden",
   "aiSetup.how.subscriptionDesc": "Nutzt das Abo, das Sie schon bezahlen. Keine Zusatzkosten.",
+  "aiSetup.how.signedInAs": "Hier bereits als {account} angemeldet. Sonst ist nichts zu tun.",
   "aiSetup.how.key": "Einen API-Schlüssel verwenden",
   "aiSetup.how.keyDesc": "Bezahlung nach Nutzung: {providers}.",
   "aiSetup.sub.title": "{agent} ist eingerichtet",

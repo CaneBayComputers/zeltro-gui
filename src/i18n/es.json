@@ -1144,6 +1144,7 @@
   "aiSetup.how.title": "¿Cómo quieres conectar {agent}?",
   "aiSetup.how.subscription": "Iniciar sesión con mi plan {account}",
   "aiSetup.how.subscriptionDesc": "Usa el plan que ya pagas. Sin cargos extra.",
+  "aiSetup.how.signedInAs": "Ya has iniciado sesión aquí como {account}. No hace falta nada más.",
   "aiSetup.how.key": "Usar una clave de API",
   "aiSetup.how.keyDesc": "Pago por uso: {providers}.",
   "aiSetup.sub.title": "{agent} está listo",

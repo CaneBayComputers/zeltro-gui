@@ -1128,6 +1128,7 @@
   "aiSetup.how.title": "{agent} ko kaise connect karna hai?",
   "aiSetup.how.subscription": "Apne {account} plan se sign in karein",
   "aiSetup.how.subscriptionDesc": "Jo plan aap pehle se pay karte hain, wahi use hota hai. Koi extra charge nahi.",
+  "aiSetup.how.signedInAs": "Yahan pehle se {account} ke roop mein sign in hai. Aur kuch karne ki zaroorat nahi.",
   "aiSetup.how.key": "API key use karein",
   "aiSetup.how.keyDesc": "Jitna use, utna pay: {providers}.",
   "aiSetup.sub.title": "{agent} set up ho gaya",

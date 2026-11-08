@@ -37,6 +37,9 @@ const i18nState: I18nState = (() => {
     }
 })();
 i18n.setLanguage(i18nState.language);
+// A first run: the language hasn't been chosen yet. Its AI setup screens always
+// show; an update from before them carries a signed-in AI over without asking.
+const firstLaunch = !i18nState.chosen;
 
 function tr(key: string, vars?: Record<string, unknown>): string {
     return i18n.t(key, vars);
@@ -5532,7 +5535,7 @@ async function maybeSetUpAi(): Promise<boolean> {
     // signed in to its subscription. `zeltro configure` sets claude as every
     // fresh host's agent, so the host's setting alone skipped this step for
     // every new Linux and Mac install (Joe's laptop, Oct 2026).
-    const status = agent ? await ipcRenderer.invoke('agent-status', host, agent).catch(() => null) : null;
+    const status = agent && !firstLaunch ? await ipcRenderer.invoke('agent-status', host, agent).catch(() => null) : null;
     if (agent && AI_AGENT_AUTH[agent]?.subscription && status?.signed_in === true && status?.auth === 'subscription') {
         await ipcRenderer.invoke('save-ai-profile', { name: AI_AGENT_NAMES[agent] || agent, agent, auth: 'subscription', makeDefault: true });
         await loadAiProfiles();
@@ -5624,10 +5627,12 @@ function setupName(agent: string): string {
 }
 
 type AiSetupStep = 'pick' | 'starter' | 'how' | 'key' | 'subscription';
-let aiSetup: { firstRun: boolean; step: AiSetupStep; agent: string; provider: string; history: AiSetupStep[]; starter: boolean } | null = null;
+let aiSetup: { firstRun: boolean; step: AiSetupStep; agent: string; provider: string; history: AiSetupStep[]; starter: boolean;
+    /** The account the picked AI is already signed in to on this computer, if any. */
+    signedInAs: string } | null = null;
 
 async function openAiSetup(firstRun: boolean): Promise<void> {
-    aiSetup = { firstRun, step: 'pick', agent: '', provider: '', history: [], starter: false };
+    aiSetup = { firstRun, step: 'pick', agent: '', provider: '', history: [], starter: false, signedInAs: '' };
     cliCaps = await ipcRenderer.invoke('get-cli-capabilities').catch(() => cliCaps);
     track('ai_setup_shown', { first_run: firstRun });
     renderAiSetup();
@@ -5711,7 +5716,9 @@ function renderAiSetup(): void {
             ${account ? `<button type="button" class="ai-pick" data-testid="ai-how-subscription" onclick="chooseAiSubscription()">
                 <span class="ai-logo ai-logo-emoji">👤</span>
                 <span class="ai-pick-text"><span class="ai-pick-name">${escapeHtml(tr('aiSetup.how.subscription', { account }))}</span>
-                <span class="ai-pick-desc">${escapeHtml(tr('aiSetup.how.subscriptionDesc', { account }))}</span></span>
+                <span class="ai-pick-desc">${escapeHtml(s.signedInAs
+                    ? tr('aiSetup.how.signedInAs', { account: s.signedInAs === '-' ? account : s.signedInAs })
+                    : tr('aiSetup.how.subscriptionDesc', { account }))}</span></span>
             </button>` : ''}
             <button type="button" class="ai-pick" data-testid="ai-how-key" onclick="aiSetupGo('key')">
                 <span class="ai-logo ai-logo-emoji">🔑</span>
@@ -5777,6 +5784,14 @@ async function pickAiSetupAgent(agent: string): Promise<void> {
     if (!aiSetup) return;
     aiSetup.agent = agent;
     track('ai_setup_pick', { agent, first_run: aiSetup.firstRun });
+    // Already signed in to its subscription here (Claude Code from the terminal,
+    // say): the sign-in option says so, and choosing it asks nothing more.
+    aiSetup.signedInAs = '';
+    const host = dashboardHosts[0]?.id;
+    if (host && AI_AGENT_AUTH[agent]?.subscription) {
+        const st = await ipcRenderer.invoke('agent-status', host, agent).catch(() => null);
+        if (st?.signed_in === true && st?.auth === 'subscription') aiSetup.signedInAs = String(st.account || '-');
+    }
     // "On us" only where this AI can use it and this computer's credit is there.
     const status = starterFormat(agent) ? await ipcRenderer.invoke('starter-status').catch(() => null) : null;
     aiSetupGo(status?.available ? 'starter' : 'how');

@@ -1112,6 +1112,7 @@
   "aiSetup.how.title": "{agent} をどう接続しますか？",
   "aiSetup.how.subscription": "{account} プランでサインイン",
   "aiSetup.how.subscriptionDesc": "すでに支払っているプランを使います。追加料金はありません。",
+  "aiSetup.how.signedInAs": "このコンピューターで {account} としてサインイン済みです。ほかに必要なことはありません。",
   "aiSetup.how.key": "API キーを使う",
   "aiSetup.how.keyDesc": "従量課金：{providers}。",
   "aiSetup.sub.title": "{agent} の設定ができました",
