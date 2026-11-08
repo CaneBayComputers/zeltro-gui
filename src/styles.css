@@ -3729,3 +3729,28 @@ body { overflow: hidden; }
 }
 .auth-choice small { color: var(--text-muted); text-transform: none; letter-spacing: normal; font-weight: 400; }
 .ai-openrouter-signin { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.4rem; }
+
+/* AI setup screens: stacked cards, the AI's logo on the left. */
+.ai-pick-list { display: flex; flex-direction: column; gap: 0.5rem; }
+.ai-pick {
+    display: flex; align-items: center; gap: 0.85rem; width: 100%; text-align: left;
+    padding: 0.7rem 0.9rem; border: 1px solid var(--border-subtle); border-radius: 10px;
+    background: var(--bg-secondary); color: var(--text-primary); cursor: pointer; font: inherit;
+    transition: border-color 0.15s, transform 0.15s;
+}
+.ai-pick:hover, .ai-pick:focus-visible { border-color: var(--neon-cyan); transform: translateY(-1px); outline: none; }
+.ai-pick.recommended { border-color: var(--neon-cyan); box-shadow: 0 0 0 1px var(--neon-cyan) inset; }
+.ai-logo {
+    flex: 0 0 40px; width: 40px; height: 40px; border-radius: 10px; overflow: hidden;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+.ai-logo img { width: 24px; height: 24px; }
+.ai-logo img[src$=".png"] { width: 40px; height: 40px; }
+.ai-logo-emoji { font-size: 1.4rem; background: var(--bg-tertiary, rgba(255, 255, 255, 0.06)); }
+.ai-pick-text { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+.ai-pick-name { font-weight: 600; }
+.ai-pick-desc { font-size: 0.85rem; color: var(--text-muted); }
+.ai-badge {
+    margin-left: 0.4rem; padding: 0.05rem 0.45rem; border-radius: 999px; font-size: 0.72rem; font-weight: 600;
+    background: var(--neon-cyan); color: #0b0620; vertical-align: middle;
+}

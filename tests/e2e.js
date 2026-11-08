@@ -3280,7 +3280,9 @@ async function run() {
     // The tab opens on the profile list; the form is one step in.
     check('AI tab opens on the profile list', await win.isVisible(t('ai-profile-list'))
       && !(await win.isVisible('#ai-agent')));
-    await win.click(t('ai-profile-add'));
+    // Add opens the AI setup screens (Nov 2026); the editor is for changing a
+    // profile, so it is opened the way Edit does.
+    await win.evaluate(() => window.editAiProfile(''));
     await win.waitForSelector('#ai-agent', { state: 'visible', timeout: 15000 });
     check('adding a profile reveals the agent form and how it signs in',
       await win.isVisible('#ai-agent') && await win.isVisible(t('ai-auth-choices')));
@@ -4435,7 +4437,17 @@ async function run() {
       check('with no profiles, there is no default and the list says AI is optional',
         await win.isVisible(t('ai-profiles-empty')) && (await win.evaluate(() => window.__defaultAiProfile())) === '');
 
+      // Add: the AI setup screens, the same ones as the first run.
       await win.click(t('ai-profile-add'));
+      await win.waitForSelector('#ai-setup-modal.show', { timeout: 8000 });
+      check('Add opens the AI setup screens, starting with the AI, Claude first and recommended',
+        await win.evaluate(() => {
+          const first = document.querySelector('.ai-pick');
+          return first?.getAttribute('data-testid') === 'ai-pick-claude' && first.classList.contains('recommended')
+            && !/\bCLI\b/.test(document.getElementById('ai-setup-step')?.textContent || '');
+        }));
+      await win.evaluate(() => window.closeAiSetup());
+      await win.evaluate(() => window.editAiProfile(''));
       await win.waitForSelector(t('ai-profile-name'), { state: 'visible' });
       check('a new profile does not offer "None" as its agent',
         await win.evaluate(() => !document.querySelector('#ai-agent option[value=""]')));
@@ -4918,6 +4930,29 @@ async function run() {
       check('the callback server listens on loopback only, and the button shows only for an OpenRouter endpoint',
         /server\.listen\(0, '127\.0\.0\.1'/.test(mainO)
         && /editingAuth === 'endpoint' && \/\(\^\|\\\/\\\/\)openrouter\\\.ai\\\/\/i/.test(fsO.readFileSync(pathO.join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8')));
+    }
+
+    // --- AI setup screens (Nov 2026) ------------------------------------------
+    console.log('\nAI setup screens');
+    {
+      const fsA = require('fs'); const pathA = require('path'); const R = require('./helpers').ROOT;
+      const rendA = fsA.readFileSync(pathA.join(R, 'src/renderer.ts'), 'utf8');
+      const mainA = fsA.readFileSync(pathA.join(R, 'src/main.ts'), 'utf8');
+      const after = rendA.slice(rendA.indexOf('function afterTermsAccepted'), rendA.indexOf('function afterTermsAccepted') + 600);
+      check('first run: language, terms, license, then the AI, then WSL',
+        !/maybeSetUpAi/.test(after) && /closeLicenseNag[\s\S]{0,200}afterLicenseStep\(\)/.test(rendA)
+        && /async function afterLicenseStep[\s\S]{0,300}maybeResumeWslSetup/.test(rendA)
+        && /function finishAiSetup[\s\S]{0,400}if \(firstRun\) void maybeResumeWslSetup\(\)/.test(rendA));
+      check('Claude reaches OpenRouter at its Anthropic-style /api, the others at /api/v1',
+        /'openrouter-claude': \{[^}]*base: 'https:\/\/openrouter\.ai\/api' \}/.test(rendA)
+        && /openrouter: +\{[^}]*base: 'https:\/\/openrouter\.ai\/api\/v1' \}/.test(rendA)
+        && /claude: \['anthropic', 'openrouter-claude', 'custom'\]/.test(rendA));
+      const status = mainA.slice(mainA.indexOf("ipcMain.handle('starter-status'"), mainA.indexOf("ipcMain.handle('starter-claim'"));
+      check('the free start is offered without asking the server, and only claimed on the click',
+        status.length > 0 && !/postJson|fetch|https?:/.test(status) && /readUiSettings\(\)\.starterDone !== true/.test(status)
+        && /chooseAiStarter[\s\S]{0,300}'starter-claim'/.test(rendA));
+      check('a used-up or spent free start is never offered again',
+        /reason === 'used_up' \|\| reason === 'pool_exhausted'[^\n]*starterDone: true/.test(mainA));
     }
 
     // --- License key, terms, usage counts and error reports -------------------

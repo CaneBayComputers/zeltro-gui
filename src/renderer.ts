@@ -4198,7 +4198,7 @@ const AI_AGENT_RULES: Record<string, {
     prereqKey?: string;
 }> = {
     claude: { modelRequired: false, keyRequired: false, apiBase: true, apiBaseAdvanced: true,
-              apiBaseNoteKey: 'panel.aiEditor.noteAnthropicCompatible' },
+              apiBaseNoteKey: 'panel.aiEditor.noteAnthropicCompatible', endpoints: ['openrouter-anthropic'] },
     codex:  { modelRequired: false, keyRequired: false, apiBase: true,
               apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible', endpoints: ['ollama', 'lmstudio', 'openrouter'] },
     gemini: { modelRequired: false, keyRequired: false, apiBase: false,
@@ -4254,7 +4254,9 @@ function refreshModelRequirement(): void {
 const AI_ENDPOINTS: Record<string, { label: string; url: string; key?: string }> = {
     ollama:     { label: 'Ollama',     url: 'http://localhost:11434/v1', key: 'ollama' },
     lmstudio:   { label: 'LM Studio',  url: 'http://localhost:1234/v1',  key: 'local' },
-    openrouter: { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1' }
+    openrouter: { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1' },
+    // Claude Code speaks Anthropic's format, which OpenRouter serves at /api.
+    'openrouter-anthropic': { label: 'OpenRouter', url: 'https://openrouter.ai/api' }
 };
 
 function isLocalEndpoint(url: string): boolean {
@@ -5518,10 +5520,10 @@ function cancelAiEditor(): void {
 // already ran an agent through its host's own setting gets that as its default
 // profile instead, with nothing asked: "Host default" is gone, and its users
 // must not lose their AI on the update.
-async function maybeSetUpAi(): Promise<void> {
-    if (await ipcRenderer.invoke('ai-setup-asked').catch(() => false)) return;
+async function maybeSetUpAi(): Promise<boolean> {
+    if (await ipcRenderer.invoke('ai-setup-asked').catch(() => false)) return false;
     await loadAiProfiles();
-    if (aiProfiles.length) { markAiSetupAsked(); return; }
+    if (aiProfiles.length) { markAiSetupAsked(); return false; }
 
     const host = dashboardHosts[0]?.id || 'local';
     const caps = await aiCapsFor(host).catch(() => null);
@@ -5535,16 +5537,372 @@ async function maybeSetUpAi(): Promise<void> {
         await ipcRenderer.invoke('save-ai-profile', { name: AI_AGENT_NAMES[agent] || agent, agent, auth: 'subscription', makeDefault: true });
         await loadAiProfiles();
         markAiSetupAsked();
+        return false;
+    }
+
+    // After whatever else is still on screen, then the AI setup screens.
+    while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 500));
+    await openAiSetup(true);
+    return true;
+}
+
+// The first run's order (Shawn, Nov 2026): language, terms, license, then the
+// AI, then (Windows) setting up WSL. The AI comes before WSL: choosing one
+// needs nothing installed, and its sign-in waits for the first project.
+async function afterLicenseStep(): Promise<void> {
+    const opened = await maybeSetUpAi().catch(() => false);
+    // Otherwise finishAiSetup carries on to it.
+    if (!opened) void maybeResumeWslSetup();
+}
+
+// Closed by Escape or a click outside: the same as Skip.
+function aiSetupClosed(): void {
+    if (aiSetup && !document.getElementById('ai-setup-modal')?.classList.contains('show')) closeAiSetup();
+}
+
+// --- AI setup screens (first run, and Settings → AI → Add) --------------------
+//
+// One question per screen (Shawn, Nov 2026):
+//   pick     which AI, as stacked cards with each one's logo, Claude on top and
+//            recommended. Never called a "CLI": people didn't know a CLI from a
+//            subscription from a key.
+//   starter  where that AI can run on OpenRouter and this computer's free
+//            credit is there: "on us", or your own. The amount isn't shown.
+//   how      a subscription sign-in (where the AI has one) or a key.
+//   key      the key, with the provider picked from a list that fills in the
+//            address (Anthropic, OpenRouter, OpenAI, Ollama…), or your own.
+// A subscription is saved and signed in right away when this computer already
+// runs Zeltro; otherwise the sign-in comes with the first project.
+// The editor in Settings stays for changing a profile.
+
+interface AiPickCard { agent: string; logo: string; bg: string; }
+const AI_PICK_CARDS: AiPickCard[] = [
+    { agent: 'claude', logo: 'claude.svg', bg: '#D97757' },
+    { agent: 'codex', logo: 'openai.svg', bg: '#000000' },
+    { agent: 'opencode', logo: 'opencode.svg', bg: '#1f1f1f' },
+    { agent: 'qwen', logo: 'qwen.svg', bg: '#6950EF' },
+    { agent: 'agy', logo: 'google.svg', bg: '#4285F4' },
+    { agent: 'hermes', logo: 'hermes.png', bg: 'transparent' },
+    { agent: 'aider', logo: 'aider.png', bg: 'transparent' }
+];
+
+// Where a key goes. `auth` maps onto the profile: a provider's own key, or an
+// endpoint (address + key). A local server takes a placeholder key.
+interface AiProvider { id: string; label: string; auth: AiAuth; base?: string; key?: string; }
+const AI_PROVIDERS: Record<string, AiProvider> = {
+    anthropic:          { id: 'anthropic', label: 'Anthropic', auth: 'api_key' },
+    'openai-own':       { id: 'openai-own', label: 'OpenAI', auth: 'api_key' },
+    google:             { id: 'google', label: 'Google AI Studio', auth: 'api_key' },
+    // Claude Code speaks Anthropic's format, which OpenRouter serves at /api
+    // (no /v1); everything else takes its OpenAI-style /api/v1.
+    'openrouter-claude': { id: 'openrouter-claude', label: 'OpenRouter', auth: 'endpoint', base: 'https://openrouter.ai/api' },
+    openrouter:         { id: 'openrouter', label: 'OpenRouter', auth: 'endpoint', base: 'https://openrouter.ai/api/v1' },
+    openai:             { id: 'openai', label: 'OpenAI', auth: 'endpoint', base: 'https://api.openai.com/v1' },
+    ollama:             { id: 'ollama', label: 'Ollama', auth: 'endpoint', base: 'http://localhost:11434/v1', key: 'ollama' },
+    lmstudio:           { id: 'lmstudio', label: 'LM Studio', auth: 'endpoint', base: 'http://localhost:1234/v1', key: 'local' },
+    custom:             { id: 'custom', label: '', auth: 'endpoint', base: '' }
+};
+const AI_AGENT_PROVIDERS: Record<string, string[]> = {
+    claude: ['anthropic', 'openrouter-claude', 'custom'],
+    codex: ['openai-own', 'custom'],
+    agy: ['google'],
+    gemini: ['google'],
+    opencode: ['openrouter', 'openai', 'ollama', 'lmstudio', 'custom'],
+    qwen: ['openrouter', 'openai', 'ollama', 'lmstudio', 'custom'],
+    aider: ['openrouter', 'openai', 'ollama', 'lmstudio', 'custom'],
+    hermes: ['openrouter', 'openai', 'ollama', 'lmstudio', 'custom']
+};
+/** The AIs the free credit can run: those that take an OpenAI- or Anthropic-style address. */
+function starterFormat(agent: string): '' | 'openai' | 'anthropic' {
+    const e = AI_AGENT_AUTH[agent]?.endpoint;
+    return e === 'openai' || e === 'anthropic' ? e : '';
+}
+
+// The names these screens use: never "CLI" (Antigravity's own name has it).
+function setupName(agent: string): string {
+    return agent === 'agy' ? 'Google Antigravity' : agentName(agent);
+}
+
+type AiSetupStep = 'pick' | 'starter' | 'how' | 'key' | 'subscription';
+let aiSetup: { firstRun: boolean; step: AiSetupStep; agent: string; provider: string; history: AiSetupStep[]; starter: boolean } | null = null;
+
+async function openAiSetup(firstRun: boolean): Promise<void> {
+    aiSetup = { firstRun, step: 'pick', agent: '', provider: '', history: [], starter: false };
+    cliCaps = await ipcRenderer.invoke('get-cli-capabilities').catch(() => cliCaps);
+    track('ai_setup_shown', { first_run: firstRun });
+    renderAiSetup();
+    showModal('ai-setup-modal');
+}
+
+function aiSetupGo(step: AiSetupStep): void {
+    if (!aiSetup) return;
+    aiSetup.history.push(aiSetup.step);
+    aiSetup.step = step;
+    renderAiSetup();
+}
+
+function aiSetupBack(): void {
+    if (!aiSetup?.history.length) return;
+    aiSetup.step = aiSetup.history.pop()!;
+    renderAiSetup();
+}
+
+function aiLogo(agent: string): string {
+    const card = AI_PICK_CARDS.find((c) => c.agent === agent);
+    if (!card) return '';
+    return `<span class="ai-logo" style="background:${card.bg}"><img src="../assets/ai/${card.logo}" alt=""></span>`;
+}
+
+function renderAiSetup(): void {
+    const s = aiSetup;
+    if (!s) return;
+    const set = (id: string, text: string) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    const show = (id: string, on: boolean) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+    const body = document.getElementById('ai-setup-step');
+    set('ai-setup-error', '');
+    show('ai-setup-back', s.history.length > 0);
+    show('ai-setup-skip', s.step === 'pick');
+    set('ai-setup-skip', tr(s.firstRun ? 'aiSetup.skip' : 'common.cancel'));
+    show('ai-setup-save', s.step === 'key');
+    const name = setupName(s.agent);
+    if (!body) return;
+
+    if (s.step === 'pick') {
+        set('ai-setup-title', tr('aiSetup.pick.title'));
+        set('ai-setup-intro', tr('aiSetup.pick.intro'));
+        // What this computer's Zeltro can run; Gemini CLI is retired.
+        const offered = AI_PICK_CARDS.filter((c) =>
+            (c.agent !== 'qwen' || cliCaps.qwen) && (c.agent !== 'opencode' || cliCaps.opencode) && (c.agent !== 'hermes' || cliCaps.hermes));
+        body.innerHTML = `<div class="ai-pick-list">${offered.map((c) => `
+            <button type="button" class="ai-pick${c.agent === 'claude' ? ' recommended' : ''}" data-testid="ai-pick-${c.agent}"
+                    onclick="pickAiSetupAgent('${c.agent}')">
+                ${aiLogo(c.agent)}
+                <span class="ai-pick-text">
+                    <span class="ai-pick-name">${escapeHtml(setupName(c.agent))}${c.agent === 'claude'
+                        ? ` <span class="ai-badge">${escapeHtml(tr('aiSetup.recommended'))}</span>` : ''}</span>
+                    <span class="ai-pick-desc">${escapeHtml(tr(`aiSetup.desc.${c.agent}`))}</span>
+                </span>
+            </button>`).join('')}</div>`;
         return;
     }
 
-    // After whatever else startup shows (the license reminder, Windows' WSL setup).
-    while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 1000));
-    aiFirstRun = true;
-    await showSettings('ai');
-    await editAiProfile('');
-    const cancel = document.getElementById('ai-editor-cancel');
-    if (cancel) cancel.textContent = tr('panel.aiEditor.skip');
+    if (s.step === 'starter') {
+        set('ai-setup-title', tr('aiSetup.starter.title'));
+        set('ai-setup-intro', tr('aiSetup.starter.intro', { agent: name }));
+        body.innerHTML = `<div class="ai-pick-list">
+            <button type="button" class="ai-pick recommended" data-testid="ai-starter-yes" onclick="chooseAiStarter()">
+                <span class="ai-logo ai-logo-emoji">🎁</span>
+                <span class="ai-pick-text"><span class="ai-pick-name">${escapeHtml(tr('aiSetup.starter.yes'))}</span>
+                <span class="ai-pick-desc">${escapeHtml(tr('aiSetup.starter.yesDesc'))}</span></span>
+            </button>
+            <button type="button" class="ai-pick" data-testid="ai-starter-own" onclick="aiSetupGo('how')">
+                <span class="ai-logo ai-logo-emoji">🔑</span>
+                <span class="ai-pick-text"><span class="ai-pick-name">${escapeHtml(tr('aiSetup.starter.own'))}</span>
+                <span class="ai-pick-desc">${escapeHtml(tr('aiSetup.starter.ownDesc'))}</span></span>
+            </button></div>`;
+        return;
+    }
+
+    if (s.step === 'how') {
+        set('ai-setup-title', tr('aiSetup.how.title', { agent: name }));
+        set('ai-setup-intro', '');
+        const account = AI_AGENT_AUTH[s.agent]?.subscription || '';
+        body.innerHTML = `<div class="ai-pick-list">
+            ${account ? `<button type="button" class="ai-pick" data-testid="ai-how-subscription" onclick="chooseAiSubscription()">
+                <span class="ai-logo ai-logo-emoji">👤</span>
+                <span class="ai-pick-text"><span class="ai-pick-name">${escapeHtml(tr('aiSetup.how.subscription', { account }))}</span>
+                <span class="ai-pick-desc">${escapeHtml(tr('aiSetup.how.subscriptionDesc', { account }))}</span></span>
+            </button>` : ''}
+            <button type="button" class="ai-pick" data-testid="ai-how-key" onclick="aiSetupGo('key')">
+                <span class="ai-logo ai-logo-emoji">🔑</span>
+                <span class="ai-pick-text"><span class="ai-pick-name">${escapeHtml(tr('aiSetup.how.key'))}</span>
+                <span class="ai-pick-desc">${escapeHtml(tr('aiSetup.how.keyDesc', {
+                    providers: (AI_AGENT_PROVIDERS[s.agent] || []).map((p) => AI_PROVIDERS[p]?.label).filter(Boolean).join(', ') }))}</span></span>
+            </button></div>`;
+        return;
+    }
+
+    if (s.step === 'subscription') {
+        set('ai-setup-title', tr('aiSetup.sub.title', { agent: name }));
+        set('ai-setup-intro', tr('aiSetup.sub.later', { agent: name, account: AI_AGENT_AUTH[s.agent]?.subscription || '' }));
+        body.innerHTML = `<div class="form-actions" style="justify-content:flex-start;border:0;padding:0">
+            <button class="btn btn-primary" data-testid="ai-setup-done" onclick="finishAiSetup()">${escapeHtml(tr('aiSetup.done'))}</button></div>`;
+        return;
+    }
+
+    // key
+    set('ai-setup-title', tr('aiSetup.key.title', { agent: name }));
+    set('ai-setup-intro', '');
+    const providers = AI_AGENT_PROVIDERS[s.agent] || ['custom'];
+    if (!providers.includes(s.provider)) s.provider = providers[0]!;
+    const p = AI_PROVIDERS[s.provider]!;
+    const needsModel = p.auth === 'endpoint' && modelNeeded(s.agent, p.base || 'custom');
+    body.innerHTML = `
+        <div class="form-group">
+            <label for="ai-setup-provider">${escapeHtml(tr('aiSetup.key.provider'))}</label>
+            <select id="ai-setup-provider" data-testid="ai-setup-provider" onchange="setAiSetupProvider(this.value)">
+                ${providers.map((id) => `<option value="${id}"${id === s.provider ? ' selected' : ''}>${escapeHtml(
+                    AI_PROVIDERS[id]!.label || tr('aiSetup.key.custom'))}</option>`).join('')}
+            </select>
+        </div>
+        <div class="form-group" style="${p.id === 'custom' ? '' : 'display:none'}">
+            <label for="ai-setup-base">${escapeHtml(tr('aiSetup.key.address'))}</label>
+            <input type="text" id="ai-setup-base" data-testid="ai-setup-base" placeholder="https://…/v1" value="${escapeHtml(p.base || '')}">
+            <span class="form-help">${escapeHtml(tr(AI_AGENT_AUTH[s.agent]?.endpoint === 'anthropic' ? 'panel.aiEditor.authEndpointAnthropic'
+                : AI_AGENT_AUTH[s.agent]?.endpoint === 'openai-responses' ? 'panel.aiEditor.authEndpointResponses' : 'panel.aiEditor.authEndpointOpenAi'))}</span>
+        </div>
+        <div class="form-group" style="${p.key ? 'display:none' : ''}">
+            <label for="ai-setup-key">${escapeHtml(tr('aiSetup.key.key'))}</label>
+            <input type="password" id="ai-setup-key" data-testid="ai-setup-key" autocomplete="off" spellcheck="false">
+            ${p.base?.includes('openrouter.ai') ? `<div class="ai-openrouter-signin">
+                <button type="button" class="btn btn-secondary btn-small" data-testid="ai-setup-openrouter"
+                        onclick="aiSetupOpenRouterSignIn()">${escapeHtml(tr('panel.aiEditor.openrouterSignIn'))}</button>
+                <span class="form-help" id="ai-setup-openrouter-note"></span></div>` : ''}
+        </div>
+        <div class="form-group" style="${p.auth === 'endpoint' ? '' : 'display:none'}">
+            <label for="ai-setup-model">${escapeHtml(tr('aiSetup.key.model'))} <span class="form-help">${escapeHtml(tr(needsModel ? 'common.required' : 'common.optional'))}</span></label>
+            <input type="text" id="ai-setup-model" data-testid="ai-setup-model" list="ai-setup-models" autocomplete="off" spellcheck="false">
+            <datalist id="ai-setup-models"></datalist>
+        </div>`;
+    if (p.auth === 'endpoint' && p.base && starterFormat(s.agent) !== 'anthropic') void fillAiSetupModels(p.base);
+}
+
+async function fillAiSetupModels(base: string): Promise<void> {
+    const result = await ipcRenderer.invoke('list-models', base, '').catch(() => null);
+    const list = document.getElementById('ai-setup-models');
+    if (list) list.innerHTML = ((result?.models || []) as string[]).slice(0, 200).map((m) => `<option value="${escapeHtml(m)}"></option>`).join('');
+}
+
+async function pickAiSetupAgent(agent: string): Promise<void> {
+    if (!aiSetup) return;
+    aiSetup.agent = agent;
+    track('ai_setup_pick', { agent, first_run: aiSetup.firstRun });
+    // "On us" only where this AI can use it and this computer's credit is there.
+    const status = starterFormat(agent) ? await ipcRenderer.invoke('starter-status').catch(() => null) : null;
+    aiSetupGo(status?.available ? 'starter' : 'how');
+}
+
+function setAiSetupProvider(id: string): void {
+    if (!aiSetup) return;
+    aiSetup.provider = id;
+    renderAiSetup();
+}
+
+async function aiSetupOpenRouterSignIn(): Promise<void> {
+    const note = document.getElementById('ai-setup-openrouter-note');
+    if (note) note.textContent = tr('panel.aiEditor.openrouterWaiting');
+    const result = await ipcRenderer.invoke('openrouter-sign-in').catch(() => ({ ok: false, reason: 'ipc' }));
+    if (result.reason === 'replaced') return;
+    track('openrouter_sign_in', result.ok ? { result: 'ok' } : { result: 'failed', reason: result.reason || 'unknown' });
+    if (result.ok && result.key) {
+        const key = document.getElementById('ai-setup-key') as HTMLInputElement | null;
+        if (key) key.value = result.key;
+        if (note) note.textContent = tr('aiSetup.key.openrouterDone');
+    } else if (note) {
+        note.textContent = tr(result.reason === 'declined' ? 'panel.aiEditor.openrouterDeclined' : 'panel.aiEditor.openrouterFailed');
+    }
+}
+
+// A name no other profile has: "Claude Code", then "Claude Code · OpenRouter",
+// then a number.
+function freshProfileName(base: string): string {
+    const taken = new Set(aiProfiles.map((p) => p.name.toLowerCase()));
+    if (!taken.has(base.toLowerCase())) return base;
+    for (let i = 2; ; i++) if (!taken.has(`${base} (${i})`.toLowerCase())) return `${base} (${i})`;
+}
+
+async function saveAiSetupProfile(input: { auth: AiAuth; apiKey?: string; apiBase?: string; model?: string; suffix?: string }): Promise<string> {
+    const s = aiSetup!;
+    await loadAiProfiles();
+    const result = await ipcRenderer.invoke('save-ai-profile', {
+        name: freshProfileName(`${setupName(s.agent)}${input.suffix ? ` · ${input.suffix}` : ''}`),
+        agent: s.agent, auth: input.auth, model: input.model || '', apiBase: input.apiBase || '', apiKey: input.apiKey || '',
+        // The first one is the default; adding more later doesn't change it.
+        makeDefault: s.firstRun || aiProfiles.length === 0
+    });
+    if (!result?.ok) throw new Error(result?.error || tr('panel.aiEditor.saveFailed'));
+    await loadAiProfiles();
+    return result.id;
+}
+
+async function saveAiSetupKey(): Promise<void> {
+    const s = aiSetup;
+    if (!s || s.step !== 'key') return;
+    const p = AI_PROVIDERS[s.provider]!;
+    const err = document.getElementById('ai-setup-error');
+    const val = (id: string) => (document.getElementById(id) as HTMLInputElement | null)?.value.trim() || '';
+    const key = p.key || val('ai-setup-key');
+    const base = p.id === 'custom' ? val('ai-setup-base') : p.base || '';
+    const model = val('ai-setup-model');
+    const fail = (msg: string) => { if (err) err.textContent = msg; };
+    if (p.id === 'custom' && !base) return fail(tr('panel.aiEditor.endpointRequired'));
+    if (p.auth === 'api_key' && !key) return fail(tr('panel.aiEditor.keyRequired'));
+    if (p.auth === 'endpoint' && modelNeeded(s.agent, base) && !model) return fail(tr('panel.aiEditor.modelRequired', { agent: setupName(s.agent) }));
+    try {
+        await saveAiSetupProfile({ auth: p.auth, apiKey: key, apiBase: p.auth === 'endpoint' ? base : '', model,
+            suffix: p.auth === 'endpoint' ? (p.label || tr('aiSetup.key.custom')) : '' });
+    } catch (e) { return fail((e as Error).message); }
+    track('ai_setup_done', { agent: s.agent, how: 'key', provider: p.id, first_run: s.firstRun });
+    finishAiSetup();
+}
+
+async function chooseAiSubscription(): Promise<void> {
+    const s = aiSetup;
+    if (!s) return;
+    let id = '';
+    try { id = await saveAiSetupProfile({ auth: 'subscription' }); } catch (e) {
+        const err = document.getElementById('ai-setup-error');
+        if (err) err.textContent = (e as Error).message;
+        return;
+    }
+    track('ai_setup_done', { agent: s.agent, how: 'subscription', first_run: s.firstRun });
+    // Signed in now where this computer already runs Zeltro, with the AI's own
+    // sign-in (the app opens the browser and takes the code back). On a fresh
+    // computer (Windows before its setup) that waits for the first project.
+    const host = dashboardHosts[0]?.id;
+    const status = host ? await ipcRenderer.invoke('agent-status', host, s.agent).catch(() => null) : null;
+    if (host && status?.supported) {
+        finishAiSetup();
+        await ensureAgentReady(host, id);
+        return;
+    }
+    aiSetupGo('subscription');
+}
+
+async function chooseAiStarter(): Promise<void> {
+    const s = aiSetup;
+    if (!s) return;
+    const err = document.getElementById('ai-setup-error');
+    const claim = await ipcRenderer.invoke('starter-claim', starterFormat(s.agent)).catch(() => null);
+    if (!claim?.ok) {
+        track('ai_setup_starter', { agent: s.agent, result: 'failed', reason: claim?.reason || 'unknown' });
+        // Gone or not available after all: on to their own.
+        if (err) err.textContent = tr('aiSetup.starter.unavailable');
+        aiSetupGo('how');
+        return;
+    }
+    try {
+        await saveAiSetupProfile({ auth: 'endpoint', apiBase: claim.base, apiKey: claim.token, model: claim.model,
+            suffix: tr('aiSetup.starter.profile') });
+    } catch (e) { if (err) err.textContent = (e as Error).message; return; }
+    track('ai_setup_done', { agent: s.agent, how: 'starter', first_run: s.firstRun });
+    finishAiSetup();
+}
+
+function finishAiSetup(): void {
+    const firstRun = !!aiSetup?.firstRun;
+    aiSetup = null;
+    hideModal('ai-setup-modal');
+    if (firstRun) markAiSetupAsked();
+    void renderAiProfileList();
+    if (firstRun) void maybeResumeWslSetup();
+}
+
+// The × and Skip: nothing saved. On the first run that still counts as asked,
+// and setup carries on to what's next.
+function closeAiSetup(): void {
+    if (aiSetup) track('ai_setup_closed', { step: aiSetup.step, agent: aiSetup.agent, first_run: aiSetup.firstRun });
+    finishAiSetup();
 }
 
 function markAiSetupAsked(): void {
@@ -8923,12 +9281,14 @@ function closeModal(): void {
     open.reduce((top, el) => (z(el) >= z(top) ? el : top)).classList.remove('show');
     agentReadyClosed();
     wslSetupClosed();
+    aiSetupClosed();
 }
 
 function closeAllModals(): void {
     document.querySelectorAll('.modal.show').forEach((m) => { if (m.id !== 'terms-modal') m.classList.remove('show'); });
     agentReadyClosed();
     wslSetupClosed();
+    aiSetupClosed();
 }
 
 // Closed some other way than its own buttons (Escape, a click outside): the
@@ -9712,6 +10072,17 @@ async function submitEditProject(): Promise<void> {
 (window as any).__sshProfiles = () => sshProfiles;
 (window as any).applyEndpoint = applyEndpoint;
 (window as any).signInOpenRouter = signInOpenRouter;
+(window as any).openAiSetup = openAiSetup;
+(window as any).aiSetupBack = aiSetupBack;
+(window as any).aiSetupGo = aiSetupGo;
+(window as any).closeAiSetup = closeAiSetup;
+(window as any).pickAiSetupAgent = pickAiSetupAgent;
+(window as any).setAiSetupProvider = setAiSetupProvider;
+(window as any).aiSetupOpenRouterSignIn = aiSetupOpenRouterSignIn;
+(window as any).saveAiSetupKey = saveAiSetupKey;
+(window as any).chooseAiSubscription = chooseAiSubscription;
+(window as any).chooseAiStarter = chooseAiStarter;
+(window as any).finishAiSetup = finishAiSetup;
 (window as any).revealApiBase = revealApiBase;
 (window as any).saveAiSettings = saveAiSettings;
 (window as any).showCreateWithAI = showCreateWithAI;
@@ -10796,7 +11167,6 @@ let appStartReported = false;
 // What waits for the terms: the launch count, and then anything that would
 // otherwise pop up over them (Windows' WSL setup, the optional AI setup).
 function afterTermsAccepted(): void {
-    void maybeSetUpAi();
     // What the Windows installer's WSL step did, once per install.
     ipcRenderer.send('report-windows-prepare');
     if (!appStartReported) {
@@ -10897,7 +11267,7 @@ let licenseNagShown = false;
 async function maybeShowLicenseNag(): Promise<void> {
     await refreshLicense();
     if (licenseNagShown || licenseInfo?.kind === 'licensed') {
-        void maybeResumeWslSetup();
+        void afterLicenseStep();
         return;
     }
     licenseNagShown = true;
@@ -10906,7 +11276,7 @@ async function maybeShowLicenseNag(): Promise<void> {
 
 function closeLicenseNag(): void {
     document.getElementById('license-nag-modal')?.classList.remove('show');
-    void maybeResumeWslSetup();
+    void afterLicenseStep();
 }
 
 function copyInstallId(): void {

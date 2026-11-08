@@ -787,7 +787,7 @@
                         </p>
                         <div id="ai-profile-list" class="ai-profile-list" data-testid="ai-profile-list"></div>
                         <button class="btn btn-secondary btn-small" data-testid="ai-profile-add"
-                                onclick="editAiProfile('')" data-i18n="page.settings.ai.addProfile">+ Add a profile</button>
+                                onclick="openAiSetup(false)" data-i18n="page.settings.ai.addProfile">+ Add a profile</button>
                     </div>
 
                     <div id="ai-profile-editor" style="display: none;">
@@ -1171,6 +1171,34 @@
                             onclick="closeLicenseNag(); showSettings('license')" data-i18n="license.panel.enterKey">Enter key</button>
                     <button class="btn btn-primary" data-testid="license-nag-buy"
                             onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Setting up an AI: first run, right after the license screen, and
+             Settings → AI → Add (Shawn, Nov 2026). Pick the AI, then (where it
+             can run on OpenRouter and this computer's free credit is there)
+             "on us" or your own, then a subscription sign-in or a key. People
+             didn't know a "CLI" from a subscription from a key, so the screens
+             never say CLI, and each step asks one thing. -->
+        <div id="ai-setup-modal" class="modal" data-testid="ai-setup-modal">
+            <div class="modal-content ai-setup" style="max-width: 600px;">
+                <div class="modal-header">
+                    <h3 id="ai-setup-title" data-testid="ai-setup-title"></h3>
+                    <button class="modal-close" data-testid="ai-setup-close" onclick="closeAiSetup()">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p id="ai-setup-intro" class="stage-intro" data-testid="ai-setup-intro"></p>
+                    <div id="ai-setup-step" data-testid="ai-setup-step"></div>
+                    <div class="field-error" id="ai-setup-error" data-testid="ai-setup-error"></div>
+                </div>
+                <div class="form-actions">
+                    <button class="btn btn-secondary" id="ai-setup-back" data-testid="ai-setup-back"
+                            onclick="aiSetupBack()" data-i18n="aiSetup.back">Back</button>
+                    <button class="btn btn-secondary" id="ai-setup-skip" data-testid="ai-setup-skip"
+                            onclick="closeAiSetup()" data-i18n="aiSetup.skip">Skip for now</button>
+                    <button class="btn btn-primary" id="ai-setup-save" data-testid="ai-setup-save"
+                            onclick="saveAiSetupKey()" data-i18n="aiSetup.save">Save</button>
                 </div>
             </div>
         </div>

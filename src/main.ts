@@ -685,6 +685,8 @@ interface UiSettings {
   wslAfterFirmware?: boolean;
   /** The optional first-run AI setup has been offered (or a profile made). */
   aiSetupAsked?: boolean;
+  /** This computer's free starter credit was claimed, used up or ran out: don't offer it again. */
+  starterDone?: boolean;
   /** The installer's WSL step (windows-prepare.json `at`) has been counted. */
   prepareReported?: number;
 }
@@ -5180,6 +5182,59 @@ ipcMain.handle('terms-accept', async () => {
 ipcMain.handle('ai-setup-asked', async (_event: IpcMainInvokeEvent, mark = false) => {
   if (mark) writeUiSettings({ aiSetupAsked: true });
   return readUiSettings().aiSetupAsked === true;
+});
+
+// --- The free starter credit ("on us") ---------------------------------------
+//
+// Offered in the AI setup screens (Shawn, Nov 2026) for an AI that can run on
+// OpenRouter. Nothing is asked of the license server until the button is
+// clicked: until then, whether to offer it is known here (a server is set, and
+// this computer hasn't had it). The claim sends a hash of this computer's own
+// id, so one computer gets one claim however often Zeltro is reinstalled; the
+// server answers with a token for its proxy (never an OpenRouter key), which
+// is kept as an ordinary AI profile with an endpoint.
+function machineId(): string {
+  try {
+    if (process.platform === 'win32') {
+      const out = execSync('reg query HKLM\\SOFTWARE\\Microsoft\\Cryptography /v MachineGuid', { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+      return (out.match(/MachineGuid\s+REG_SZ\s+(\S+)/) || [])[1] || '';
+    }
+    if (process.platform === 'darwin') {
+      const out = execSync('ioreg -rd1 -c IOPlatformExpertDevice', { encoding: 'utf8', timeout: 5000 });
+      return (out.match(/"IOPlatformUUID" = "([^"]+)"/) || [])[1] || '';
+    }
+    for (const f of ['/etc/machine-id', '/var/lib/dbus/machine-id']) {
+      try { const id = fs.readFileSync(f, 'utf8').trim(); if (id) return id; } catch { /* next */ }
+    }
+  } catch { /* none */ }
+  return '';
+}
+const machineHash = () => {
+  const id = machineId();
+  return id ? crypto.createHash('sha256').update(`zeltro-starter:${id}`).digest('hex') : '';
+};
+
+ipcMain.handle('starter-status', async () => ({
+  available: !!services().starterUrl && readUiSettings().starterDone !== true
+}));
+
+ipcMain.handle('starter-claim', async (_event: IpcMainInvokeEvent, format: string):
+    Promise<{ ok: boolean; base?: string; token?: string; model?: string; reason?: string }> => {
+  const base = services().starterUrl.replace(/\/+$/, '');
+  if (!base) return { ok: false, reason: 'unconfigured' };
+  const machine = machineHash();
+  if (!machine) return { ok: false, reason: 'no_machine_id' };
+  const res = await postJson(`${base}/claim`, JSON.stringify({ machine, install_id: installId(), format }), {}, 15000);
+  let out: any = null;
+  try { out = JSON.parse(res.body); } catch { /* below */ }
+  if (res.status >= 200 && res.status < 300 && out?.token && out?.base_url) {
+    writeUiSettings({ starterDone: true });
+    return { ok: true, base: String(out.base_url), token: String(out.token), model: String(out.model || '') };
+  }
+  const reason = typeof out?.reason === 'string' ? out.reason : res.status ? `http_${res.status}` : 'network';
+  // Gone for good: this computer had it, or the pool is spent. Not offered again.
+  if (reason === 'used_up' || reason === 'pool_exhausted' || reason === 'claimed') writeUiSettings({ starterDone: true });
+  return { ok: false, reason };
 });
 
 ipcMain.handle('terms-decline', async () => {
