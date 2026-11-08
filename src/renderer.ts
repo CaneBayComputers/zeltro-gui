@@ -5771,7 +5771,10 @@ function renderAiSetup(): void {
             <input type="text" id="ai-setup-model" data-testid="ai-setup-model" list="ai-setup-models" autocomplete="off" spellcheck="false">
             <datalist id="ai-setup-models"></datalist>
         </div>`;
-    if (p.auth === 'endpoint' && p.base && starterFormat(s.agent) !== 'anthropic') void fillAiSetupModels(p.base);
+    // OpenRouter's Anthropic-style address has no model list of its own; its
+    // OpenAI-style one lists the same models (Qwen Coder runs fine under Claude
+    // Code there, tested Nov 2026).
+    if (p.auth === 'endpoint' && p.base) void fillAiSetupModels(p.id === 'openrouter-claude' ? `${p.base}/v1` : p.base);
 }
 
 async function fillAiSetupModels(base: string): Promise<void> {
