@@ -1111,6 +1111,7 @@
   "aiSetup.starter.own": "自分のプランかキーを使う",
   "aiSetup.starter.ownDesc": "お持ちのサブスクリプション、または API キー。",
   "aiSetup.starter.unavailable": "このコンピューターでは無料スタートを使えません。自分のプランかキーを接続してください。",
+  "aiSetup.starter.notNow": "無料スタートは現在利用できません。自分のプランかキーを接続してください。",
   "aiSetup.starter.rateLimited": "同じネットワークから無料スタートが短時間に何度も試されました。あとでもう一度試すか、自分のプランかキーを接続してください。",
   "aiSetup.starter.profile": "スターター",
   "aiSetup.how.title": "{agent} をどう接続しますか？",

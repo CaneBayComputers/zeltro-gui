@@ -5938,7 +5938,11 @@ async function chooseAiStarter(): Promise<void> {
         // it isn't there for this computer (main.ts decides what's final).
         aiSetupGo('how');
         const after = document.getElementById('ai-setup-error');
-        if (after) after.textContent = tr(claim?.reason === 'rate_limited' ? 'aiSetup.starter.rateLimited' : 'aiSetup.starter.unavailable');
+        // Used here already, or all given out: for good. Switched off, a
+        // network problem or anything unexpected: right now.
+        const reason = claim?.reason || '';
+        if (after) after.textContent = tr(reason === 'rate_limited' ? 'aiSetup.starter.rateLimited'
+            : ['used_up', 'claimed', 'pool_exhausted'].includes(reason) ? 'aiSetup.starter.unavailable' : 'aiSetup.starter.notNow');
         return;
     }
     try {

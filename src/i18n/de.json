@@ -1127,6 +1127,7 @@
   "aiSetup.starter.own": "Mein eigenes Abo oder meinen Schlüssel nutzen",
   "aiSetup.starter.ownDesc": "Ein Abo, das Sie schon haben, oder ein API-Schlüssel.",
   "aiSetup.starter.unavailable": "Der kostenlose Start ist auf diesem Computer nicht verfügbar. Verbinden Sie Ihr eigenes Abo oder Ihren Schlüssel.",
+  "aiSetup.starter.notNow": "Der kostenlose Start ist gerade nicht verfügbar. Verbinden Sie Ihr eigenes Abo oder Ihren Schlüssel.",
   "aiSetup.starter.rateLimited": "Zu viele Personen in Ihrem Netzwerk haben gerade den kostenlosen Start versucht. Versuchen Sie es später erneut oder verbinden Sie Ihr eigenes Abo oder Ihren Schlüssel.",
   "aiSetup.starter.profile": "Start",
   "aiSetup.how.title": "Wie möchten Sie {agent} verbinden?",

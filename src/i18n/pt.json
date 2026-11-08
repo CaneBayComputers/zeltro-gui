@@ -1143,6 +1143,7 @@
   "aiSetup.starter.own": "Usar meu próprio plano ou chave",
   "aiSetup.starter.ownDesc": "Uma assinatura que você já tem, ou uma chave de API.",
   "aiSetup.starter.unavailable": "O início gratuito não está disponível neste computador, então conecte seu próprio plano ou chave.",
+  "aiSetup.starter.notNow": "O início gratuito não está disponível agora, então conecte seu próprio plano ou chave.",
   "aiSetup.starter.rateLimited": "Muitas pessoas da sua rede tentaram o início gratuito agora há pouco. Tente de novo mais tarde, ou conecte seu próprio plano ou chave.",
   "aiSetup.starter.profile": "Início",
   "aiSetup.how.title": "Como você quer conectar o {agent}?",
