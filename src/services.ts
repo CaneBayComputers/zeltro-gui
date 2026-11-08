@@ -29,9 +29,9 @@ export interface Services {
   /** Umami website id for the app. */
   usageSite: string;
   /**
-   * The free starter credit's API on the license server (claim, and the proxy
-   * it hands out). Empty: the "on us" screen isn't offered. Empty in
-   * production until the license server has it (Nov 2026).
+   * The free starter credit's API on the license server: the app POSTs
+   * {starterUrl}/claim, and the answer names the proxy's address for the AI's
+   * format. Empty: the "on us" screen isn't offered.
    */
   starterUrl: string;
 }
@@ -46,7 +46,9 @@ const PRODUCTION: Services = {
   errorsDsn: 'https://dcb5b430b231412ea62cfb37607ffc32@errors.zeltro.ai/1',
   usageUrl: 'https://stats.zeltro.ai',
   usageSite: '4fe14e02-aee7-48e4-8074-8ec99256ac90',
-  starterUrl: ''
+  // zeltro-license 892bd5f (Nov 2026). Its own switch decides whether a claim is
+  // granted; while it's off, claims answer 503 "disabled" and the app moves on.
+  starterUrl: 'https://license.zeltro.ai/api/v1/starter'
 };
 
 const ENV: Record<keyof Services, string> = {
