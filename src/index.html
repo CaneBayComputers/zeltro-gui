@@ -1131,16 +1131,19 @@
         <!-- First run, and whenever the terms change: agree or quit. Usage
              counts and error reports are part of the terms, not a setting. -->
         <div id="terms-modal" class="modal" data-testid="terms-modal">
-            <div class="modal-content" style="max-width: 600px;">
+            <div class="modal-content fixed-footer" style="max-width: 600px;">
                 <div class="modal-header">
-                    <h3 data-i18n="terms.title">Before you start</h3>
+                    <h3 id="terms-title" data-testid="terms-title" data-i18n="terms.title">Before you start</h3>
                 </div>
                 <div class="modal-body">
+                    <!-- Only when this install agreed to an earlier version. -->
+                    <p id="terms-whats-new" class="terms-whats-new" data-testid="terms-whats-new" style="display: none;"
+                       data-i18n="terms.whatsNew"></p>
                     <ul class="terms-points">
                         <li data-i18n="terms.personal">Zeltro is free for personal use.</li>
                         <li data-i18n="terms.commercial">Using it for a business, or for paid work, needs a lifetime commercial license: one per business, paid once.</li>
                         <li data-i18n="terms.telemetry">The app sends usage counts (which features are used) and error reports, with a random ID made for this install, so problems get found and fixed; our servers also record the IP address they come from. This is required and can't be switched off.</li>
-                        <li data-i18n="terms.never">Your code, prompts, files, project names and keys never go to Zeltro. Error reports have paths, usernames, computer names and tokens removed before they leave your computer.</li>
+                        <li data-i18n="terms.never">Your code, prompts, files, project names and keys never go to Zeltro. The one exception is the optional free starter credit: its AI runs through Zeltro's server, which passes your prompts on and doesn't keep them. Error reports have paths, usernames, computer names and tokens removed before they leave your computer.</li>
                     </ul>
                     <p class="settings-note">
                         <a href="#" data-testid="terms-read" onclick="event.preventDefault(); openUrl('https://zeltro.ai/terms')" data-i18n="terms.readTerms">Read the full terms</a>
@@ -1182,7 +1185,7 @@
              didn't know a "CLI" from a subscription from a key, so the screens
              never say CLI, and each step asks one thing. -->
         <div id="ai-setup-modal" class="modal" data-testid="ai-setup-modal">
-            <div class="modal-content ai-setup" style="max-width: 600px;">
+            <div class="modal-content ai-setup fixed-footer" style="max-width: 600px;">
                 <div class="modal-header">
                     <h3 id="ai-setup-title" data-testid="ai-setup-title"></h3>
                     <button class="modal-close" data-testid="ai-setup-close" onclick="closeAiSetup()">&times;</button>
@@ -1197,8 +1200,8 @@
                             onclick="aiSetupBack()" data-i18n="aiSetup.back">Back</button>
                     <button class="btn btn-secondary" id="ai-setup-skip" data-testid="ai-setup-skip"
                             onclick="closeAiSetup()" data-i18n="aiSetup.skip">Skip for now</button>
-                    <button class="btn btn-primary" id="ai-setup-save" data-testid="ai-setup-save"
-                            onclick="saveAiSetupKey()" data-i18n="aiSetup.save">Save</button>
+                    <button class="btn btn-primary" id="ai-setup-save" data-testid="ai-setup-continue"
+                            onclick="aiSetupContinue()" data-i18n="aiSetup.continue">Continue</button>
                 </div>
             </div>
         </div>

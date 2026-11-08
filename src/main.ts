@@ -5124,7 +5124,7 @@ function disposeExecutors(): void {
 // Nothing is sent before they are accepted.
 // ---------------------------------------------------------------------------
 
-const TERMS_VERSION = '2026-09-29';
+const TERMS_VERSION = '2026-11-07';
 const COMMERCIAL_URL = 'https://zeltro.ai/commercial';
 const TERMS_URL = 'https://zeltro.ai/terms';
 const PRIVACY_URL = 'https://zeltro.ai/privacy';
@@ -5170,9 +5170,15 @@ ipcMain.handle('set-local-cli-auto', async (_event: IpcMainInvokeEvent, on: bool
   return { on: on === true };
 });
 
-ipcMain.handle('terms-state', async () => ({
-  accepted: termsAccepted(), version: TERMS_VERSION, termsUrl: TERMS_URL, privacyUrl: PRIVACY_URL
-}));
+// `previous`: the version this install agreed to before, when the terms have
+// changed since. The screen then says they changed, and what changed.
+ipcMain.handle('terms-state', async () => {
+  const before = readUiSettings().termsAccepted;
+  return {
+    accepted: termsAccepted(), version: TERMS_VERSION, termsUrl: TERMS_URL, privacyUrl: PRIVACY_URL,
+    previous: before && before !== TERMS_VERSION ? before : ''
+  };
+});
 
 ipcMain.handle('terms-accept', async () => {
   writeUiSettings({ termsAccepted: TERMS_VERSION });

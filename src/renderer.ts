@@ -5629,10 +5629,12 @@ function setupName(agent: string): string {
 type AiSetupStep = 'pick' | 'starter' | 'how' | 'key' | 'subscription';
 let aiSetup: { firstRun: boolean; step: AiSetupStep; agent: string; provider: string; history: AiSetupStep[]; starter: boolean;
     /** The account the picked AI is already signed in to on this computer, if any. */
-    signedInAs: string } | null = null;
+    signedInAs: string;
+    /** What's selected on a choice screen: clicking a card selects, Continue goes on. */
+    choice: string } | null = null;
 
 async function openAiSetup(firstRun: boolean): Promise<void> {
-    aiSetup = { firstRun, step: 'pick', agent: '', provider: '', history: [], starter: false, signedInAs: '' };
+    aiSetup = { firstRun, step: 'pick', agent: '', provider: '', history: [], starter: false, signedInAs: '', choice: 'claude' };
     cliCaps = await ipcRenderer.invoke('get-cli-capabilities').catch(() => cliCaps);
     track('ai_setup_shown', { first_run: firstRun });
     renderAiSetup();
@@ -5643,13 +5645,57 @@ function aiSetupGo(step: AiSetupStep): void {
     if (!aiSetup) return;
     aiSetup.history.push(aiSetup.step);
     aiSetup.step = step;
+    aiSetup.choice = defaultAiChoice();
     renderAiSetup();
 }
 
 function aiSetupBack(): void {
     if (!aiSetup?.history.length) return;
     aiSetup.step = aiSetup.history.pop()!;
+    // Back on the AI list, the AI picked before stays selected.
+    aiSetup.choice = aiSetup.step === 'pick' ? aiSetup.agent || 'claude' : defaultAiChoice();
     renderAiSetup();
+}
+
+// What each choice screen starts with selected: the recommended answer.
+function defaultAiChoice(): string {
+    const s = aiSetup;
+    if (!s) return '';
+    if (s.step === 'starter') return 'yes';
+    if (s.step === 'how') return AI_AGENT_AUTH[s.agent]?.subscription ? 'subscription' : 'key';
+    return '';
+}
+
+function selectAiSetupChoice(choice: string): void {
+    if (!aiSetup) return;
+    aiSetup.choice = choice;
+    document.querySelectorAll<HTMLElement>('#ai-setup-step .ai-pick').forEach((el) => {
+        const on = el.dataset.choice === choice;
+        el.classList.toggle('selected', on);
+        el.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+    const go = document.getElementById('ai-setup-save') as HTMLButtonElement | null;
+    if (go) go.disabled = !choice;
+}
+
+// The footer's Continue (Save on the key screen, Done at the end).
+async function aiSetupContinue(): Promise<void> {
+    const s = aiSetup;
+    if (!s) return;
+    const c = s.choice;
+    if (s.step === 'pick') { if (c) await pickAiSetupAgent(c); return; }
+    if (s.step === 'starter') { if (c === 'yes') await chooseAiStarter(); else aiSetupGo('how'); return; }
+    if (s.step === 'how') { if (c === 'subscription') await chooseAiSubscription(); else aiSetupGo('key'); return; }
+    if (s.step === 'key') { await saveAiSetupKey(); return; }
+    finishAiSetup();
+}
+
+// A card: selected by a click, chosen by a double-click or Enter.
+function aiChoiceCard(choice: string, inner: string, extraClass = ''): string {
+    const on = aiSetup?.choice === choice;
+    return `<button type="button" role="radio" aria-checked="${on}" class="ai-pick${extraClass}${on ? ' selected' : ''}"
+                data-choice="${choice}" data-testid="ai-choice-${choice}"
+                onclick="selectAiSetupChoice('${choice}')" ondblclick="selectAiSetupChoice('${choice}'); aiSetupContinue()">${inner}</button>`;
 }
 
 function aiLogo(agent: string): string {
@@ -5668,7 +5714,11 @@ function renderAiSetup(): void {
     show('ai-setup-back', s.history.length > 0);
     show('ai-setup-skip', s.step === 'pick');
     set('ai-setup-skip', tr(s.firstRun ? 'aiSetup.skip' : 'common.cancel'));
-    show('ai-setup-save', s.step === 'key');
+    const go = document.getElementById('ai-setup-save') as HTMLButtonElement | null;
+    if (go) {
+        go.textContent = tr(s.step === 'key' ? 'aiSetup.save' : s.step === 'subscription' ? 'aiSetup.done' : 'aiSetup.continue');
+        go.disabled = (s.step === 'pick' || s.step === 'starter' || s.step === 'how') && !s.choice;
+    }
     const name = setupName(s.agent);
     if (!body) return;
 
@@ -5678,33 +5728,27 @@ function renderAiSetup(): void {
         // What this computer's Zeltro can run; Gemini CLI is retired.
         const offered = AI_PICK_CARDS.filter((c) =>
             (c.agent !== 'qwen' || cliCaps.qwen) && (c.agent !== 'opencode' || cliCaps.opencode) && (c.agent !== 'hermes' || cliCaps.hermes));
-        body.innerHTML = `<div class="ai-pick-list">${offered.map((c) => `
-            <button type="button" class="ai-pick${c.agent === 'claude' ? ' recommended' : ''}" data-testid="ai-pick-${c.agent}"
-                    onclick="pickAiSetupAgent('${c.agent}')">
+        if (!offered.some((c) => c.agent === s.choice)) s.choice = '';
+        body.innerHTML = `<div class="ai-pick-list" role="radiogroup">${offered.map((c) => aiChoiceCard(c.agent, `
                 ${aiLogo(c.agent)}
                 <span class="ai-pick-text">
                     <span class="ai-pick-name">${escapeHtml(setupName(c.agent))}${c.agent === 'claude'
                         ? ` <span class="ai-badge">${escapeHtml(tr('aiSetup.recommended'))}</span>` : ''}</span>
                     <span class="ai-pick-desc">${escapeHtml(tr(`aiSetup.desc.${c.agent}`))}</span>
-                </span>
-            </button>`).join('')}</div>`;
+                </span>`)).join('')}</div>`;
         return;
     }
 
     if (s.step === 'starter') {
         set('ai-setup-title', tr('aiSetup.starter.title'));
         set('ai-setup-intro', tr('aiSetup.starter.intro', { agent: name }));
-        body.innerHTML = `<div class="ai-pick-list">
-            <button type="button" class="ai-pick recommended" data-testid="ai-starter-yes" onclick="chooseAiStarter()">
-                <span class="ai-logo ai-logo-emoji">🎁</span>
+        body.innerHTML = `<div class="ai-pick-list" role="radiogroup">
+            ${aiChoiceCard('yes', `<span class="ai-logo ai-logo-emoji">🎁</span>
                 <span class="ai-pick-text"><span class="ai-pick-name">${escapeHtml(tr('aiSetup.starter.yes'))}</span>
-                <span class="ai-pick-desc">${escapeHtml(tr('aiSetup.starter.yesDesc'))}</span></span>
-            </button>
-            <button type="button" class="ai-pick" data-testid="ai-starter-own" onclick="aiSetupGo('how')">
-                <span class="ai-logo ai-logo-emoji">🔑</span>
+                <span class="ai-pick-desc">${escapeHtml(tr('aiSetup.starter.yesDesc'))}</span></span>`)}
+            ${aiChoiceCard('own', `<span class="ai-logo ai-logo-emoji">🔑</span>
                 <span class="ai-pick-text"><span class="ai-pick-name">${escapeHtml(tr('aiSetup.starter.own'))}</span>
-                <span class="ai-pick-desc">${escapeHtml(tr('aiSetup.starter.ownDesc'))}</span></span>
-            </button></div>`;
+                <span class="ai-pick-desc">${escapeHtml(tr('aiSetup.starter.ownDesc'))}</span></span>`)}</div>`;
         return;
     }
 
@@ -5712,28 +5756,23 @@ function renderAiSetup(): void {
         set('ai-setup-title', tr('aiSetup.how.title', { agent: name }));
         set('ai-setup-intro', '');
         const account = AI_AGENT_AUTH[s.agent]?.subscription || '';
-        body.innerHTML = `<div class="ai-pick-list">
-            ${account ? `<button type="button" class="ai-pick" data-testid="ai-how-subscription" onclick="chooseAiSubscription()">
-                <span class="ai-logo ai-logo-emoji">👤</span>
+        body.innerHTML = `<div class="ai-pick-list" role="radiogroup">
+            ${account ? aiChoiceCard('subscription', `<span class="ai-logo ai-logo-emoji">👤</span>
                 <span class="ai-pick-text"><span class="ai-pick-name">${escapeHtml(tr('aiSetup.how.subscription', { account }))}</span>
                 <span class="ai-pick-desc">${escapeHtml(s.signedInAs
                     ? tr('aiSetup.how.signedInAs', { account: s.signedInAs === '-' ? account : s.signedInAs })
-                    : tr('aiSetup.how.subscriptionDesc', { account }))}</span></span>
-            </button>` : ''}
-            <button type="button" class="ai-pick" data-testid="ai-how-key" onclick="aiSetupGo('key')">
-                <span class="ai-logo ai-logo-emoji">🔑</span>
+                    : tr('aiSetup.how.subscriptionDesc', { account }))}</span></span>`) : ''}
+            ${aiChoiceCard('key', `<span class="ai-logo ai-logo-emoji">🔑</span>
                 <span class="ai-pick-text"><span class="ai-pick-name">${escapeHtml(tr('aiSetup.how.key'))}</span>
                 <span class="ai-pick-desc">${escapeHtml(tr('aiSetup.how.keyDesc', {
-                    providers: (AI_AGENT_PROVIDERS[s.agent] || []).map((p) => AI_PROVIDERS[p]?.label).filter(Boolean).join(', ') }))}</span></span>
-            </button></div>`;
+                    providers: (AI_AGENT_PROVIDERS[s.agent] || []).map((p) => AI_PROVIDERS[p]?.label).filter(Boolean).join(', ') }))}</span></span>`)}</div>`;
         return;
     }
 
     if (s.step === 'subscription') {
         set('ai-setup-title', tr('aiSetup.sub.title', { agent: name }));
         set('ai-setup-intro', tr('aiSetup.sub.later', { agent: name, account: AI_AGENT_AUTH[s.agent]?.subscription || '' }));
-        body.innerHTML = `<div class="form-actions" style="justify-content:flex-start;border:0;padding:0">
-            <button class="btn btn-primary" data-testid="ai-setup-done" onclick="finishAiSetup()">${escapeHtml(tr('aiSetup.done'))}</button></div>`;
+        body.innerHTML = '';
         return;
     }
 
@@ -10104,6 +10143,8 @@ async function submitEditProject(): Promise<void> {
 (window as any).chooseAiSubscription = chooseAiSubscription;
 (window as any).chooseAiStarter = chooseAiStarter;
 (window as any).finishAiSetup = finishAiSetup;
+(window as any).selectAiSetupChoice = selectAiSetupChoice;
+(window as any).aiSetupContinue = aiSetupContinue;
 (window as any).revealApiBase = revealApiBase;
 (window as any).saveAiSettings = saveAiSettings;
 (window as any).showCreateWithAI = showCreateWithAI;
@@ -11170,6 +11211,14 @@ async function maybeAskTerms(): Promise<void> {
         afterTermsAccepted();
         return;
     }
+    // Agreed to an earlier version: the same screen, saying the terms changed
+    // and what changed, so an update can't quietly change what was agreed to.
+    const updated = !!state.previous;
+    const title = document.getElementById('terms-title');
+    if (title) title.textContent = tr(updated ? 'terms.updatedTitle' : 'terms.title');
+    const news = document.getElementById('terms-whats-new');
+    if (news) news.style.display = updated ? '' : 'none';
+    if (updated) track('terms_updated_shown', { from: state.previous, to: state.version });
     showModal('terms-modal');
 }
 

@@ -4443,7 +4443,10 @@ async function run() {
       check('Add opens the AI setup screens, starting with the AI, Claude first and recommended',
         await win.evaluate(() => {
           const first = document.querySelector('.ai-pick');
-          return first?.getAttribute('data-testid') === 'ai-pick-claude' && first.classList.contains('recommended')
+          // Clicking a card only selects it; Continue (always on screen) goes on.
+          return first?.getAttribute('data-testid') === 'ai-choice-claude' && first.classList.contains('selected')
+            && !!first.querySelector('.ai-badge') && /selectAiSetupChoice/.test(first.getAttribute('onclick') || '')
+            && !!document.querySelector('#ai-setup-modal .form-actions [data-testid="ai-setup-continue"]')
             && !/\bCLI\b/.test(document.getElementById('ai-setup-step')?.textContent || '');
         }));
       await win.evaluate(() => window.closeAiSetup());
@@ -4955,6 +4958,9 @@ async function run() {
         /const firstLaunch = !i18nState\.chosen;/.test(rendA)
         && /agent && !firstLaunch \? await ipcRenderer\.invoke\('agent-status'/.test(rendA)
         && /signedInAs[\s\S]{0,200}aiSetup\.how\.signedInAs/.test(rendA));
+      check('changed terms are shown again, saying they changed and what changed',
+        /const TERMS_VERSION = '2026-11-07'/.test(mainA) && /previous: before && before !== TERMS_VERSION/.test(mainA)
+        && /tr\(updated \? 'terms\.updatedTitle' : 'terms\.title'\)/.test(rendA));
       check('a used-up or spent free start is never offered again',
         /reason === 'used_up' \|\| reason === 'pool_exhausted'[^\n]*starterDone: true/.test(mainA));
     }

@@ -3754,3 +3754,19 @@ body { overflow: hidden; }
     margin-left: 0.4rem; padding: 0.05rem 0.45rem; border-radius: 999px; font-size: 0.72rem; font-weight: 600;
     background: var(--neon-cyan); color: #0b0620; vertical-align: middle;
 }
+
+/* "Our terms have changed": what changed, above the usual points. */
+.terms-whats-new {
+    margin: 0 0 0.8rem; padding: 0.6rem 0.8rem; border-left: 3px solid var(--neon-cyan);
+    background: var(--bg-secondary); border-radius: 6px;
+}
+
+/* Windows whose header and buttons stay put while only the middle scrolls:
+   the AI setup screens and the terms. */
+.modal-content.fixed-footer { display: flex; flex-direction: column; max-height: 90vh; overflow: hidden; }
+.fixed-footer .modal-header, .fixed-footer .form-actions { flex: 0 0 auto; }
+.fixed-footer .modal-body { flex: 1 1 auto; overflow-y: auto; min-height: 0; padding-bottom: 1rem; }
+.fixed-footer .form-actions { margin-top: 0; }
+.ai-setup #ai-setup-back { margin-right: auto; }
+.ai-pick.selected { border-color: var(--neon-cyan); box-shadow: 0 0 0 2px var(--neon-cyan) inset; background: rgba(0, 240, 255, 0.08); }
+.ai-pick:hover:not(.selected) { border-color: var(--border-color, var(--neon-purple)); }
