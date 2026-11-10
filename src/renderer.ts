@@ -11807,6 +11807,9 @@ function handleGuiEvent(src: { session?: TerminalSession | undefined; project: s
     // A finished turn has usually changed the app, so the preview shows it
     // without anyone pressing reload (Shawn, Oct 2026). On screen or not.
     if (event === 'turn-done' || event === 'build-done') refreshSessionPreview(src.session);
+    // What a person would see in the preview, checked once the page has
+    // reloaded; problems go to the agent (checkPreviewHealth).
+    if ((event === 'turn-done' || event === 'build-done') && src.session) void checkPreviewHealth(src.session);
     // On Zeltro's key, what's left is asked after each turn.
     if ((event === 'turn-done' || event === 'build-done') && src.session?.profileId && isStarterProfileId(src.session.profileId)) {
         void checkStarterBalance(src.session.profileId);
@@ -12193,6 +12196,70 @@ async function maybeShowLicenseNag(): Promise<void> {
 function closeLicenseNag(): void {
     document.getElementById('license-nag-modal')?.classList.remove('show');
     void afterLicenseStep();
+}
+
+// --- Checking the preview after the agent's turn ---------------------------------------
+//
+// Shawn, Nov 2026: a first project opened on Django's admin login, unstyled,
+// with no account. The agent had checked only that the site answered, and a
+// redirect to a login page answers. So once the agent ends a turn, Zeltro
+// looks at the preview as a person would: requests that failed (styles,
+// scripts, images), the page answering with an error, a login page, a blank
+// page, broken images. Anything found goes to the agent as a message in its
+// session, to fix before the person has to notice. The same findings are
+// never sent twice, and at most three times a session, so it can't loop.
+const previewNudges = new Map<string, { sent: number; last: string }>();
+
+async function checkPreviewHealth(session: TerminalSession): Promise<void> {
+    if (session.exited || previewUrlFor(session.hostId, session.project) === null) return;
+    const tab = tabFor(session.hostId, session.project);
+    const page = tab?.view.querySelector('webview') as any;
+    if (!tab || !page) return;
+    // The turn's own reload (refreshSessionPreview) first: wait for it to settle.
+    await new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => { if (done) return; done = true; page.removeEventListener('did-stop-loading', settle); resolve(); };
+        const settle = () => setTimeout(finish, 1500);
+        page.addEventListener('did-stop-loading', settle);
+        setTimeout(finish, 12000);
+    });
+    let health: any = null;
+    try { health = await ipcRenderer.invoke('preview-health', page.getWebContentsId()); } catch { return; }
+    if (!health?.page) return;
+    const problems = previewProblems(health);
+    const state = previewNudges.get(session.id) || { sent: 0, last: '' };
+    const signature = problems.join('\n');
+    if (!problems.length) { state.last = ''; previewNudges.set(session.id, state); return; }
+    if (signature === state.last || state.sent >= 3 || session.exited) return;
+    state.sent += 1;
+    state.last = signature;
+    previewNudges.set(session.id, state);
+    track('preview_check_nudge', { count: problems.length });
+    typeIntoSession(session, `Zeltro checked this project's preview after your last turn and found problems a person would see:\n${
+        problems.map((p) => `- ${p}`).join('\n')}\nPlease fix them, then check the preview again (zeltro gui screenshot).`);
+}
+
+function previewProblems(h: any): string[] {
+    const out: string[] = [];
+    const page = h.page || {};
+    const short = (u: string) => { try { const x = new URL(u); return x.pathname + x.search; } catch { return u; } };
+    if (h.mainStatus >= 500) out.push(`The page answers with an error (HTTP ${h.mainStatus}) at ${short(page.url || h.mainUrl)}.`);
+    else if (h.mainStatus >= 400) out.push(`The page isn't found (HTTP ${h.mainStatus}) at ${short(page.url || h.mainUrl)}.`);
+    const failed = (h.failed || []) as Array<{ url: string; status: number; type: string; error?: string }>;
+    if (failed.length) {
+        const list = failed.slice(0, 6).map((f) => `${f.status || f.error || 'failed'} ${short(f.url)}`).join(', ');
+        out.push(`${failed.length} of its files didn't load (${list}${failed.length > 6 ? ', …' : ''}), so the page can look broken or unstyled.`);
+    }
+    if (page.brokenImages?.length && !failed.some((f) => f.type === 'image')) {
+        out.push(`${page.brokenImages.length} image(s) don't show (${page.brokenImages.map(short).join(', ')}).`);
+    }
+    if (page.password && /log-?in|sign-?in|auth|admin/i.test(String(page.path || ''))) {
+        out.push(`It opens on a login page (${short(page.url)}). If this app shouldn't need an account, make it open without one; if it should, create the first account and tell me the login.`);
+    }
+    if (!h.mainStatus || h.mainStatus < 400) {
+        if ((page.textLength || 0) < 15 && !(page.media > 0)) out.push(`The page at ${short(page.url)} is blank.`);
+    }
+    return out;
 }
 
 // --- Zeltro's key used up -----------------------------------------------------------

@@ -5111,6 +5111,9 @@ async function run() {
         && /if \(m\.id === 'terms-modal' \|\| modalLocked\(m\)\) return;/.test(rendA)
         && /overlay\.style\.display !== 'none' && modalZ < 2001\) modalZ = 2001/.test(rendA));
       check('Home always has its Add Project button, projects or not', /grid\.innerHTML = homeAddProject\(\) \+ hostBanner/.test(rendA));
+      check('after the agent\'s turn, Zeltro checks the preview (failed files, error/login/blank page) and tells the agent, never the same findings twice',
+        /ipcMain\.handle\('preview-health'/.test(mainA) && /ses\.webRequest\.onCompleted\(/.test(mainA)
+        && /void checkPreviewHealth\(src\.session\)/.test(rendA) && /signature === state\.last \|\| state\.sent >= 3/.test(rendA));
       check('a used-up or spent free start is never offered again',
         /reason === 'used_up' \|\| reason === 'pool_exhausted'[^\n]*starterDone: true/.test(mainA));
     }

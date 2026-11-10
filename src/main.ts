@@ -2640,7 +2640,7 @@ app.on('web-contents-created', (_event, contents) => {
       return { action: 'deny' };
     });
     watchPreviewPosts(contents.session);
-    contents.once('destroyed', () => { previewPosted.delete(contents.id); previewLastGet.delete(contents.id); });
+    contents.once('destroyed', () => { previewPosted.delete(contents.id); previewLastGet.delete(contents.id); previewLoads.delete(contents.id); });
   }
 });
 
@@ -2655,11 +2655,40 @@ const previewPosted = new Set<number>();
 const previewLastGet = new Map<number, string>();
 const watchedSessions = new WeakSet<Electron.Session>();
 
+// What each preview's last page load got: how the page itself answered, and
+// every request of its own that failed (styles, scripts, images, fonts,
+// data), for the check after the agent's turn (preview-health). Reset when a
+// new page starts loading.
+interface PreviewLoad { mainUrl: string; mainStatus: number; failed: Array<{ url: string; status: number; type: string; error?: string }>; }
+const previewLoads = new Map<number, PreviewLoad>();
+
 function watchPreviewPosts(ses: Electron.Session): void {
   if (watchedSessions.has(ses)) return;
   watchedSessions.add(ses);
+  const loadOf = (id: number): PreviewLoad => {
+    let l = previewLoads.get(id);
+    if (!l) { l = { mainUrl: '', mainStatus: 0, failed: [] }; previewLoads.set(id, l); }
+    return l;
+  };
+  ses.webRequest.onCompleted({ urls: ['http://*/*', 'https://*/*'] }, (details) => {
+    if (!details.webContentsId) return;
+    const l = loadOf(details.webContentsId);
+    if (details.resourceType === 'mainFrame') { l.mainUrl = details.url; l.mainStatus = details.statusCode; return; }
+    if (details.statusCode >= 400 && l.failed.length < 40) {
+      l.failed.push({ url: details.url, status: details.statusCode, type: details.resourceType });
+    }
+  });
+  ses.webRequest.onErrorOccurred({ urls: ['http://*/*', 'https://*/*'] }, (details) => {
+    if (!details.webContentsId || details.resourceType === 'mainFrame') return;
+    // Cut short by a navigation or blocked on purpose: not the app's fault.
+    if (/ERR_ABORTED|ERR_BLOCKED/.test(details.error)) return;
+    const l = loadOf(details.webContentsId);
+    if (l.failed.length < 40) l.failed.push({ url: details.url, status: 0, type: details.resourceType, error: details.error });
+  });
   ses.webRequest.onSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details) => {
     if (details.resourceType !== 'mainFrame' || !details.webContentsId) return;
+    // A new page: what the last one got no longer counts.
+    previewLoads.set(details.webContentsId, { mainUrl: details.url, mainStatus: 0, failed: [] });
     if (details.method === 'POST') {
       previewPosted.add(details.webContentsId);
     } else {
@@ -2674,6 +2703,29 @@ ipcMain.handle('preview-reload', async (event: IpcMainInvokeEvent, contentsId: n
   if (!guest) return;
   if (previewPosted.has(guest.id)) await guest.loadURL(previewLastGet.get(guest.id) || guest.getURL()).catch(() => null);
   else guest.reload();
+});
+
+// The check after the agent's turn (renderer.ts, checkPreviewHealth): what
+// the page's load got, and what's on it, read in a world of its own so the
+// page can't answer for itself.
+ipcMain.handle('preview-health', async (event: IpcMainInvokeEvent, contentsId: number) => {
+  const guest = previewGuest(event, contentsId);
+  if (!guest) return null;
+  const load = previewLoads.get(guest.id) || { mainUrl: guest.getURL(), mainStatus: 0, failed: [] };
+  const page = await guest.executeJavaScriptInIsolatedWorld(PICKER_WORLD + 1, [{ code: `(() => {
+    const b = document.body;
+    const text = b ? (b.innerText || '').replace(/\\s+/g, ' ').trim() : '';
+    const imgs = [...document.images];
+    return {
+      url: location.href, path: location.pathname, title: document.title,
+      textLength: text.length, text: text.slice(0, 160),
+      password: !!document.querySelector('input[type=password]'),
+      brokenImages: imgs.filter((i) => i.complete && i.naturalWidth === 0 && i.getAttribute('src')).map((i) => i.currentSrc || i.src).slice(0, 5),
+      media: imgs.length + document.querySelectorAll('canvas, svg, video').length,
+      unstyled: document.styleSheets.length === 0 && !document.querySelector('[style]')
+    };
+  })()` }]).catch(() => null);
+  return { ...load, page };
 });
 
 // "Chat about element" in the app preview (element-picker.ts). The script runs in a
