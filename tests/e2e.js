@@ -418,8 +418,8 @@ async function run() {
           if (!card) { bad.push(`${name}: no card`); continue; }
           if (!/Open|Show/.test(card.querySelector('.card-open')?.textContent || '')) bad.push(`${name}: the card doesn't offer Open`);
           if (card.querySelector('.project-actions')) bad.push(`${name}: the card has controls`);
-          const p = window.projects.find((x) => x.name === name);
-          window.selectProject(window.keyOf(p));
+          const p = projects.find((x) => x.name === name);
+          selectProject(keyOf(p));
           const dock = document.querySelector(`[data-testid="dock-${CSS.escape(name)}"]`);
           // Icon buttons: the name is the aria-label, up to any " — " explanation.
           const buttons = [...(dock?.querySelectorAll('.dock-controls button') || [])]
@@ -430,7 +430,7 @@ async function run() {
           if (withUrl.includes(name) && !dock?.querySelector('.url-link')) {
             bad.push(`${name}: CLI reports a URL but its tab shows none`);
           }
-          window.closeProjectTab(window.keyOf(p));
+          closeProjectTab(keyOf(p));
         }
         return bad;
       }, { names: running.map((p) => p.name), withUrl });
