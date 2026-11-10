@@ -829,6 +829,8 @@ interface AiProfileStore {
   profiles: StoredAiProfile[];
   /** "host:project" -> the profile that project's AI uses. Unset: the default. */
   projects: Record<string, string>;
+  /** "host:project" -> false when its AI asks before each step. Unset: it doesn't (Shawn, Nov 2026). */
+  unattended?: Record<string, boolean>;
 }
 
 function aiProfilesPath(): string {
@@ -852,7 +854,12 @@ function readAiProfiles(): AiProfileStore {
     for (const [key, id] of Object.entries(raw.projects && typeof raw.projects === 'object' ? raw.projects : {})) {
       if (typeof id === 'string' && profiles.some((p) => p.id === id)) projects[key] = id;
     }
-    return { defaultId, profiles, projects };
+    // Only "off" is stored; on is the default.
+    const unattended: Record<string, boolean> = {};
+    for (const [key, on] of Object.entries(raw.unattended && typeof raw.unattended === 'object' ? raw.unattended : {})) {
+      if (on === false) unattended[key] = false;
+    }
+    return { defaultId, profiles, projects, unattended };
   } catch {
     return { defaultId: '', profiles: [], projects: {} };
   }
@@ -868,8 +875,22 @@ ipcMain.handle('get-ai-profiles', async () => {
     defaultId: store.defaultId,
     // hasKey, never the key.
     profiles: store.profiles.map(({ apiKey, ...rest }) => ({ ...rest, hasKey: !!apiKey })),
-    projects: store.projects
+    projects: store.projects,
+    unattended: store.unattended || {}
   };
+});
+
+// Whether a project's AI works without asking before each step: per
+// project, on unless turned off (Shawn, Nov 2026). Passed to each session as
+// ZELTRO_AI_UNATTENDED (zeltro-cli afe9ca1), which wins over the agent's own
+// global setting for that run.
+ipcMain.handle('set-project-unattended', async (_event: IpcMainInvokeEvent, hostId: string, project: string, on: boolean) => {
+  const store = readAiProfiles();
+  const key = `${hostId}:${project}`;
+  store.unattended = store.unattended || {};
+  if (on) delete store.unattended[key]; else store.unattended[key] = false;
+  writeAiProfiles(store);
+  return { ok: true };
 });
 
 // Which profile a project's AI runs as. '' clears it, back to the default.
@@ -3575,7 +3596,8 @@ ipcMain.handle('pty-start-on', async (
   args: string[] = [],
   profileId: string = '',
   cols: number = 100,
-  rows: number = 28
+  rows: number = 28,
+  unattended: boolean | null = null
 ): Promise<{ ok: boolean; error?: string }> => {
   // Sized from what the workspace measured, clamped so a bad measurement can
   // never ask a pty for zero or ten thousand columns.
@@ -3595,6 +3617,8 @@ ipcMain.handle('pty-start-on', async (
   // or report a turn, and said "not a session the Zeltro app started".
   if (!hostGuiActions.has(hostId)) await aiCapsOf(hostId).catch(() => null);
   if (hostGuiActions.get(hostId)) launch.env.ZELTRO_GUI_SESSION = sessionId;
+  // The project's "works without asking", for this run (an older CLI ignores it).
+  if (unattended !== null) launch.env.ZELTRO_AI_UNATTENDED = unattended ? '1' : '0';
 
   if (hostId === 'local') {
     const started = startLocalPty(event, sessionId, cwd, command, args, launch.env, c, r);

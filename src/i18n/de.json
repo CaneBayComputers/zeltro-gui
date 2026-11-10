@@ -683,10 +683,6 @@
   "panel.ssh.authentication": "Authentifizierung",
   "panel.ssh.browse": "Durchsuchen...",
   "panel.ssh.chooseProfile": "-- Profil wählen --",
-  "panel.autonomy.help": "Gilt für jeden KI-Agenten auf diesem Host ({agents}). Später installierte Agenten erhalten es ebenfalls.",
-  "panel.autonomy.noAgents": "Auf diesem Host sind noch keine KI-Agenten installiert.",
-  "panel.autonomy.some": "Nur für einige Agenten an: {agents}. Aktiviere es, um es für alle einzuschalten.",
-  "panel.autonomy.failed": "Konnte es nicht für jeden Agenten ändern: {error}",
   "panel.ssh.noProfilesHint": "Noch keine Anmeldeprofile: Ein Profil ist der Benutzername und der Schlüssel oder das Passwort, mit dem Zeltro sich verbindet.",
   "panel.ssh.addProfileNow": "Anmeldeprofil hinzufügen",
   "panel.ssh.configured": "{name} konfiguriert.",
@@ -1194,5 +1190,9 @@
   "starterOut.kept": "Ihre Projekte sind alle noch da, genau wie Sie sie verlassen haben.",
   "starterOut.connect": "Meine KI verbinden",
   "starterOut.later": "Später",
-  "panel.session.clearMessage": "Nachricht löschen"
+  "panel.session.clearMessage": "Nachricht löschen",
+  "panel.dock.unattended": "Arbeitet ohne Nachfragen",
+  "panel.dock.unattendedHelp": "Die KI ändert Dateien und führt Befehle in diesem Projekt aus, ohne vorher zu fragen. Schalten Sie es aus, um jeden Schritt im Terminal zu bestätigen.",
+  "panel.dock.unattendedNext": "Gilt ab dem nächsten Start der KI in diesem Projekt.",
+  "panel.dock.unattendedNoAsk": "{agent} lässt sich von Zeltro aus nicht zum Nachfragen bringen: Seine eigene Einstellung entscheidet."
 }

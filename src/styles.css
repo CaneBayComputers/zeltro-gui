@@ -4092,3 +4092,7 @@ body.popout-body { margin: 0; height: 100vh; overflow: hidden; display: flex; fl
 .compose-clear.shown { display: inline-flex; }
 .compose-clear:hover { color: var(--neon-pink); border-color: var(--neon-pink); }
 .compose-clear .icon { width: 13px; height: 13px; }
+
+/* The project's "works without asking" switch, in its panel. */
+.dock-toggle { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.82rem; color: var(--text-secondary); cursor: pointer; }
+.dock-toggle input { accent-color: var(--neon-cyan); }

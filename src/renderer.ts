@@ -1088,8 +1088,19 @@ function renderDockHead(tab: ProjectTab): void {
         <span class="dock-emoji">${projectEmoji(parsed)}</span>
         <span class="dock-name" title="${escapeHtml(project.display_name || project.name)}">${escapeHtml(project.display_name || project.name)}</span>
         <span class="dock-state">${state.label}</span>`;
+    const pkey = keyOf(parsed);
+    const unattended = projectUnattended(tab.hostId, tab.project);
+    const agent = aiProfiles.find((p) => p.id === projectProfileId(tab.hostId, tab.project))?.agent || '';
+    // Antigravity and Hermes have no "ask this time" switch: off, their own setting decides.
+    const noAsk = !unattended && (agent === 'agy' || agent === 'hermes');
     controls.innerHTML = `
         <div class="project-actions">${projectActions(parsed)}</div>
+        ${isDisabled(parsed) ? '' : `<label class="dock-toggle" title="${escapeHtml(tr('panel.dock.unattendedHelp'))}">
+            <input type="checkbox" data-testid="unattended-${escapeHtml(project.name)}" ${unattended ? 'checked' : ''}
+                   onchange="setProjectUnattended('${escapeHtml(pkey)}', this.checked)">
+            <span>${tr('panel.dock.unattended')}</span>
+        </label>`}
+        ${noAsk ? `<p class="dock-description">${escapeHtml(tr('panel.dock.unattendedNoAsk', { agent: AI_AGENT_NAMES[agent] || agent }))}</p>` : ''}
         <div class="project-urls">${projectUrls(parsed)}</div>
         ${project.description ? `<p class="dock-description">${escapeHtml(project.description)}</p>` : ''}
         <div class="row-notice-host" data-notice-host="${escapeHtml(project.name)}"></div>`;
@@ -5011,83 +5022,11 @@ async function loadWslStatus(): Promise<WslStatus> {
     return wslStatus!;
 }
 
-// --- Autonomy per host: "let AI agents act without asking" -------------------
-
-const hostAutonomy = new Map<string, { supported: boolean; on: boolean; agents: Array<{ agent: string; unattended: string; error: string }> }>();
-
-// The placeholder a host card carries; filled by loadHostAutonomy.
-function autonomyBlock(hostId: string): string {
-    return `<div class="form-group danger-group host-autonomy" data-autonomy-host="${escapeHtml(hostId)}"
-                 data-testid="autonomy-${escapeHtml(hostId)}" style="display: none;"></div>`;
-}
-
-async function loadHostAutonomy(hostId: string): Promise<void> {
-    const state = await ipcRenderer.invoke('host-autonomy', hostId).catch(() => null);
-    if (!state?.reachable) { hostAutonomy.delete(hostId); renderHostAutonomy(hostId); return; }
-    const agents = state.agents || [];
-    hostAutonomy.set(hostId, {
-        supported: state.supported,
-        // On only when every installed agent says so: this is the setting where
-        // guessing in the permissive direction is the mistake that matters.
-        on: agents.length > 0 && agents.every((a: any) => a.unattended === 'true'),
-        agents
-    });
-    renderHostAutonomy(hostId);
-}
-
-function renderHostAutonomy(hostId: string): void {
-    const state = hostAutonomy.get(hostId);
-    document.querySelectorAll<HTMLElement>(`[data-autonomy-host="${CSS.escape(hostId)}"]`).forEach((el) => {
-        if (!state?.supported) { el.style.display = 'none'; return; }
-        el.style.display = '';
-        const names = state.agents.map((a) => AI_AGENT_NAMES[a.agent] || a.agent).join(', ');
-        const some = state.agents.filter((a) => a.unattended === 'true');
-        const help = !state.agents.length ? tr('panel.autonomy.noAgents')
-            : !state.on && some.length ? tr('panel.autonomy.some', { agents: some.map((a) => AI_AGENT_NAMES[a.agent] || a.agent).join(', ') })
-            : tr('panel.autonomy.help', { agents: names });
-        el.innerHTML = `
-            <label>
-                <input type="checkbox" data-testid="autonomy-toggle-${escapeHtml(hostId)}" ${state.on ? 'checked' : ''}
-                       ${state.agents.length ? '' : 'disabled'}
-                       onchange="setHostAutonomy('${escapeHtml(hostId)}', this.checked)">
-                <span>${tr('page.settings.ai.unattended')}</span>
-            </label>
-            <span class="form-help">${escapeHtml(help)}</span>
-            ${state.on ? `<div class="agent-warning">${tr('page.settings.ai.unattendedWarning')}</div>` : ''}`;
-    });
-}
-
-async function setHostAutonomy(hostId: string, on: boolean): Promise<void> {
-    if (on && !confirm(tr('panel.aiEditor.unattendedConfirm'))) { renderHostAutonomy(hostId); return; }
-    const state = await ipcRenderer.invoke('host-autonomy', hostId, on).catch(() => null);
-    const failed = (state?.agents || []).filter((a: any) => a.error);
-    if (failed.length) showError(tr('panel.autonomy.failed', { error: failed.map((a: any) => `${AI_AGENT_NAMES[a.agent] || a.agent}: ${a.error}`).join('; ') }));
-    await loadHostAutonomy(hostId);
-}
-
-// A newly installed agent on a host whose agents all act without asking gets
-// the same setting, so the switch keeps meaning "every agent here".
-async function extendAutonomyTo(hostId: string, agent: string): Promise<void> {
-    const state = await ipcRenderer.invoke('host-autonomy', hostId).catch(() => null);
-    const others = (state?.agents || []).filter((a: any) => a.agent !== agent);
-    if (state?.supported && others.length && others.every((a: any) => a.unattended === 'true')) {
-        await ipcRenderer.invoke('agent-autonomy', hostId, agent, true).catch(() => null);
-    }
-    hostAutonomy.delete(hostId);
-}
-
-// Linux and macOS: this computer is a host too, and its switches live here.
+// This computer's card in Remotes held only its autonomy switch, which is
+// per project now (the project's panel), so there's no card.
 function renderLocalHostCard(): void {
     const el = document.getElementById('local-host-card');
-    if (!el) return;
-    const local = dashboardHosts.some((h) => h.id === 'local');
-    el.style.display = local ? '' : 'none';
-    el.innerHTML = local ? `
-        <div class="ssh-profile" data-testid="local-host-card">
-            <h4>${tr('common.thisComputer')}</h4>
-            ${autonomyBlock('local')}
-        </div>` : '';
-    if (local) void loadHostAutonomy('local');
+    if (el) { el.style.display = 'none'; el.innerHTML = ''; }
 }
 
 async function renderWslCard(): Promise<void> {
@@ -5102,7 +5041,6 @@ async function renderWslCard(): Promise<void> {
     if (s.host) {
         body = `<p class="ssh-status ok" data-testid="wsl-ready">${tr('wsl.card.ready', {
             distro: escapeHtml(s.host.distro), user: escapeHtml(s.host.user) })}</p>`;
-        body += autonomyBlock(WSL_HOST);
         actions = `<button class="btn btn-danger btn-small" data-testid="wsl-forget"
                            onclick="forgetWsl()">${tr('wsl.card.forget')}</button>`;
     } else if (s.pendingReboot && !s.rebooted) {
@@ -5121,7 +5059,6 @@ async function renderWslCard(): Promise<void> {
             ${body}
             <div class="ssh-actions">${actions}</div>
         </div>`;
-    if (s.host) void loadHostAutonomy(WSL_HOST);
 }
 
 function wslStepIcon(status: string): string {
@@ -5510,7 +5447,6 @@ function renderSshProfiles(): void {
                        oninput="updateSshProfile(${i}, 'zeltroPath', this.value)"
                        placeholder="${tr('panel.ssh.zeltroPathPlaceholder')}">
             </div>
-            ${p.host ? autonomyBlock(p.id) : ''}
             <div class="ssh-actions">
                 <button class="btn btn-secondary btn-small" data-testid="ssh-test-${i}"
                         onclick="testSshProfile(${i})">${tr('panel.ssh.testConnection')}</button>
@@ -5530,8 +5466,6 @@ function renderSshProfiles(): void {
                  style="${sshInstallLogs[p.id] ? '' : 'display: none;'}">${escapeHtml(sshInstallLogs[p.id] || '')}</pre>
         </div>`;
     }).join('');
-    // A redraw on every edit: put the autonomy switches back from what is loaded.
-    for (const p of sshProfiles) renderHostAutonomy(p.id);
 }
 
 function addSshProfile(): void {
@@ -5692,7 +5626,6 @@ async function showSettings(tab: 'general' | 'appearance' | 'services' | 'hosts'
     renderSshProfiles();
     await renderWslCard();
     renderLocalHostCard();
-    for (const p of sshProfiles) if (p.host) void loadHostAutonomy(p.id);
 
     // Reflect the stored preference rather than the markup's default.
     const autoBox = document.getElementById('auto-update-check') as HTMLInputElement | null;
@@ -8785,7 +8718,7 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
 
     const started = await ipcRenderer.invoke('pty-start-on', hostId,
         id, options.cwd, options.command, options.args, options.profileId || '',
-        term.cols, term.rows);
+        term.cols, term.rows, projectUnattended(hostId, project));
     if (started.ok) {
         const profile = aiProfiles.find((p) => p.id === options.profileId);
         track('ai_session_opened', {
@@ -8846,12 +8779,31 @@ let aiProfiles: AiProfile[] = [];
 let defaultAiProfileId = '';
 /** "host:project" -> profile id, for projects not on the default. */
 let projectProfiles: Record<string, string> = {};
+/** "host:project" -> false for a project whose AI asks before each step. */
+let projectUnattendedOff: Record<string, boolean> = {};
 
 async function loadAiProfiles(): Promise<void> {
     const store = await ipcRenderer.invoke('get-ai-profiles');
     aiProfiles = store?.profiles || [];
     defaultAiProfileId = aiProfiles.some((p) => p.id === store?.defaultId) ? store.defaultId : (aiProfiles[0]?.id || '');
     projectProfiles = store?.projects || {};
+    projectUnattendedOff = store?.unattended || {};
+}
+
+/** Whether a project's AI works without asking before each step (on unless turned off). */
+function projectUnattended(hostId: string, project: string): boolean {
+    return projectUnattendedOff[`${hostId}:${project}`] !== false;
+}
+
+async function setProjectUnattended(key: string, on: boolean): Promise<void> {
+    const { hostId, name } = splitProjectKey(key);
+    await ipcRenderer.invoke('set-project-unattended', hostId, name, on);
+    if (on) delete projectUnattendedOff[key]; else projectUnattendedOff[key] = false;
+    track('project_unattended', { result: on ? 'on' : 'off' });
+    const live = sessionForProject(hostId, name);
+    if (live && !live.exited) showNotification(tr('panel.dock.unattendedNext'), 'info', 5000);
+    const tab = projectTabs.get(key);
+    if (tab) renderDockHead(tab);
 }
 
 /** The profile a project's AI runs as: its own, else the default, else '' (no AI). */
@@ -9171,7 +9123,6 @@ async function runAgentInstall(hostId: string, agent: string): Promise<void> {
         || (await ipcRenderer.invoke('agent-status', hostId, agent).catch(() => ({})))?.installed === true;
     if (agentReady?.mode !== 'install') return;
     if (installed) {
-        await extendAutonomyTo(hostId, agent);
         showSuccess(tr('flow.agentReady.installed', { agent: agentName(agent), host: hostLabelOf(hostId) }));
         finishAgentReady(true);
         return;
@@ -10921,7 +10872,6 @@ async function submitEditProject(): Promise<void> {
 (window as any).chooseProfile = chooseProfile;
 (window as any).confirmProfileChoice = confirmProfileChoice;
 (window as any).cancelAgentReady = cancelAgentReady;
-(window as any).setHostAutonomy = setHostAutonomy;
 (window as any).retryAgentReady = retryAgentReady;
 (window as any).submitAgentSignInCode = submitAgentSignInCode;
 (window as any).openAgentSignInPage = openAgentSignInPage;

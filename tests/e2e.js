@@ -5114,6 +5114,9 @@ async function run() {
       check('after the agent\'s turn, Zeltro checks the preview (failed files, error/login/blank page) and tells the agent, never the same findings twice',
         /ipcMain\.handle\('preview-health'/.test(mainA) && /ses\.webRequest\.onCompleted\(/.test(mainA)
         && /void checkPreviewHealth\(src\.session\)/.test(rendA) && /signature === state\.last \|\| state\.sent >= 3/.test(rendA));
+      check('"works without asking" is per project, on by default, passed to each session; no per-host switches',
+        /ipcMain\.handle\('set-project-unattended'/.test(mainA) && /launch\.env\.ZELTRO_AI_UNATTENDED = unattended \? '1' : '0'/.test(mainA)
+        && /term\.cols, term\.rows, projectUnattended\(hostId, project\)\)/.test(rendA) && !/autonomyBlock\(/.test(rendA));
       check('a used-up or spent free start is never offered again',
         /reason === 'used_up' \|\| reason === 'pool_exhausted'[^\n]*starterDone: true/.test(mainA));
     }

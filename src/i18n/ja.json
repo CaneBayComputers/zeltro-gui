@@ -668,10 +668,6 @@
   "panel.ssh.authentication": "認証",
   "panel.ssh.browse": "参照...",
   "panel.ssh.chooseProfile": "-- プロファイルを選択 --",
-  "panel.autonomy.help": "このホストにインストールされたすべての AI エージェント（{agents}）に適用されます。後でインストールしたエージェントにも適用されます。",
-  "panel.autonomy.noAgents": "このホストにはまだ AI エージェントがインストールされていません。",
-  "panel.autonomy.some": "一部のエージェントのみオン：{agents}。チェックするとすべてオンになります。",
-  "panel.autonomy.failed": "すべてのエージェントで変更できませんでした：{error}",
   "panel.ssh.noProfilesHint": "ログインプロファイルはまだありません。プロファイルは Zeltro が接続に使うユーザー名とキーまたはパスワードです。",
   "panel.ssh.addProfileNow": "ログインプロファイルを追加",
   "panel.ssh.configured": "{name} を設定しました。",
@@ -1178,5 +1174,9 @@
   "starterOut.kept": "プロジェクトはすべてそのまま残っています。",
   "starterOut.connect": "自分の AI を接続",
   "starterOut.later": "あとで",
-  "panel.session.clearMessage": "メッセージを消去"
+  "panel.session.clearMessage": "メッセージを消去",
+  "panel.dock.unattended": "確認なしで作業",
+  "panel.dock.unattendedHelp": "このプロジェクトでは、AI が確認せずに変更やコマンドを実行します。オフにすると、ターミナルで各ステップを承認します。",
+  "panel.dock.unattendedNext": "このプロジェクトで次に AI を起動したときから適用されます。",
+  "panel.dock.unattendedNoAsk": "{agent} は Zeltro から各ステップの確認を求めるようにできません。自身の設定に従います。"
 }

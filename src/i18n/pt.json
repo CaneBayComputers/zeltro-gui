@@ -698,10 +698,6 @@
   "panel.ssh.authentication": "Autenticação",
   "panel.ssh.browse": "Procurar...",
   "panel.ssh.chooseProfile": "-- escolha um perfil --",
-  "panel.autonomy.help": "Vale para todos os agentes de IA instalados neste host ({agents}). Os instalados depois também recebem.",
-  "panel.autonomy.noAgents": "Ainda não há agentes de IA instalados neste host.",
-  "panel.autonomy.some": "Ativado só para alguns agentes: {agents}. Marque para ativar em todos.",
-  "panel.autonomy.failed": "Não foi possível alterar para todos os agentes: {error}",
   "panel.ssh.noProfilesHint": "Ainda não há perfis de acesso: um perfil é o usuário e a chave ou senha com que o Zeltro se conecta.",
   "panel.ssh.addProfileNow": "Adicionar um perfil de acesso",
   "panel.ssh.configured": "{name} configurado.",
@@ -1210,5 +1206,9 @@
   "starterOut.kept": "Seus projetos continuam aqui, do jeito que você deixou.",
   "starterOut.connect": "Conectar minha IA",
   "starterOut.later": "Depois",
-  "panel.session.clearMessage": "Limpar a mensagem"
+  "panel.session.clearMessage": "Limpar a mensagem",
+  "panel.dock.unattended": "Trabalha sem perguntar",
+  "panel.dock.unattendedHelp": "A IA faz mudanças e roda comandos neste projeto sem parar para perguntar. Desligue para aprovar cada passo no terminal dela.",
+  "panel.dock.unattendedNext": "Vale a partir da próxima vez que a IA iniciar neste projeto.",
+  "panel.dock.unattendedNoAsk": "O {agent} não pode ser configurado pelo Zeltro para perguntar antes de cada passo: a configuração dele decide."
 }

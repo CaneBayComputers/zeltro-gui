@@ -668,10 +668,6 @@
   "panel.ssh.authentication": "身份验证",
   "panel.ssh.browse": "浏览……",
   "panel.ssh.chooseProfile": "-- 选择配置 --",
-  "panel.autonomy.help": "适用于此主机上安装的所有 AI 代理（{agents}）。之后安装的代理也会应用。",
-  "panel.autonomy.noAgents": "此主机上还没有安装 AI 代理。",
-  "panel.autonomy.some": "仅部分代理已开启：{agents}。勾选即可为所有代理开启。",
-  "panel.autonomy.failed": "无法为所有代理更改：{error}",
   "panel.ssh.noProfilesHint": "还没有登录配置：配置是 Zeltro 连接时使用的用户名以及密钥或密码。",
   "panel.ssh.addProfileNow": "添加登录配置",
   "panel.ssh.configured": "{name} 已配置。",
@@ -1178,5 +1174,9 @@
   "starterOut.kept": "你的项目都还在，和你离开时一样。",
   "starterOut.connect": "连接我的 AI",
   "starterOut.later": "以后再说",
-  "panel.session.clearMessage": "清空消息"
+  "panel.session.clearMessage": "清空消息",
+  "panel.dock.unattended": "无需确认即可工作",
+  "panel.dock.unattendedHelp": "AI 在这个项目中修改文件、运行命令前不会停下来询问。关闭后，需要在终端中批准每一步。",
+  "panel.dock.unattendedNext": "下次在这个项目中启动 AI 时生效。",
+  "panel.dock.unattendedNoAsk": "{agent} 无法由 Zeltro 设置为每一步先询问：由它自己的设置决定。"
 }
