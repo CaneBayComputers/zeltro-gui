@@ -407,6 +407,8 @@ async function run() {
       // URL for every running project asserted something the CLI does not
       // promise, and failed on three projects whose host entries are broken.
       const withUrl = running.filter((p) => p.local_url).map((p) => p.name);
+      // Home's card only opens it (Nov 2026); the controls are in its tab's
+      // dock. Selecting shows the tab without starting anything.
       const wrong = await win.evaluate(({ names, withUrl }) => {
         const bad = [];
         for (const name of names) {
@@ -414,15 +416,21 @@ async function run() {
             .find((c) => c.querySelector('h3')?.textContent?.trim() === name
                       || c.innerText.includes(name));
           if (!card) { bad.push(`${name}: no card`); continue; }
+          if (!/Open|Show/.test(card.querySelector('.card-open')?.textContent || '')) bad.push(`${name}: the card doesn't offer Open`);
+          if (card.querySelector('.project-actions')) bad.push(`${name}: the card has controls`);
+          const p = window.projects.find((x) => x.name === name);
+          window.selectProject(window.keyOf(p));
+          const dock = document.querySelector(`[data-testid="dock-${CSS.escape(name)}"]`);
           // Icon buttons: the name is the aria-label, up to any " — " explanation.
-          const buttons = [...card.querySelectorAll('button')]
+          const buttons = [...(dock?.querySelectorAll('.dock-controls button') || [])]
             .map((b) => (b.getAttribute('aria-label') || b.textContent).split(' — ')[0].trim());
           if (!buttons.includes('Stop')) bad.push(`${name}: offers "${buttons[0]}" not "Stop"`);
           if (!buttons.some((b) => /Modify with AI/.test(b))) bad.push(`${name}: no "Modify with AI"`);
           if (!buttons.includes('Trash')) bad.push(`${name}: destructive button is not labelled "Trash"`);
-          if (withUrl.includes(name) && !card.querySelector('.url-link')) {
-            bad.push(`${name}: CLI reports a URL but the tile shows none`);
+          if (withUrl.includes(name) && !dock?.querySelector('.url-link')) {
+            bad.push(`${name}: CLI reports a URL but its tab shows none`);
           }
+          window.closeProjectTab(window.keyOf(p));
         }
         return bad;
       }, { names: running.map((p) => p.name), withUrl });
@@ -870,7 +878,7 @@ async function run() {
       const out = {
         scopedToCard: Boolean(cr && br && br.width <= cr.width + 1 && br.height <= cr.height + 1),
         fullScreen: getComputedStyle(document.getElementById('loading-overlay')).display,
-        ownButtonsOff: [...card.querySelectorAll('.project-actions button')].every((b) => b.disabled),
+        ownButtonsOff: [...card.querySelectorAll('.card-foot button')].every((b) => b.disabled),
         othersUsable: [...document.querySelectorAll('.project-card[data-project]')]
           .filter((c) => c.dataset.project !== p)
           .every((c) => ![...c.querySelectorAll('button')].every((b) => b.disabled)),
@@ -2135,12 +2143,17 @@ async function run() {
           ] }), 'local', true);
           renderProjects();
           const row = (n) => document.querySelector(`[data-testid="project-row-${n}"]`);
-          const ids = (n) => [...(row(n)?.querySelectorAll('[data-testid]') || [])].map((e) => e.dataset.testid);
+          // The controls are in the project's tab (Nov 2026).
+          const tabOf = (n) => { selectProject(projectKey('local', n)); return document.querySelector(`[data-testid="dock-${n}"]`); };
+          const ids = (n) => { const d = tabOf(n); const out = [...(d?.querySelectorAll('[data-testid]') || []), ...(row(n)?.querySelectorAll('[data-testid]') || [])]
+            .map((e) => e.dataset.testid); closeProjectTab(projectKey('local', n)); return out; };
           out.created = ids('photo-renamer');
           out.added = ids('old-scripts');
           out.missing = ids('gone-folder');
-          out.pathText = row('photo-renamer')?.querySelector('.folder-path')?.textContent || '';
-          out.missingText = row('gone-folder')?.textContent || '';
+          out.pathText = tabOf('photo-renamer')?.querySelector('.folder-path')?.textContent || '';
+          closeProjectTab(projectKey('local', 'photo-renamer'));
+          out.missingText = (tabOf('gone-folder')?.textContent || '') + (row('gone-folder')?.textContent || '');
+          closeProjectTab(projectKey('local', 'gone-folder'));
           out.dot = row('photo-renamer')?.querySelector('.project-status-dot')?.className || '';
           out.stoppedFilter = projects.filter(isStopped).length;
 
@@ -3798,22 +3811,25 @@ async function run() {
         await open(first);
         const placed = await win.evaluate((n) => {
           const view = document.querySelector(`[data-testid="session-${CSS.escape(n)}"]`);
+          const dock = document.querySelector(`[data-testid="dock-${CSS.escape(n)}"]`);
+          const tabView = document.querySelector(`[data-testid="project-view-${CSS.escape(n)}"]`);
           const ws = document.getElementById('workspace').getBoundingClientRect();
-          const v = view?.getBoundingClientRect();
+          const t = tabView?.getBoundingClientRect();
           const list = document.getElementById('projects-grid');
           return {
-            inWorkspace: !!view && document.getElementById('workspace').contains(view),
+            inDock: !!view && !!dock && dock.contains(view),
             inList: !!view && list.contains(view),
-            // Fills it: the same box as the workspace, give or take a pixel.
-            fills: !!v && Math.abs(v.width - ws.width) < 2 && Math.abs(v.height - ws.height) < 2,
+            // The tab fills the workspace, give or take a pixel.
+            fills: !!t && Math.abs(t.width - ws.width) < 2 && Math.abs(t.height - ws.height) < 2,
+            tab: !!document.querySelector(`[data-testid="tab-${CSS.escape(n)}"].active`),
             badge: !!document.querySelector(`[data-testid="row-session-${CSS.escape(n)}"]`),
-            selected: document.querySelector('.project-row.selected')?.dataset.project === n
+            homeHidden: getComputedStyle(document.getElementById('home-view')).display === 'none'
           };
         }, first);
-        check('a session opens in the workspace, not in the project list',
-          placed.inWorkspace && !placed.inList, JSON.stringify(placed));
-        check('the session fills the workspace top to bottom, edge to edge', placed.fills, JSON.stringify(placed));
-        check('its row is selected and carries a session badge', placed.badge && placed.selected, JSON.stringify(placed));
+        check('a session opens in its project\'s tab, in the dock, not on Home',
+          placed.inDock && !placed.inList && placed.homeHidden, JSON.stringify(placed));
+        check('the project\'s tab fills the workspace top to bottom, edge to edge', placed.fills, JSON.stringify(placed));
+        check('its tab is showing and its card carries a session badge', placed.badge && placed.tab, JSON.stringify(placed));
         await screenshot(win, '08-workspace-session');
 
         // The list is rebuilt on every poll; the terminal must not notice.
@@ -3856,15 +3872,16 @@ async function run() {
           const two = await win.evaluate(([a, b]) => ({
             count: window.__terminalCount(),
             active: window.__activeSession()?.project,
-            firstHidden: getComputedStyle(document.querySelector(`[data-testid="session-${CSS.escape(a)}"]`)).display === 'none'
+            firstHidden: document.querySelector(`[data-testid="session-${CSS.escape(a)}"]`).offsetParent === null
           }), [first, second]);
           check('opening another project hides the first session without ending it',
             two.count === 2 && two.active === second && two.firstHidden, JSON.stringify(two));
 
-          // The list is the tab strip: selecting a row brings its session back.
-          await win.click(`[data-testid="project-row-${first}"] .row-name`);
+          // Its tab brings it back. (Not the card on Home: that would start a
+          // stopped project.)
+          await win.click(`[data-testid="tab-${first}"]`);
           await win.waitForTimeout(300);
-          check('selecting a row brings its session back',
+          check('selecting a project\'s tab brings its session back',
             (await win.evaluate(() => window.__activeSession()?.project)) === first);
         }
 
@@ -4732,16 +4749,22 @@ async function run() {
           /webviewTag: true/.test(mainP) && /will-attach-webview/.test(mainP) && /delete prefs\.preload/.test(mainP)
           && /prefs\.nodeIntegration = false/.test(mainP) && /prefs\.sandbox = true/.test(mainP)
           && /setWindowOpenHandler[\s\S]{0,160}action: 'deny'/.test(mainP));
-        // Tabs since Oct 2026 (Shawn): App and Terminal, one at a time, the
-        // message box under both; every session opens on the terminal (Shawn,
-        // Oct 2026: on the app, a first-run setup looked like nothing happening),
-        // and the terminal is never fitted while hidden.
-        check('the preview and the terminal are tabs of the session, and folder projects get only the terminal',
-          /view\.appendChild\(tabs\);\s*view\.appendChild\(preview\);\s*view\.appendChild\(viewport\);\s*view\.appendChild\(compose\);/.test(rendP)
+        // Tabs since Nov 2026 (Shawn): Home's grid only opens projects; each
+        // project's tab is its app, with a dock beside it (right, bottom or
+        // its own window) holding the controls, the terminal and the message
+        // box. A folder project is all dock. A hidden terminal is never fitted.
+        check('a project\'s tab is its app with a dock beside it, and folder projects get only the dock',
+          /<div class="tab-body">\s*<div class="session-preview">/.test(rendP) && /<div class="dock-session"><\/div>/.test(rendP)
           && /if \(isFolder\(project\)\) return null;/.test(rendP)
-          && !/if \(!session\.view\.classList\.contains\('no-preview'\)\) setSessionTab\(session, 'preview'\);/.test(rendP)
-          && /const first: SessionTab = 'terminal';/.test(rendP)
-          && /sessionTab\(session\) !== 'terminal'\) return;/.test(rendP));
+          && /\.session-view\.no-preview \.tab-body > \.tab-dock \{ flex: 1 1 auto;/.test(fsW.readFileSync(pathW.join(R, 'src/styles.css'), 'utf8'))
+          && /if \(!session\.view\.classList\.contains\('active'\)\) return;/.test(rendP));
+        check('the dock\'s own window is the only one the page may open, and it gets the page\'s styles, theme and functions',
+          /frameName === 'zeltro-dock' && \(url === '' \|\| url === 'about:blank'\)/.test(mainP)
+          && /window\.open\('', 'zeltro-dock'/.test(rendP) && /querySelectorAll\('link\[rel="stylesheet"\], style'\)/.test(rendP)
+          && /new MutationObserver\(\(\) => mirrorTheme\(\)\)/.test(rendP) && /typeof v === 'function' && !\(k in w\)/.test(rendP)
+          && /session\.term\.open\(session\.pane\)/.test(rendP));
+        check('closing a project\'s AI session keeps its tab; closing the tab ends the session',
+          /function killTerminal[^]*?renderDockIdle\(tab\)/.test(rendP) && /function closeProjectTab[^]*?killTerminal\(session\.id\)/.test(rendP));
         check('a preview of a dev server still starting (502/503/504) says so and retries',
           /\[502, 503, 504\]\.includes\(e\.httpResponseCode\) && startingTries < 20/.test(rendP));
         check('the agent can refresh the preview, and a finished turn refreshes it',
@@ -4757,10 +4780,6 @@ async function run() {
           /case 'screenshot': \{[^]*?screenshotForAgent\(src\.session, path\)/.test(rendP)
           && /classList\.add\('capturing'\)/.test(rendP) && /Promise\.race\(\[page\.capturePage\(\)/.test(rendP)
           && /case 'report': \{[^]*?type: 'AgentReport'[^]*?redact: \[src\.project\]/.test(rendP));
-        // Found dry-running the Lovable migration video (Oct 2026).
-        check('a question in the terminal turns the session to it, and back to the app once answered',
-          /const TERMINAL_QUESTION = \/Enter to confirm\|trust this folder/.test(rendP) && /checkTerminalQuestion\(session\);/.test(rendP)
-          && /session\.promptSwitched && sessionTab\(session\) === 'terminal'\) setSessionTab\(session, 'preview'\)/.test(rendP));
         check('the uploads folder is kept out of git through .git/info/exclude, never the project\'s .gitignore',
           /EXCLUDE_UPLOADS_SCRIPT\(path\.dirname\(dir\)\)/.test(mainP) && /\.git\/info\/exclude/.test(mainP)
           && /EXCLUDE_UPLOADS_SCRIPT\(`\$\{projectsDir\}\/\$\{projectName\}`\)/.test(mainP));
@@ -5121,7 +5140,8 @@ async function run() {
       check('a usage event holds no project, host or path', !received.usage.some((u) => /shawn|zeltro-projects|\/home\//.test(JSON.stringify(u.body))));
 
       await win.evaluate(() => refreshLicense());
-      check('the license panel shows above the projects while unlicensed', await win.isVisible(t('license-panel')));
+      check('the license bar shows across the top while unlicensed', await win.isVisible(t('license-panel'))
+        && await win.evaluate(() => document.getElementById('license-panel').getBoundingClientRect().width > window.innerWidth * 0.9));
       await screenshot(win, '36-license-panel');
       await win.evaluate(() => window.showSettings('license'));
       await win.waitForSelector(t('license-key'), { state: 'visible', timeout: 8000 });

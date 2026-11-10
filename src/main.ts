@@ -113,6 +113,23 @@ function createWindow(): void {
     backgroundColor: '#0f0f23'
   });
 
+  // The dock in its own window (renderer.ts, openPopout): the only window the
+  // page may open. Anything else it tries to open goes to the real browser.
+  mainWindow.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (frameName === 'zeltro-dock' && (url === '' || url === 'about:blank')) {
+      return { action: 'allow', overrideBrowserWindowOptions: {
+        width: 640, height: 900, autoHideMenuBar: true, title: 'Zeltro', backgroundColor: '#0f0f23',
+        icon: path.join(__dirname, '../assets/icon.png')
+      } };
+    }
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  // It goes when the main window does, so the app doesn't stay open behind it.
+  mainWindow.on('closed', () => {
+    for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.close();
+  });
+
   mainWindow.once('ready-to-show', () => {
     if (!mainWindow) return;
 

@@ -238,6 +238,7 @@ document.addEventListener('DOMContentLoaded', (): void => {
     // Once, on the container: rows are rebuilt on every poll.
     document.getElementById('projects-grid')?.addEventListener('click', onProjectListClick);
     watchWorkspaceSize();
+    applyDockPlace();
     renderWorkspace();
 
     // Show initial loading screen
@@ -857,7 +858,7 @@ function applyComposeLayout(): void {
     const root = document.documentElement;
     root.style.setProperty('--compose-height', `${composeLayout.height}px`);
     root.classList.toggle('compose-collapsed', composeLayout.collapsed);
-    document.querySelectorAll<HTMLElement>('.compose-toggle').forEach((b) => {
+    inAllWindows<HTMLElement>('.compose-toggle').forEach((b) => {
         const label = composeLayout.collapsed ? tr('dash.compose.show') : tr('dash.compose.hide');
         b.setAttribute('aria-label', label);
         b.title = label;
@@ -920,30 +921,500 @@ function wireComposeResize(bar: HTMLElement): void {
     });
 }
 
-// The app preview and the terminal are tabs of a session (Shawn, Oct 2026),
-// with the message box under both. Every session opens on the terminal, so
-// the agent starting up (a first-run setup, a question) is in plain sight;
-// on the App tab it looked as if nothing was happening (Shawn, Oct 2026,
-// reversing "open on the app" from the day before). A project with no app has
-// only the terminal. Each session then keeps whichever tab it was switched to.
-type SessionTab = 'preview' | 'terminal';
+// --- Project tabs and the dock ------------------------------------------------
+//
+// Home is the grid of projects; each project opened from it gets a tab (Shawn,
+// Nov 2026). A tab is the project's app, with a dock beside it holding the
+// project's details and controls, the AI's terminal and the message box. The
+// dock sits on the right, along the bottom, or in a window of its own, like
+// Chrome's developer tools; where is one setting for every tab.
+//
+// The tab's view outlives its AI session: closing the session leaves the app
+// and the controls, with a button to start the AI again. A session lives in
+// its project's tab, and `session.view` is that tab's view, so everything that
+// looks things up in a session's view finds the preview and the message box
+// alike. With the dock in its own window, the dock isn't inside the view any
+// more: sq() looks in both.
+interface ProjectTab { key: string; hostId: string; project: string; view: HTMLElement; dock: HTMLElement; }
+const projectTabs = new Map<string, ProjectTab>();
+/** The tab showing: '' is Home. */
+let activeTabKey = '';
 
-function sessionTab(session: TerminalSession): SessionTab {
-    // A project with no web side (a folder) has only the terminal.
-    return session.view.classList.contains('no-preview') ? 'terminal' : (session.view.dataset.tab as SessionTab) || 'terminal';
+type DockPlace = 'right' | 'bottom' | 'popout';
+let dockPlace: DockPlace = 'right';
+try {
+    const saved = localStorage.getItem('zeltro-dock-place');
+    if (saved === 'right' || saved === 'bottom' || saved === 'popout') dockPlace = saved;
+} catch { /* storage unavailable */ }
+// A dock in its own window doesn't come back as one at launch: the window is
+// opened when it's asked for (setDockPlace), so a launch starts docked.
+const startupDock: DockPlace = dockPlace === 'popout' ? 'right' : dockPlace;
+dockPlace = startupDock;
+
+/** Something with a view to look things up in: a session or a tab. */
+interface ViewHost { view: HTMLElement; hostId: string; project: string; }
+
+function dockOfView(view: HTMLElement): HTMLElement | null {
+    return (view as any).__dock || null;
 }
 
-function setSessionTab(session: TerminalSession, tab: SessionTab): void {
-    session.view.dataset.tab = tab;
-    session.view.querySelectorAll<HTMLElement>('.session-tab').forEach((b) => {
-        const on = b.dataset.tab === tab;
-        b.classList.toggle('active', on);
-        b.setAttribute('aria-selected', String(on));
-        if (on) b.classList.remove('attention');
+/** querySelector across a tab's view and its dock, wherever the dock is. */
+function sq<T extends Element = HTMLElement>(host: { view: HTMLElement }, selector: string): T | null {
+    return (host.view.querySelector(selector) || dockOfView(host.view)?.querySelector(selector) || null) as T | null;
+}
+
+function sqa<T extends Element = HTMLElement>(host: { view: HTMLElement }, selector: string): T[] {
+    const dock = dockOfView(host.view);
+    const inView = [...host.view.querySelectorAll(selector)] as T[];
+    return dock && !host.view.contains(dock) ? inView.concat([...dock.querySelectorAll(selector)] as T[]) : inView;
+}
+
+function tabFor(hostId: string, project: string): ProjectTab | undefined {
+    return projectTabs.get(projectKey(hostId, project));
+}
+
+function tabForName(project: string): ProjectTab | undefined {
+    return tabFor(hostOf(project), project);
+}
+
+function findProject(hostId: string, name: string): Project | undefined {
+    return projects.find((p) => ((p as any).hostId || 'local') === hostId && p.name === name);
+}
+
+// The project's tab, made on first use.
+function ensureProjectTab(hostId: string, project: string): ProjectTab {
+    const key = projectKey(hostId, project);
+    const have = projectTabs.get(key);
+    if (have) return have;
+    const tab: ProjectTab = { key, hostId, project, view: document.createElement('div'), dock: document.createElement('div') };
+    buildProjectTabView(tab);
+    projectTabs.set(key, tab);
+    document.getElementById('workspace')?.appendChild(tab.view);
+    return tab;
+}
+
+function buildProjectTabView(tab: ProjectTab): void {
+    const project = escapeHtml(tab.project);
+    const view = tab.view;
+    view.className = 'session-view';
+    view.dataset.key = tab.key;
+    view.dataset.testid = `project-view-${tab.project}`;
+    view.innerHTML = `
+        <div class="tab-body">
+            <div class="session-preview">
+                <div class="preview-bar">
+                    <button class="icon-btn preview-back" disabled data-testid="preview-back-${project}" onclick="previewBack('${project}')"
+                            title="${tr('panel.preview.back')}" data-i18n-title="panel.preview.back" aria-label="${tr('panel.preview.back')}" data-i18n-aria-label="panel.preview.back">${icon('back')}</button>
+                    <button class="icon-btn preview-forward" disabled data-testid="preview-forward-${project}" onclick="previewForward('${project}')"
+                            title="${tr('panel.preview.forward')}" data-i18n-title="panel.preview.forward" aria-label="${tr('panel.preview.forward')}" data-i18n-aria-label="panel.preview.forward">${icon('forward')}</button>
+                    <button class="icon-btn preview-reload" data-testid="preview-reload-${project}" onclick="previewReload('${project}')"
+                            title="${tr('panel.preview.reload')}" data-i18n-title="panel.preview.reload" aria-label="${tr('panel.preview.reload')}" data-i18n-aria-label="panel.preview.reload">${icon('reload')}</button>
+                    <button class="btn btn-secondary btn-small preview-pick" aria-pressed="false" data-testid="preview-pick-${project}" onclick="previewPick('${project}')"
+                            title="${tr('panel.preview.pickTitle')}" data-i18n-title="panel.preview.pickTitle">${icon('pick')}<span data-i18n="panel.preview.pick">${tr('panel.preview.pick')}</span></button>
+                    <input class="preview-address" type="text" spellcheck="false" data-testid="preview-address-${project}"
+                           aria-label="${tr('panel.preview.address')}" data-i18n-aria-label="panel.preview.address">
+                    <button class="icon-btn preview-external" data-testid="preview-external-${project}" onclick="previewOpenExternal('${project}')"
+                            title="${tr('panel.preview.openExternal')}" data-i18n-title="panel.preview.openExternal" aria-label="${tr('panel.preview.openExternal')}" data-i18n-aria-label="panel.preview.openExternal">${icon('external')}</button>
+                </div>
+                <div class="preview-body">
+                    <div class="preview-message" data-testid="preview-message-${project}"></div>
+                </div>
+            </div>
+            <div class="dock-splitter" role="separator" aria-orientation="vertical"></div>
+            <div class="popout-note" data-testid="popout-note-${project}">
+                <p data-i18n="panel.dock.inWindow">${tr('panel.dock.inWindow')}</p>
+                <button class="btn btn-secondary btn-small" onclick="setDockPlace('right')" data-i18n="panel.dock.bringBack">${tr('panel.dock.bringBack')}</button>
+            </div>
+        </div>`;
+    const address = view.querySelector('.preview-address') as HTMLInputElement;
+    address.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        previewGo(tab.project, address.value);
     });
-    if (tab === 'terminal') requestAnimationFrame(() => { fitTerminal(session); session.term.focus(); });
-    else syncSessionPreview(session);
+
+    const dock = tab.dock;
+    dock.className = 'tab-dock';
+    dock.dataset.testid = `dock-${tab.project}`;
+    dock.innerHTML = `
+        <div class="dock-head">
+            <div class="dock-info"></div>
+            <div class="dock-place" role="group" aria-label="${tr('panel.dock.place')}" data-i18n-aria-label="panel.dock.place">
+                ${(['right', 'bottom', 'popout'] as DockPlace[]).map((p) => `
+                <button class="icon-btn dock-place-${p}" data-place="${p}" data-testid="dock-${p}-${project}"
+                        title="${tr(`panel.dock.${p}`)}" data-i18n-title="panel.dock.${p}" aria-label="${tr(`panel.dock.${p}`)}" data-i18n-aria-label="panel.dock.${p}"
+                        onclick="setDockPlace('${p}')">${icon(`dock-${p}`)}</button>`).join('')}
+            </div>
+        </div>
+        <div class="dock-controls"></div>
+        <div class="dock-session"></div>`;
+    (view as any).__dock = dock;
+    view.querySelector('.tab-body')!.insertBefore(dock, view.querySelector('.popout-note'));
+    wireDockSplitter(view.querySelector('.dock-splitter') as HTMLElement);
+    renderDockIdle(tab);
+    applyI18n(view);
 }
+
+// The dock without a session: what starting one takes.
+function renderDockIdle(tab: ProjectTab): void {
+    const slot = tab.dock.querySelector('.dock-session') as HTMLElement | null;
+    if (!slot || slot.querySelector('.dock-live')) return;
+    const parsed = findProject(tab.hostId, tab.project);
+    const disabled = parsed ? isDisabled(parsed) : false;
+    const noAi = aiProfiles.length === 0;
+    const name = escapeHtml(tab.project);
+    slot.innerHTML = `
+        <div class="dock-idle" data-testid="dock-idle-${name}">
+            ${disabled ? `<p>${tr('panel.workspace.disabledHint')}</p>`
+                : noAi ? `<p>${tr('panel.dock.noAi')}</p>
+                    <button class="btn btn-primary" data-testid="dock-setup-ai-${name}" onclick="openAiSetup(false)">${tr('panel.dock.setUpAi')}</button>`
+                : `<p>${tr('panel.dock.noSession')}</p>
+                    <button class="btn btn-create" data-testid="workspace-modify"
+                            onclick="modifyWithAI('${name}')">${tr('panel.workspace.openAiSession')}</button>`}
+        </div>`;
+}
+
+// The project's details and controls at the top of the dock, redrawn with
+// every status refresh (nothing live in them).
+function renderDockHead(tab: ProjectTab): void {
+    const info = tab.dock.querySelector('.dock-info') as HTMLElement | null;
+    const controls = tab.dock.querySelector('.dock-controls') as HTMLElement | null;
+    const parsed = findProject(tab.hostId, tab.project);
+    if (!info || !controls) return;
+    if (!parsed) {
+        info.innerHTML = `<span class="dock-name">${escapeHtml(tab.project)}</span>`;
+        controls.innerHTML = '';
+        return;
+    }
+    const project = withMetadata(parsed);
+    const state = projectState(parsed);
+    info.innerHTML = `
+        <span class="project-status-dot ${state.cls}" title="${state.label}"></span>
+        <span class="dock-emoji">${projectEmoji(parsed)}</span>
+        <span class="dock-name" title="${escapeHtml(project.display_name || project.name)}">${escapeHtml(project.display_name || project.name)}</span>
+        <span class="dock-state">${state.label}</span>`;
+    controls.innerHTML = `
+        <div class="project-actions">${projectActions(parsed)}</div>
+        <div class="project-urls">${projectUrls(parsed)}</div>
+        ${project.description ? `<p class="dock-description">${escapeHtml(project.description)}</p>` : ''}
+        <div class="row-notice-host" data-notice-host="${escapeHtml(project.name)}"></div>`;
+}
+
+function projectState(parsed: Project): { cls: string; label: string } {
+    const folder = isFolder(parsed);
+    const disabled = isDisabled(parsed);
+    return {
+        cls: folder ? (parsed.missing ? 'folder missing' : 'folder')
+            : disabled ? 'disabled' : parsed.status === 'running' ? 'running' : 'stopped',
+        label: folder ? tr(parsed.missing ? 'dash.projects.statusFolderMissing' : 'dash.projects.statusFolder')
+            : disabled ? tr('dash.projects.statusDisabled')
+            : parsed.status === 'running' ? tr('common.running') : tr('common.stopped')
+    };
+}
+
+// Every control a project has: in its tab's dock (Home's buttons only open).
+// Each an icon with its name in title and aria-label, which is also what the
+// suite and screen readers go by.
+function projectActions(parsed: Project): string {
+    const project = withMetadata(parsed);
+    const name = escapeHtml(project.name);
+    const key = escapeHtml(keyOf(parsed));
+    const pHost = (parsed as any).hostId || 'local';
+    const act = (iconName: string, label: string, handler: string, cls: string, testid = '') =>
+        `<button class="icon-btn ${cls}" title="${label}" aria-label="${label}"
+                 ${testid ? `data-testid="${testid}"` : ''} onclick="${handler}">${icon(iconName)}</button>`;
+    // A folder project: no start/stop and no parking (nothing runs), but its
+    // AI session, its details, its folder and removal. A folder that was moved
+    // or deleted can only be forgotten.
+    if (isFolder(parsed)) {
+        return parsed.missing
+            ? act('trash', tr('dash.projects.forgetFolder'), `removeFolderProject('${name}')`, 'icon-danger', `trash-${name}`)
+            : act('sparkles', tr('dash.projects.actModify'), `modifyWithAI('${name}')`, 'icon-ai', `modify-${name}`)
+              + act('edit', tr('common.edit'), `editProject('${name}')`, '', `edit-${name}`)
+              + (pHost === 'local'
+                  ? act('folder', tr('dash.projects.openFolder'), `openProjectFolder('${key}')`, '', `open-folder-${name}`) : '')
+              + act('trash', parsed.origin === 'added' ? tr('dash.projects.forgetFolder') : tr('common.trash'),
+                    `removeFolderProject('${name}')`, 'icon-danger', `trash-${name}`);
+    }
+    // Parked. Start, Modify with AI and Edit are gone rather than greyed: the
+    // CLI refuses startup on a disabled project outright. Trash stays: parking
+    // is often the step before deleting.
+    if (isDisabled(parsed)) {
+        return act('unarchive', tr('dash.projects.actEnable'), `enableProject('${name}')`, 'icon-ok', `enable-${name}`)
+            + act('trash', tr('common.trash'), `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`);
+    }
+    return (project.status !== 'stopped'
+            ? act('stop', tr('common.stop'), `stopProject('${name}')`, 'icon-warn', `stop-${name}`)
+            : act('play', tr('common.start'), `startProject('${name}')`, 'icon-ok', `start-${name}`))
+        + act('sparkles', tr('dash.projects.actModify'), `modifyWithAI('${name}')`, 'icon-ai', `modify-${name}`)
+        + act('edit', tr('common.edit'), `editProject('${name}')`, '', `edit-${name}`)
+        + act('archive', tr('dash.projects.actDisable'), `disableProject('${name}')`, '', `disable-${name}`)
+        + act('trash', tr('common.trash'), `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`);
+}
+
+// The strip: Home, then each open project with its state and small controls.
+function renderTabStrip(): void {
+    const strip = document.getElementById('app-tabs');
+    if (!strip) return;
+    const tabs = [...projectTabs.values()];
+    strip.innerHTML = `
+        <button class="app-tab app-tab-home${activeTabKey === '' ? ' active' : ''}" role="tab" aria-selected="${activeTabKey === ''}"
+                data-testid="tab-home" onclick="selectProject('')">${icon('home')}<span>${tr('panel.tabs.home')}</span></button>
+        ${tabs.map((tab) => {
+            const parsed = findProject(tab.hostId, tab.project);
+            const name = escapeHtml(tab.project);
+            const state = parsed ? projectState(parsed) : { cls: 'stopped', label: '' };
+            const display = parsed ? withMetadata(parsed).display_name || tab.project : tab.project;
+            const session = sessionForProject(tab.hostId, tab.project);
+            const runnable = parsed && !isFolder(parsed) && !isDisabled(parsed);
+            const toggle = !runnable ? '' : parsed!.status !== 'stopped'
+                ? `<span class="tab-ctl icon-warn" role="button" tabindex="-1" data-testid="tab-stop-${name}" title="${tr('common.stop')}" aria-label="${tr('common.stop')}"
+                         onclick="event.stopPropagation(); stopProject('${name}')">${icon('stop')}</span>`
+                : `<span class="tab-ctl icon-ok" role="button" tabindex="-1" data-testid="tab-start-${name}" title="${tr('common.start')}" aria-label="${tr('common.start')}"
+                         onclick="event.stopPropagation(); startProject('${name}')">${icon('play')}</span>`;
+            return `
+            <button class="app-tab${activeTabKey === tab.key ? ' active' : ''}${session && !session.exited && session.view.classList.contains('agent-busy') ? ' busy' : ''}"
+                    role="tab" aria-selected="${activeTabKey === tab.key}" data-key="${escapeHtml(tab.key)}" data-testid="tab-${name}"
+                    onclick="selectProject(this.dataset.key)" title="${escapeHtml(display)} · ${state.label}">
+                <span class="project-status-dot ${state.cls}"></span>
+                <span class="tab-emoji">${parsed ? projectEmoji(parsed) : ''}</span>
+                <span class="tab-name">${escapeHtml(display)}</span>
+                ${session && !session.exited ? `<span class="tab-ai" title="${tr('dash.projects.sessionOpen')}">${icon('terminal')}</span>` : ''}
+                ${attentionBadge(tab.key)}
+                ${toggle}
+                <span class="tab-ctl tab-close" role="button" tabindex="-1" data-testid="tab-close-${name}" title="${tr('panel.tabs.close')}" aria-label="${tr('panel.tabs.close')}"
+                      onclick="event.stopPropagation(); closeProjectTab(this.closest('.app-tab').dataset.key)">${icon('close')}</span>
+            </button>`;
+        }).join('')}`;
+}
+
+// Opening a project from Home: its tab, the project started if it's stopped,
+// and its AI, when one is set up and works as it is. A problem with the AI
+// (signed out, nothing set up) is left to the dock to offer, rather than
+// asked in a window over the app that was just opened.
+async function openProject(key: string): Promise<void> {
+    const { hostId, name } = splitProjectKey(key);
+    const parsed = findProject(hostId, name);
+    if (!parsed) return;
+    selectProject(key);
+    track('project_opened', { running: parsed.status === 'running' });
+    if (!isFolder(parsed) && !isDisabled(parsed) && parsed.status === 'stopped') void startProject(name);
+    const live = sessionForProject(hostId, name);
+    if (isDisabled(parsed) || (live && !live.exited)) return;
+    await loadAiProfiles();
+    const profileId = projectProfileId(hostId, name);
+    if (!profileId) { const tab = tabFor(hostId, name); if (tab) renderDockIdle(tab); return; }
+    const problem = await profileProblem(profileId, hostId).catch(() => ({ message: 'x' }));
+    if (problem.message) return;
+    await startResumeSession(name, hostId, profileId);
+}
+
+function closeProjectTab(key: string): void {
+    const tab = projectTabs.get(key);
+    if (!tab) return;
+    const session = sessionForProject(tab.hostId, tab.project);
+    if (session) killTerminal(session.id);
+    if (popoutTabKey === key) emptyPopout();
+    tab.view.querySelector('webview')?.remove();
+    tab.view.remove();
+    tab.dock.remove();
+    const order = [...projectTabs.keys()];
+    const at = order.indexOf(key);
+    projectTabs.delete(key);
+    track('project_tab_closed', {});
+    if (activeTabKey === key) {
+        const next = order[at + 1] || order[at - 1] || '';
+        selectProject(next === key ? '' : next);
+    } else {
+        renderTabStrip();
+    }
+}
+
+// --- Where the dock goes -------------------------------------------------------
+
+function applyDockPlace(): void {
+    document.documentElement.dataset.dock = dockPlace;
+    const size = dockSizes();
+    document.documentElement.style.setProperty('--dock-w', `${size.right}px`);
+    document.documentElement.style.setProperty('--dock-h', `${size.bottom}px`);
+    document.querySelectorAll<HTMLElement>('.dock-place .icon-btn').forEach((b) => b.classList.toggle('active', b.dataset.place === dockPlace));
+    popout?.document.querySelectorAll<HTMLElement>('.dock-place .icon-btn').forEach((b) => b.classList.toggle('active', b.dataset.place === dockPlace));
+}
+
+function dockSizes(): { right: number; bottom: number } {
+    let saved: any = {};
+    try { saved = JSON.parse(localStorage.getItem('zeltro-dock-size') || '{}'); } catch { /* none */ }
+    return { right: Number(saved.right) || 560, bottom: Number(saved.bottom) || 360 };
+}
+
+function setDockPlace(place: DockPlace): void {
+    if (place === dockPlace) { if (place === 'popout') popout?.focus(); return; }
+    const was = dockPlace;
+    dockPlace = place;
+    try { localStorage.setItem('zeltro-dock-place', place); } catch { /* storage unavailable */ }
+    if (was === 'popout') closePopout();
+    applyDockPlace();
+    if (place === 'popout' && !openPopout()) { dockPlace = was === 'popout' ? 'right' : was; applyDockPlace(); return; }
+    track('dock_place', { place });
+    refitActive();
+}
+
+function refitActive(): void {
+    requestAnimationFrame(() => {
+        const active = terminalSessions.get(activeTerminalId);
+        if (active) fitTerminal(active);
+    });
+}
+
+// The edge between the app and the dock: drag to size the dock. One size for
+// the right and one for the bottom, kept between runs.
+function wireDockSplitter(splitter: HTMLElement): void {
+    splitter.addEventListener('pointerdown', (e: PointerEvent) => {
+        if (dockPlace === 'popout') return;
+        e.preventDefault();
+        const body = splitter.parentElement as HTMLElement;
+        const box = body.getBoundingClientRect();
+        splitter.setPointerCapture(e.pointerId);
+        document.documentElement.classList.add('dock-resizing');
+        const move = (ev: PointerEvent) => {
+            const sizes = dockSizes();
+            if (dockPlace === 'right') sizes.right = Math.round(Math.min(box.width - 240, Math.max(320, box.right - ev.clientX)));
+            else sizes.bottom = Math.round(Math.min(box.height - 120, Math.max(160, box.bottom - ev.clientY)));
+            try { localStorage.setItem('zeltro-dock-size', JSON.stringify(sizes)); } catch { /* storage unavailable */ }
+            applyDockPlace();
+        };
+        const up = () => {
+            splitter.removeEventListener('pointermove', move);
+            splitter.removeEventListener('pointerup', up);
+            document.documentElement.classList.remove('dock-resizing');
+            refitActive();
+        };
+        splitter.addEventListener('pointermove', move);
+        splitter.addEventListener('pointerup', up);
+    });
+}
+
+// --- The dock in its own window ------------------------------------------------
+//
+// A window opened from this page (same process, same origin), into which the
+// showing tab's dock is moved; switching tabs swaps the dock in it. The
+// terminal is told it moved (xterm takes a second open() as that). The window
+// gets this page's styles and theme, and its functions: the dock's buttons
+// call them by name, and inline handlers look in their own window.
+let popout: Window | null = null;
+/** The tab whose dock is in the window. */
+let popoutTabKey = '';
+let closingPopout = false;
+
+function openPopout(): boolean {
+    const size = dockSizes();
+    const w = window.open('', 'zeltro-dock', `width=${Math.max(480, size.right)},height=900`);
+    if (!w) return false;
+    popout = w;
+    const doc = w.document;
+    doc.open();
+    doc.write('<!doctype html><html><head><meta charset="utf-8"><title>Zeltro</title></head><body class="popout-body"><div id="popout-root"></div><div id="popout-empty" class="popout-empty"></div></body></html>');
+    doc.close();
+    for (const el of document.querySelectorAll('link[rel="stylesheet"], style')) {
+        const copy = doc.importNode(el, true) as HTMLElement;
+        if (copy instanceof HTMLLinkElement) copy.href = (el as HTMLLinkElement).href;
+        doc.head.appendChild(copy);
+    }
+    mirrorTheme();
+    for (const k of Object.keys(window)) {
+        const v = (window as any)[k];
+        if (typeof v === 'function' && !(k in w)) { try { (w as any)[k] = v; } catch { /* read-only */ } }
+    }
+    try { require('electron').webFrame && w.document.documentElement.style.setProperty('zoom', String(uiZoom)); } catch { /* zoom stays */ }
+    w.addEventListener('pagehide', () => {
+        if (closingPopout) return;
+        // Closed by its own ×: the dock comes back to where it was before.
+        popoutBack();
+        popout = null;
+        dockPlace = 'right';
+        try { localStorage.setItem('zeltro-dock-place', 'right'); } catch { /* storage unavailable */ }
+        applyDockPlace();
+        refitActive();
+    });
+    w.addEventListener('resize', () => refitActive());
+    popoutShow(activeTabKey);
+    return true;
+}
+
+function closePopout(): void {
+    popoutBack();
+    if (popout) { closingPopout = true; try { popout.close(); } catch { /* gone */ } closingPopout = false; }
+    popout = null;
+}
+
+// The dock in the window goes back into its tab.
+function popoutBack(): void {
+    const tab = projectTabs.get(popoutTabKey);
+    popoutTabKey = '';
+    if (!tab) return;
+    tab.view.querySelector('.tab-body')!.insertBefore(tab.dock, tab.view.querySelector('.popout-note'));
+    reopenTerminalIn(tab);
+}
+
+function emptyPopout(): void {
+    popoutBack();
+    paintPopoutEmpty();
+}
+
+function paintPopoutEmpty(): void {
+    const empty = popout?.document.getElementById('popout-empty');
+    if (empty) {
+        empty.textContent = popoutTabKey ? '' : tr('panel.dock.popoutEmpty');
+        empty.style.display = popoutTabKey ? 'none' : '';
+    }
+}
+
+// The window shows the given tab's dock (Home: a line saying to open one).
+function popoutShow(key: string): void {
+    if (!popout) return;
+    if (popoutTabKey === key) return;
+    popoutBack();
+    const tab = projectTabs.get(key);
+    if (tab) {
+        popout.document.getElementById('popout-root')!.appendChild(tab.dock);
+        popoutTabKey = key;
+        popout.document.title = `${withMetadata(findProject(tab.hostId, tab.project) || { name: tab.project } as Project).display_name || tab.project} · Zeltro`;
+        reopenTerminalIn(tab);
+    } else {
+        popout.document.title = 'Zeltro';
+    }
+    paintPopoutEmpty();
+    applyDockPlace();
+}
+
+// xterm stays bound to the window it was opened in until open() is called
+// again after a move, which it takes as "you moved".
+function reopenTerminalIn(tab: ProjectTab): void {
+    const session = sessionForProject(tab.hostId, tab.project);
+    if (!session) return;
+    try { session.term.open(session.pane); } catch { /* disposed */ }
+    refitActive();
+}
+
+// The theme lives on <html> and <body> here; the window follows it.
+function mirrorTheme(): void {
+    if (!popout) return;
+    const src = document.documentElement, dst = popout.document.documentElement;
+    for (const a of [...dst.attributes]) if (a.name !== 'lang') dst.removeAttribute(a.name);
+    for (const a of [...src.attributes]) dst.setAttribute(a.name, a.value);
+    popout.document.body.className = `${document.body.className} popout-body`;
+}
+
+new MutationObserver(() => mirrorTheme()).observe(document.documentElement, { attributes: true });
+document.addEventListener('DOMContentLoaded', () =>
+    new MutationObserver(() => mirrorTheme()).observe(document.body, { attributes: true, attributeFilter: ['class'] }));
+
+/** Every match in this window and in the dock's own window. */
+function inAllWindows<T extends Element = Element>(selector: string): T[] {
+    const here = [...document.querySelectorAll<T>(selector)];
+    return popout ? here.concat([...popout.document.querySelectorAll<T>(selector)]) : here;
+}
+window.addEventListener('beforeunload', () => { if (popout) { closingPopout = true; popout.close(); } });
 
 // The panel beside the message box: what the agent is on and what it last
 // said, since the terminal is behind its tab now (Shawn, Oct 2026).
@@ -998,56 +1469,15 @@ const WORKING_QUIET_MS = 2500;
 setInterval(() => {
     for (const session of terminalSessions.values()) {
         const working = !session.exited && !!session.lastOutputAt && Date.now() - session.lastOutputAt < WORKING_QUIET_MS;
+        const was = session.view.classList.contains('agent-busy');
         session.view.classList.toggle('agent-busy', working);
+        // The dock may be in its own window, outside the view.
+        dockOfView(session.view)?.classList.toggle('agent-busy', working);
+        if (was !== working) document.querySelector(`.app-tab[data-key="${CSS.escape(projectKey(session.hostId, session.project))}"]`)
+            ?.classList.toggle('busy', working);
     }
 }, 500);
 
-// A question in the terminal must not wait unseen behind the App tab: the
-// first session in a project stops at Claude Code's "trust this folder?",
-// typed messages then went nowhere, and nothing said why (Oct 2026). When the
-// bottom of the terminal is asking something, the session turns to its
-// terminal, and back to the app once it is answered. A question the person
-// has already turned away from is left alone.
-const TERMINAL_QUESTION = /Enter to confirm|trust this folder|Do you want to (proceed|make this edit|create|run|allow)|Press Enter to continue|\((y\/n|Y\/n|y\/N)\)|\[(y\/n|Y\/n|y\/N)\]|Allow (once|always)\b/;
-const questionChecks = new Map<string, ReturnType<typeof setTimeout>>();
-
-function terminalQuestion(session: TerminalSession): string {
-    const buf = session.term.buffer.active;
-    for (let i = buf.length - 1, seen = 0; i >= 0 && seen < 18; i--) {
-        const line = buf.getLine(i)?.translateToString(true) || '';
-        if (!line.trim()) continue;
-        seen++;
-        const m = line.match(TERMINAL_QUESTION);
-        if (m) return line.trim();
-    }
-    return '';
-}
-
-function checkTerminalQuestion(session: TerminalSession): void {
-    clearTimeout(questionChecks.get(session.id));
-    questionChecks.set(session.id, setTimeout(() => {
-        if (session.exited || session.view.classList.contains('no-preview')) return;
-        const question = terminalQuestion(session);
-        if (question && question !== session.promptShown) {
-            session.promptShown = question;
-            if (sessionTab(session) === 'preview') {
-                session.promptSwitched = true;
-                setSessionTab(session, 'terminal');
-            }
-        } else if (!question && session.promptShown) {
-            session.promptShown = '';
-            if (session.promptSwitched && sessionTab(session) === 'terminal') setSessionTab(session, 'preview');
-            session.promptSwitched = false;
-        }
-    }, 400));
-}
-
-// Something happened on the tab not showing: the agent printed, or the app
-// was reloaded after a change. A dot says so until the tab is opened.
-function flagSessionTab(session: TerminalSession, tab: SessionTab): void {
-    if (sessionTab(session) === tab) return;
-    session.view.querySelector(`.session-tab[data-tab="${tab}"]`)?.classList.add('attention');
-}
 
 // Where a session's preview points: the address the project's own link opens.
 // null: the project has no web side at all (a folder project), so no preview.
@@ -1063,7 +1493,7 @@ function previewUrlFor(hostId: string, name: string): string | null {
     return profile && project.port ? `http://${profile.host}:${project.port}` : '';
 }
 
-function previewMessage(session: TerminalSession, text: string): void {
+function previewMessage(session: ViewHost, text: string): void {
     const message = session.view.querySelector('.preview-message') as HTMLElement | null;
     if (!message) return;
     message.textContent = text;
@@ -1074,7 +1504,7 @@ function previewMessage(session: TerminalSession, text: string): void {
 // preview is hidden: each page is a whole Chromium renderer, so a hidden one
 // would be memory spent on nothing. A page already up is left to navigate on
 // its own, so a status poll never reloads what someone is looking at.
-function syncSessionPreview(session: TerminalSession): void {
+function syncSessionPreview(session: ViewHost): void {
     const url = previewUrlFor(session.hostId, session.project);
     session.view.classList.toggle('no-preview', url === null);
     const page = session.view.querySelector('webview');
@@ -1091,7 +1521,7 @@ function syncSessionPreview(session: TerminalSession): void {
     showPreviewPage(session, url);
 }
 
-function showPreviewPage(session: TerminalSession, url: string): void {
+function showPreviewPage(session: ViewHost, url: string): void {
     const body = session.view.querySelector('.preview-body');
     const address = session.view.querySelector('.preview-address') as HTMLInputElement | null;
     if (!body || !address) return;
@@ -1152,7 +1582,7 @@ function showPreviewPage(session: TerminalSession, url: string): void {
 }
 
 function previewPage(project: string): any {
-    return sessionForProject(hostOf(project), project)?.view.querySelector('webview') || null;
+    return tabForName(project)?.view.querySelector('webview') || null;
 }
 
 function previewBack(project: string): void { previewPage(project)?.goBack(); }
@@ -1164,8 +1594,8 @@ function previewForward(project: string): void { previewPage(project)?.goForward
 // where it is (so a page deep in the app stays put); with none, the project's
 // own address is loaded, now that it may be running. `path` goes to a page of
 // the app instead, as `zeltro gui preview --path /admin` asks.
-function refreshSessionPreview(session: TerminalSession | undefined, path = ''): void {
-    if (!session || session.exited) return;
+function refreshSessionPreview(session: ViewHost | undefined, path = ''): void {
+    if (!session) return;
     const page = session.view.querySelector('webview') as any;
     const base = previewUrlFor(session.hostId, session.project);
     if (path && base) {
@@ -1176,7 +1606,6 @@ function refreshSessionPreview(session: TerminalSession | undefined, path = ''):
     } else {
         syncSessionPreview(session);
     }
-    flagSessionTab(session, 'preview');
 }
 
 // Through main, which knows a page that answered a form POST: Electron won't
@@ -1186,7 +1615,7 @@ function reloadPreviewPage(page: any): void {
 }
 
 function previewReload(project: string): void {
-    const session = sessionForProject(hostOf(project), project);
+    const session = tabForName(project);
     if (!session) return;
     const page = session.view.querySelector('webview') as any;
     if (page) {
@@ -1200,7 +1629,7 @@ function previewReload(project: string): void {
 
 // Typed into the address box: http(s) only, and a bare host:port is taken as http.
 function previewGo(project: string, typed: string): void {
-    const session = sessionForProject(hostOf(project), project);
+    const session = tabForName(project);
     let url = typed.trim();
     if (!session || !url) return;
     if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) url = `http://${url}`;
@@ -1219,7 +1648,7 @@ function previewGo(project: string, typed: string): void {
 // button cancels. See element-picker.ts for what a click can land on: content,
 // cards and named sections, never the layout divs around them.
 async function previewPick(project: string): Promise<void> {
-    const session = sessionForProject(hostOf(project), project);
+    const session = tabForName(project);
     const page = session?.view.querySelector('webview') as any;
     const button = session?.view.querySelector('.preview-pick') as HTMLButtonElement | null;
     if (!session || !page || !button) return;
@@ -1251,7 +1680,9 @@ async function previewPick(project: string): Promise<void> {
         try { require('fs').unlinkSync(file); } catch { /* temp file */ }
     }
 
-    const box = session.view.querySelector('.tile-compose-input') as HTMLTextAreaElement | null;
+    // The note goes in the message box, which needs the AI's session.
+    if (!sessionForProject(session.hostId, session.project)) await modifyWithAI(session.project);
+    const box = sq<HTMLTextAreaElement>(session, '.tile-compose-input');
     if (!box) return;
     if (composeLayout.collapsed) setComposeCollapsed(false);
     const lead = box.value.trim() ? `${box.value.replace(/\s*$/, '')}\n\n` : '';
@@ -1305,8 +1736,6 @@ async function screenshotForAgent(session: TerminalSession | undefined, path: st
         session.view.style.setProperty('--capture-w', `${box?.width || 1200}px`);
         session.view.style.setProperty('--capture-h', `${box?.height || 800}px`);
         session.view.classList.add('capturing');
-    } else if (sessionTab(session) !== 'preview') {
-        setSessionTab(session, 'preview');
     }
     try {
         let page = session.view.querySelector('webview') as any;
@@ -1341,7 +1770,7 @@ async function screenshotForAgent(session: TerminalSession | undefined, path: st
 }
 
 function previewOpenExternal(project: string): void {
-    const session = sessionForProject(hostOf(project), project);
+    const session = tabForName(project);
     const page = session?.view.querySelector('webview') as any;
     const url = page?.getURL() || (session?.view.querySelector('.preview-address') as HTMLInputElement | null)?.value || '';
     if (/^https?:\/\//i.test(url)) openUrl(url);
@@ -1392,7 +1821,7 @@ function nudgeTerminalFontSize(delta: number): void {
 }
 
 function renderFontSizeControls(): void {
-    document.querySelectorAll('.font-size-readout').forEach((el) => {
+    inAllWindows('.font-size-readout').forEach((el) => {
         el.textContent = `${terminalFontSize}px`;
     });
     const slider = document.getElementById('terminal-font-size') as HTMLInputElement | null;
@@ -1434,7 +1863,13 @@ const ICON_PATHS: Record<string, string> = {
     forward: '<path d="M9 18l6-6-6-6"/>',
     reload: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
     pick: '<path d="M5 3.5l6.5 16 2.3-6.7 6.7-2.3z"/><path d="M14 14l5 5"/>',
-    external: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'
+    external: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+    home: '<path d="M3.5 11 12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/>',
+    // Where the dock goes, drawn as Chrome's developer tools draw it: a
+    // window with the docked part filled in.
+    'dock-right': '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M14.5 4v16" /><path d="M16.5 7.5h2.5M16.5 10.5h2.5" />',
+    'dock-bottom': '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 13.5h18" /><path d="M6 16.5h6" />',
+    'dock-popout': '<rect x="3" y="7" width="13" height="13" rx="1.5"/><path d="M9 4h11v11" /><path d="M20 4l-7 7" />'
 };
 
 function icon(name: string): string {
@@ -1671,7 +2106,7 @@ function projectSearchKey(e: KeyboardEvent): void {
         setProjectSearch('');
     } else if (e.key === 'Enter') {
         const first = visibleProjects()[0];
-        if (first) { e.preventDefault(); selectProject(keyOf(first)); }
+        if (first) { e.preventDefault(); void openProject(keyOf(first)); }
     }
 }
 
@@ -1879,20 +2314,12 @@ function renderProjects(): void {
         const displayName = project.display_name || project.name;
         const name = escapeHtml(project.name);
         const key = escapeHtml(keyOf(parsed));
-
-        // Disabled is its own state, not a third kind of stopped: its container
-        // does not exist, so docker cannot tell it from stopped and the dot has
-        // to come from the metadata.
         const disabled = isDisabled(parsed);
         const folder = isFolder(parsed);
-        const statusClass = folder ? (parsed.missing ? 'folder missing' : 'folder')
-            : disabled ? 'disabled' : project.status === 'running' ? 'running' : 'stopped';
-        const statusLabel = folder ? tr(parsed.missing ? 'dash.projects.statusFolderMissing' : 'dash.projects.statusFolder')
-            : disabled ? tr('dash.projects.statusDisabled')
-            : project.status === 'running' ? tr('common.running') : tr('common.stopped');
+        const state = projectState(parsed);
 
         // Which machine, shown only when there is more than one. On a
-        // single-host dashboard the badge would be on every row and mean
+        // single-host dashboard the badge would be on every card and mean
         // nothing; with several it is the difference between two projects that
         // share a name.
         const pHost = (parsed as any).hostId || 'local';
@@ -1902,61 +2329,42 @@ function renderProjects(): void {
             : '';
 
         const session = sessionForProject(pHost, project.name);
-        const selected = selectedProjectKey === keyOf(parsed);
+        const open = projectTabs.has(keyOf(parsed));
         const sessionBadge = session
             ? `<span class="row-session ${session.exited ? 'exited' : 'live'}" data-testid="row-session-${name}"
                      title="${session.exited ? tr('dash.projects.sessionFinished') : tr('dash.projects.sessionOpen')}">${icon('terminal')}</span>`
             : '';
 
-        // Every action is an icon with its name in title and aria-label, which
-        // is also what the suite and screen readers go by.
-        const act = (iconName: string, label: string, handler: string, cls: string, testid = '') =>
-            `<button class="icon-btn ${cls}" title="${label}" aria-label="${label}"
-                     ${testid ? `data-testid="${testid}"` : ''} onclick="${handler}">${icon(iconName)}</button>`;
-
-        // A folder project: no start/stop and no parking (nothing runs), but
-        // its AI session, its details, its folder and removal. A folder that
-        // was moved or deleted can only be forgotten.
-        const folderActions = parsed.missing
-            ? act('trash', tr('dash.projects.forgetFolder'), `removeFolderProject('${name}')`, 'icon-danger', `trash-${name}`)
-            : act('sparkles', tr('dash.projects.actModify'), `modifyWithAI('${name}')`, 'icon-ai', `modify-${name}`)
-              + act('edit', tr('common.edit'), `editProject('${name}')`, '', `edit-${name}`)
-              + (pHost === 'local'
-                  ? act('folder', tr('dash.projects.openFolder'), `openProjectFolder('${key}')`, '', `open-folder-${name}`) : '')
-              + act('trash', parsed.origin === 'added' ? tr('dash.projects.forgetFolder') : tr('common.trash'),
-                    `removeFolderProject('${name}')`, 'icon-danger', `trash-${name}`);
-
-        const actions = folder ? folderActions : disabled
-            // Parked. Start, Modify with AI and Edit are gone rather than
-            // greyed: the CLI refuses startup on a disabled project outright,
-            // so offering the button would only produce an error. Trash stays —
-            // parking is often the step before deleting.
-            ? act('unarchive', tr('dash.projects.actEnable'), `enableProject('${name}')`, 'icon-ok', `enable-${name}`)
-              + act('trash', tr('common.trash'), `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`)
-            : (project.status !== 'stopped'
-                ? act('stop', tr('common.stop'), `stopProject('${name}')`, 'icon-warn', `stop-${name}`)
-                : act('play', tr('common.start'), `startProject('${name}')`, 'icon-ok', `start-${name}`))
-              + act('sparkles', tr('dash.projects.actModify'), `modifyWithAI('${name}')`, 'icon-ai', `modify-${name}`)
-              + act('edit', tr('common.edit'), `editProject('${name}')`, '', `edit-${name}`)
-              + act('archive', tr('dash.projects.actDisable'),
-                    `disableProject('${name}')`, '', `disable-${name}`)
-              + act('trash', tr('common.trash'), `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`);
+        // One labeled button, and it only opens (Shawn, Nov 2026): Start for a
+        // stopped project (which opens its tab too), Open for one that's
+        // running or has nothing to run. The controls are in the tab. A
+        // parked project is enabled first; a folder that's gone can only be
+        // forgotten.
+        const button = folder && parsed.missing
+            ? `<button class="btn btn-secondary btn-small card-open" data-testid="open-${name}" onclick="removeFolderProject('${name}')">${tr('dash.projects.forgetFolder')}</button>`
+            : disabled
+            ? `<button class="btn btn-secondary btn-small card-open" data-testid="enable-${name}" onclick="enableProject('${name}')">${icon('unarchive')}<span>${tr('dash.projects.actEnable')}</span></button>`
+            : !folder && project.status === 'stopped'
+            ? `<button class="btn btn-success btn-small card-open" data-testid="open-${name}" onclick="openProject('${key}')">${icon('play')}<span>${tr('common.start')}</span></button>`
+            : `<button class="btn btn-primary btn-small card-open" data-testid="open-${name}" onclick="openProject('${key}')">${icon('external')}<span>${tr(open ? 'panel.tabs.show' : 'panel.tabs.open')}</span></button>`;
 
         return `
-            <div class="project-card project-row ${getEmojiClass(projectIcon)}${disabled ? ' project-disabled' : ''}${selected ? ' selected' : ''}${session ? ' has-session' : ''}"
+            <div class="project-card project-row ${getEmojiClass(projectIcon)}${disabled ? ' project-disabled' : ''}${open ? ' selected' : ''}${session ? ' has-session' : ''}"
                  data-project="${name}" data-key="${key}"
                  data-testid="${disabled ? 'disabled-card' : `project-row-${name}`}">
                 <div class="row-top">
-                    <span class="project-status-dot ${statusClass}" title="${statusLabel}"></span>
+                    <span class="project-status-dot ${state.cls}" title="${state.label}"></span>
                     <span class="row-emoji">${projectIcon}</span>
                     <h3 class="row-name" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</h3>
                     ${sessionBadge}
-                    ${attentionBadge(key)}
+                    ${attentionBadge(keyOf(parsed))}
                 </div>
                 ${hostBadge ? `<div class="row-host">${hostBadge}</div>` : ''}
-                ${project.description ? `<p class="project-description">${escapeHtml(project.description)}</p>` : ''}
-                <div class="project-urls">${projectUrls(parsed)}</div>
-                <div class="project-actions">${actions}</div>
+                <p class="project-description">${escapeHtml(project.description || '')}</p>
+                <div class="card-foot">
+                    <span class="card-state">${state.label}</span>
+                    ${button}
+                </div>
                 <!-- A notice about this project lands here, e.g. "no agent is
                      configured" after pressing Modify. -->
                 <div class="row-notice-host" data-notice-host="${name}"></div>
@@ -1969,6 +2377,7 @@ function renderProjects(): void {
     paintTileNotices();
     paintTileBusy();
     renderWorkspace();
+    renderTabStrip();
 }
 
 // Clicking a row selects it — which shows its session, or what can be done
@@ -1980,7 +2389,8 @@ function onProjectListClick(event: MouseEvent): void {
     // well would yank the workspace away from whatever was open.
     if (target.closest('button, a, select, input, textarea')) return;
     const row = target.closest<HTMLElement>('.project-row');
-    if (row?.dataset.key) selectProject(row.dataset.key);
+    // A parked project, or a folder that's gone, has only its button.
+    if (row?.dataset.key && !row.classList.contains('project-disabled')) void openProject(row.dataset.key);
 }
 
 async function loadServices(): Promise<void> {
@@ -7101,16 +7511,18 @@ function killTerminal(id: string): void {
 
     ipcRenderer.invoke('pty-kill', id);
     try { session.term.dispose(); } catch (error) { /* already gone */ }
-    session.view.remove();
     terminalSessions.delete(id);
+    // The tab stays, with its app and controls; the dock offers a new session.
+    sq(session, '.dock-live')?.remove();
+    session.view.classList.remove('agent-busy', 'exited');
+    dockOfView(session.view)?.classList.remove('agent-busy', 'exited');
+    const tab = tabFor(session.hostId, session.project);
+    if (tab) renderDockIdle(tab);
 
-    // The project stays selected, so the workspace falls back to that
-    // project's panel rather than jumping to some other session.
     if (activeTerminalId === id) activeTerminalId = '';
     void publishBusSessions();
-    // Redrawn now from what is already known, so the row's session badge goes
-    // the moment the session does; the status reload that follows takes
-    // seconds and would leave it showing a session that no longer exists.
+    // Redrawn now from what is already known, so the session's badge goes the
+    // moment the session does; the status reload that follows takes seconds.
     renderProjects();
     loadProjects();
 }
@@ -7126,79 +7538,57 @@ function closeProjectSession(projectName: string): void {
     if (session) killTerminal(session.id);
 }
 
+// Shows a project's tab, made if it isn't open yet ('' shows Home). Nothing
+// is started: openProject does that, for a click on Home.
 function selectProject(key: string): void {
+    if (key) {
+        const { hostId, name } = splitProjectKey(key);
+        if (!projectTabs.has(key) && !findProject(hostId, name)) key = '';
+        else ensureProjectTab(hostId, name);
+    }
+    activeTabKey = key;
     selectedProjectKey = key;
-    clearAttention(key);
+    if (key) clearAttention(key);
     const { hostId, name } = splitProjectKey(key);
-    const session = sessionForProject(hostId, name);
+    const session = key ? sessionForProject(hostId, name) : undefined;
     activeTerminalId = session ? session.id : '';
-
-    // Highlight in place. A full re-render would work but would also rebuild
-    // every row's buttons for the sake of one class.
-    document.querySelectorAll<HTMLElement>('.project-row').forEach((row) => {
-        row.classList.toggle('selected', row.dataset.key === key);
-    });
+    if (popout) popoutShow(key);
     renderWorkspace();
+    renderTabStrip();
     if (session) setTimeout(() => { fitTerminal(session); session.term.focus(); }, 30);
 }
 
-// What the workspace shows when no terminal is up: the selected project and
-// what can be done with it, or a pointer at the list when nothing is selected.
+// Home or the showing tab, each tab's app following its project's state, and
+// the docks' details and controls.
 function renderWorkspace(): void {
     const workspace = document.getElementById('workspace');
-    if (!workspace) return;
-
-    for (const session of terminalSessions.values()) {
-        session.view.classList.toggle('active', session.id === activeTerminalId);
-        // A project started, stopped or reloaded since: its preview follows.
-        syncSessionPreview(session);
-    }
-
+    const home = document.getElementById('home-view');
+    if (!workspace || !home) return;
+    home.style.display = activeTabKey ? 'none' : '';
+    workspace.style.display = activeTabKey ? '' : 'none';
     const placeholder = document.getElementById('workspace-placeholder');
-    if (!placeholder) return;
-    if (terminalSessions.has(activeTerminalId)) {
-        placeholder.style.display = 'none';
-        return;
+    if (placeholder) placeholder.style.display = 'none';
+
+    for (const tab of projectTabs.values()) {
+        tab.view.classList.toggle('active', tab.key === activeTabKey);
+        // A project started, stopped or reloaded since: its app follows.
+        syncSessionPreview(tab);
+        renderDockHead(tab);
+        if (!sessionForProject(tab.hostId, tab.project)) renderDockIdle(tab);
+        const parsed = findProject(tab.hostId, tab.project);
+        const ideaKey = tab.key;
+        if (parsed && (parsed as any).has_idea && !ideaCache.has(ideaKey)) void loadProjectIdea(tab.hostId, tab.project, ideaKey);
+        const idea = ideaCache.get(ideaKey);
+        const controls = tab.dock.querySelector('.dock-controls');
+        if (idea && controls && !controls.querySelector('.workspace-idea')) {
+            controls.insertAdjacentHTML('beforeend', `
+                <details class="workspace-idea" data-testid="workspace-idea">
+                    <summary>${tr('panel.workspace.idea')}</summary>
+                    <p class="workspace-idea-text" data-no-i18n>${escapeHtml(idea)}</p>
+                </details>`);
+        }
     }
-    placeholder.style.display = '';
-
-    const { hostId, name } = splitProjectKey(selectedProjectKey);
-    const parsed = selectedProjectKey
-        ? projects.find((p) => ((p as any).hostId || 'local') === hostId && p.name === name)
-        : undefined;
-
-    if (!parsed) {
-        placeholder.innerHTML = `
-            <div class="workspace-empty" data-testid="workspace-empty">
-                <img src="../assets/head-96.png" alt="" width="64" height="64">
-                <h2>${tr('panel.workspace.pickProject')}</h2>
-                <p>${tr('panel.workspace.pickProjectHint', { icon: icon('sparkles') })}</p>
-                <button class="btn btn-create" onclick="showCreateWithAI()">${tr('common.createWithAi')}</button>
-            </div>`;
-        return;
-    }
-
-    const project = withMetadata(parsed);
-    const disabled = isDisabled(parsed);
-    const key = selectedProjectKey;
-    const idea = ideaCache.get(key);
-    if (idea === undefined && (parsed as any).has_idea) void loadProjectIdea(hostId, name, key);
-    placeholder.innerHTML = `
-        <div class="workspace-empty" data-testid="workspace-project-${escapeHtml(project.name)}">
-            <div class="workspace-emoji">${projectEmoji(parsed)}</div>
-            <h2>${escapeHtml(project.display_name || project.name)}</h2>
-            ${project.description ? `<p>${escapeHtml(project.description)}</p>` : ''}
-            <div class="project-urls">${projectUrls(parsed)}</div>
-            ${disabled
-                ? `<p class="form-help">${tr('panel.workspace.disabledHint')}</p>`
-                : `<button class="btn btn-create" data-testid="workspace-modify"
-                           onclick="modifyWithAI('${escapeHtml(project.name)}')">${tr('panel.workspace.openAiSession')}</button>`}
-            ${idea ? `
-            <details class="workspace-idea" data-testid="workspace-idea">
-                <summary>${tr('panel.workspace.idea')}</summary>
-                <p class="workspace-idea-text" data-no-i18n>${escapeHtml(idea)}</p>
-            </details>` : ''}
-        </div>`;
+    applyDockPlace();    renderTabStrip();
 }
 
 // Each project's original idea (x-metadata, saved by Create with AI), by
@@ -7211,16 +7601,17 @@ async function loadProjectIdea(hostId: string, name: string, key: string): Promi
     let idea = '';
     try { idea = await ipcRenderer.invoke('project-idea-get', hostId, name) || ''; } catch { /* none */ }
     ideaCache.set(key, idea);
-    if (idea && selectedProjectKey === key && !terminalSessions.has(activeTerminalId)) renderWorkspace();
+    if (idea && projectTabs.has(key)) renderWorkspace();
 }
 
-// Tile terminals resize when a tile expands or the window changes, so the pty
-// has to be told the new size or its output wraps at the old width.
+// The pty has to be told the terminal's size whenever it changes, or its
+// output wraps at the old width.
 function fitTerminal(session: TerminalSession): void {
-    // A hidden view measures as zero and would resize the pty to nothing; so
-    // does the terminal while the App tab is showing. It is fitted again when
-    // its tab comes back (setSessionTab).
-    if (!session.view.classList.contains('active') || sessionTab(session) !== 'terminal') return;
+    // A hidden tab measures as zero and would resize the pty to nothing. It is
+    // fitted again when its tab comes back (selectProject).
+    if (!session.view.classList.contains('active')) return;
+    const viewport = sq(session, '.session-viewport');
+    if (!viewport || viewport.clientWidth === 0 || viewport.clientHeight === 0) return;
     try {
         session.fit.fit();
         ipcRenderer.invoke('pty-resize', session.id, session.term.cols, session.term.rows);
@@ -7229,30 +7620,33 @@ function fitTerminal(session: TerminalSession): void {
     }
 }
 
-// One observer for the whole workspace. It covers the window resizing, the
-// sidebar changing width, and a view becoming visible — every case in which the
-// terminal's column count goes stale.
+// One observer for every terminal's box. It covers the window resizing, the
+// dock being dragged or moved, and a tab becoming visible: every case in which
+// the terminal's column count goes stale.
 let workspaceObserver: ResizeObserver | null = null;
 let fitPending = false;
-function watchWorkspaceSize(): void {
-    const workspace = document.getElementById('workspace');
-    if (!workspace || workspaceObserver) return;
-    workspaceObserver = new ResizeObserver(() => {
-        if (fitPending) return;
-        fitPending = true;
-        requestAnimationFrame(() => {
-            fitPending = false;
-            const active = terminalSessions.get(activeTerminalId);
-            if (active) fitTerminal(active);
+function watchWorkspaceSize(viewport?: Element | null): void {
+    if (!workspaceObserver) {
+        workspaceObserver = new ResizeObserver(() => {
+            if (fitPending) return;
+            fitPending = true;
+            requestAnimationFrame(() => {
+                fitPending = false;
+                const active = terminalSessions.get(activeTerminalId);
+                if (active) fitTerminal(active);
+            });
         });
-    });
-    workspaceObserver.observe(workspace);
+        const workspace = document.getElementById('workspace');
+        if (workspace) workspaceObserver.observe(workspace);
+    }
+    if (viewport) workspaceObserver.observe(viewport);
 }
 
 function sessionStatus(session: TerminalSession): void {
-    const label = session.view.querySelector('.session-status');
+    const label = sq(session, '.session-status');
     if (label) label.textContent = session.status;
     session.view.classList.toggle('exited', session.exited);
+    dockOfView(session.view)?.classList.toggle('exited', session.exited);
 }
 
 // Type text into a session as if pasted, then press Enter.
@@ -7269,12 +7663,13 @@ function typeIntoSession(session: TerminalSession, text: string): void {
     setTimeout(() => ipcRenderer.invoke('pty-input', session.id, '\r'), 80);
 }
 
-// The chrome around a session: a bar that names it and its profile, shows its
-// status, sizes its text, and ends it; the terminal; and the compose box.
+// A session's part of its tab's dock: a bar that names it and its profile,
+// shows its status, sizes its text, and ends it; the terminal; and the
+// compose box.
 function buildSessionView(session: TerminalSession): HTMLElement {
     const project = escapeHtml(session.project);
     const view = document.createElement('div');
-    view.className = 'session-view';
+    view.className = 'dock-live';
     view.dataset.sessionId = session.id;
     view.dataset.testid = `session-${session.project}`;
 
@@ -7297,46 +7692,6 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     bar.querySelector('.font-smaller')!.addEventListener('click', () => nudgeTerminalFontSize(-1));
     bar.querySelector('.font-larger')!.addEventListener('click', () => nudgeTerminalFontSize(1));
     bar.querySelector('.session-close')!.addEventListener('click', () => killTerminal(session.id));
-
-    // The app itself, above the terminal: whatever the agent just changed,
-    // without leaving Zeltro. The page goes in once the project has an address
-    // (syncSessionPreview).
-    const preview = document.createElement('div');
-    preview.className = 'session-preview';
-    preview.innerHTML = `
-        <div class="preview-bar">
-            <button class="icon-btn preview-back" disabled data-testid="preview-back-${project}" onclick="previewBack('${project}')"
-                    title="${tr('panel.preview.back')}" data-i18n-title="panel.preview.back" aria-label="${tr('panel.preview.back')}" data-i18n-aria-label="panel.preview.back">${icon('back')}</button>
-            <button class="icon-btn preview-forward" disabled data-testid="preview-forward-${project}" onclick="previewForward('${project}')"
-                    title="${tr('panel.preview.forward')}" data-i18n-title="panel.preview.forward" aria-label="${tr('panel.preview.forward')}" data-i18n-aria-label="panel.preview.forward">${icon('forward')}</button>
-            <button class="icon-btn preview-reload" data-testid="preview-reload-${project}" onclick="previewReload('${project}')"
-                    title="${tr('panel.preview.reload')}" data-i18n-title="panel.preview.reload" aria-label="${tr('panel.preview.reload')}" data-i18n-aria-label="panel.preview.reload">${icon('reload')}</button>
-            <button class="btn btn-secondary btn-small preview-pick" aria-pressed="false" data-testid="preview-pick-${project}" onclick="previewPick('${project}')"
-                    title="${tr('panel.preview.pickTitle')}" data-i18n-title="panel.preview.pickTitle">${icon('pick')}<span data-i18n="panel.preview.pick">${tr('panel.preview.pick')}</span></button>
-            <input class="preview-address" type="text" spellcheck="false" data-testid="preview-address-${project}"
-                   aria-label="${tr('panel.preview.address')}" data-i18n-aria-label="panel.preview.address">
-            <button class="icon-btn preview-external" data-testid="preview-external-${project}" onclick="previewOpenExternal('${project}')"
-                    title="${tr('panel.preview.openExternal')}" data-i18n-title="panel.preview.openExternal" aria-label="${tr('panel.preview.openExternal')}" data-i18n-aria-label="panel.preview.openExternal">${icon('external')}</button>
-        </div>
-        <div class="preview-body">
-            <div class="preview-message" data-testid="preview-message-${project}"></div>
-        </div>`;
-    const address = preview.querySelector('.preview-address') as HTMLInputElement;
-    address.addEventListener('keydown', (e: KeyboardEvent) => {
-        if (e.key !== 'Enter') return;
-        e.preventDefault();
-        previewGo(session.project, address.value);
-    });
-
-    // App and Terminal, one showing at a time, under the session's bar.
-    const tabs = document.createElement('div');
-    tabs.className = 'session-tabs';
-    tabs.setAttribute('role', 'tablist');
-    tabs.innerHTML = `
-        <button class="session-tab" role="tab" data-tab="preview" data-testid="session-tab-preview-${project}">${icon('globe')}<span data-i18n="panel.session.tabApp">${tr('panel.session.tabApp')}</span><span class="tab-dot"></span></button>
-        <button class="session-tab" role="tab" data-tab="terminal" data-testid="session-tab-terminal-${project}">${icon('terminal')}<span data-i18n="panel.session.tabTerminal">${tr('panel.session.tabTerminal')}</span><span class="tab-dot"></span></button>`;
-    tabs.querySelectorAll<HTMLElement>('.session-tab').forEach((b) =>
-        b.addEventListener('click', () => setSessionTab(session, b.dataset.tab as SessionTab)));
 
     const viewport = document.createElement('div');
     viewport.className = 'session-viewport';
@@ -7415,18 +7770,8 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     });
 
     view.appendChild(bar);
-    view.appendChild(tabs);
-    view.appendChild(preview);
     view.appendChild(viewport);
     view.appendChild(compose);
-    // Built on the terminal so xterm can measure itself; openAgentTerminal
-    // turns to the app once the agent has started at that size.
-    const first: SessionTab = 'terminal';
-    view.dataset.tab = first;
-    tabs.querySelectorAll<HTMLElement>('.session-tab').forEach((b) => {
-        b.classList.toggle('active', b.dataset.tab === first);
-        b.setAttribute('aria-selected', String(b.dataset.tab === first));
-    });
     // Tagged above, so a language change relabels the parts that stay put.
     applyI18n(view);
     // A new view has to agree with the current dictation setting, not the markup.
@@ -7890,7 +8235,7 @@ function renderDictationStatus(): void {
 // feature existed. A disabled control is discoverable; an absent one is not.
 function refreshMicButtons(): void {
     const ready = dictationEnabled() && Boolean(whisperPipeline);
-    document.querySelectorAll('.mic-button').forEach((b) => {
+    inAllWindows('.mic-button').forEach((b) => {
         const button = b as HTMLButtonElement;
         button.style.display = '';
         button.disabled = !ready;
@@ -8297,16 +8642,20 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
         startedAt: new Date().toISOString(),
         view: document.createElement('div')
     };
-    session.view = buildSessionView(session);
+    // In the project's tab: its view is the session's view, and the session's
+    // bar, terminal and message box go in the tab's dock.
+    const tab = ensureProjectTab(hostId, project);
+    session.view = tab.view;
+    const live = buildSessionView(session);
+    const slot = tab.dock.querySelector('.dock-session') as HTMLElement;
+    slot.innerHTML = '';
+    slot.appendChild(live);
     renderAgentSummary(session);
     terminalSessions.set(id, session);
-    workspace.appendChild(session.view);
 
-    // The view has to be visible before xterm measures it, or the first fit
+    // The tab has to be showing before xterm measures it, or the first fit
     // reports zero rows and the pty starts sized for nothing.
-    selectedProjectKey = projectKey(hostId, project);
-    activeTerminalId = id;
-    renderWorkspace();
+    selectProject(tab.key);
     term.open(pane);
     // xterm labels its hidden input for screen readers itself, in English.
     term.textarea?.setAttribute('data-i18n-aria-label', 'panel.session.terminalInput');
@@ -8326,7 +8675,7 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
         session.activityTitle = /^[^\s:]+:\s*[~/]|^[~/]|^[a-z]:[\\/]|^(claude( code)?|codex|gemini|qwen( code)?|aider|opencode|agy|antigravity( cli)?|hermes( agent)?)$/i.test(clean) ? '' : clean;
         renderAgentSummary(session);
     });
-    watchWorkspaceSize();
+    watchWorkspaceSize(live.querySelector('.session-viewport'));
     renderProjects();
     fitTerminal(session);
     term.focus();
@@ -8966,8 +9315,6 @@ ipcRenderer.on('pty-data', (_event: any, payload: { sessionId: string; data: str
     if (session) {
         session.term.write(payload.data);
         session.lastOutputAt = Date.now();
-        flagSessionTab(session, 'terminal');
-        checkTerminalQuestion(session);
     }
     noteOutput(payload.sessionId);
 });
@@ -10124,7 +10471,10 @@ async function renameProject(oldName: string, newName: string, github: boolean):
     // Everything here that is keyed on the old name follows it.
     const oldKey = projectKey(hostId, oldName);
     const newKey = projectKey(hostId, renamed);
-    if (selectedProjectKey === oldKey) selectedProjectKey = newKey;
+    // Its tab is made again under the new name: the name is in its buttons.
+    const hadTab = projectTabs.has(oldKey);
+    const wasShowing = activeTabKey === oldKey;
+    if (hadTab) closeProjectTab(oldKey);
     const idea = ideaCache.get(oldKey);
     if (idea !== undefined) { ideaCache.delete(oldKey); ideaCache.set(newKey, idea); }
     tileNotices.delete(oldName);
@@ -10132,6 +10482,7 @@ async function renameProject(oldName: string, newName: string, github: boolean):
     clearAttention(oldKey);
     const listed = projects.find((p) => p.name === oldName && ((p as any).hostId || 'local') === hostId);
     if (listed) listed.name = renamed;
+    if (hadTab) { ensureProjectTab(hostId, renamed); if (wasShowing) selectProject(newKey); else renderTabStrip(); }
 
     track('project_renamed', { method: out.kind === 'folder' ? 'folder' : 'docker' });
     if (out.start_error) showError(tr('flow.rename.notRestarted', { name: renamed }));

@@ -55,38 +55,42 @@
         </header>
 
         <!-- Main Content -->
+        <!-- Free for personal use; shown until a valid commercial key is in
+             (Shawn: always visible until licensed, no dismiss). Across the top,
+             under the header (Shawn, Nov 2026). -->
+        <div id="license-panel" class="license-panel license-bar" data-testid="license-panel" style="display: none;">
+            <strong class="license-panel-title" data-i18n="license.panel.title">🔑 Commercial use needs a license</strong>
+            <p data-i18n="license.panel.text">Free for personal use. Using Zeltro for work? A lifetime commercial license covers your whole business.</p>
+            <div class="license-panel-actions">
+                <button class="btn btn-primary btn-small" data-testid="license-buy"
+                        onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
+                <button class="btn btn-secondary btn-small" data-testid="license-enter"
+                        onclick="showSettings('license')" data-i18n="license.panel.enterKey">Enter key</button>
+            </div>
+        </div>
         <div id="update-banner" class="update-banner" data-testid="update-banner" style="display: none;"></div>
         <!--
-            Projects stacked down the left; the selected project's AI session
-            fills everything to the right, top to bottom and edge to edge. The
-            list is the tab strip — a row with a live session carries a
-            terminal badge, and selecting it brings that session up.
+            Tabs (Shawn, Nov 2026): Home, the grid of projects, whose buttons
+            only start or open a project; and one tab per open project, with
+            its app filling the tab and a dock beside it (right, bottom or its
+            own window, like Chrome's developer tools) holding the project's
+            details, its controls, the AI's terminal and the message box.
         -->
+        <nav id="app-tabs" class="app-tabs" role="tablist" data-testid="app-tabs"></nav>
         <main class="main-content workspace-layout">
-            <aside class="project-sidebar" data-testid="project-sidebar">
-                <!-- Free for personal use; shown until a valid commercial key is in
-                     (Shawn: always visible until licensed, no dismiss). -->
-                <div id="license-panel" class="license-panel" data-testid="license-panel" style="display: none;">
-                    <strong class="license-panel-title" data-i18n="license.panel.title">🔑 Commercial use needs a license</strong>
-                    <p data-i18n="license.panel.text">Free for personal use. Using Zeltro for work? A lifetime commercial license covers your whole business.</p>
-                    <div class="license-panel-actions">
-                        <button class="btn btn-primary btn-small" data-testid="license-buy"
-                                onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
-                        <button class="btn btn-secondary btn-small" data-testid="license-enter"
-                                onclick="showSettings('license')" data-i18n="license.panel.enterKey">Enter key</button>
+            <section id="home-view" class="home-view" data-testid="home-view">
+                <div class="home-toolbar">
+                    <!-- Outside #project-filters on purpose: that bar is rebuilt on every
+                         render, which would take the cursor out of the box mid-word. -->
+                    <div class="project-search">
+                        <input type="search" id="project-search" data-testid="project-search" autocomplete="off" spellcheck="false"
+                               placeholder="Search projects" aria-label="Search projects"
+                               data-i18n-placeholder="dash.filters.search" data-i18n-aria-label="dash.filters.search"
+                               oninput="setProjectSearch(this.value)" onkeydown="projectSearchKey(event)">
                     </div>
+                    <div id="project-filters" class="project-filters" data-testid="project-filters"></div>
                 </div>
-                <!-- Outside #project-filters on purpose: that bar is rebuilt on every
-                     render, which would take the cursor out of the box mid-word. -->
-                <div class="project-search">
-                    <input type="search" id="project-search" data-testid="project-search" autocomplete="off" spellcheck="false"
-                           placeholder="Search projects" aria-label="Search projects"
-                           data-i18n-placeholder="dash.filters.search" data-i18n-aria-label="dash.filters.search"
-                           oninput="setProjectSearch(this.value)" onkeydown="projectSearchKey(event)">
-                </div>
-                <div id="project-filters" class="project-filters" data-testid="project-filters"></div>
-
-                <div id="projects-grid" data-testid="projects-grid" class="project-list">
+                <div id="projects-grid" data-testid="projects-grid" class="project-grid">
                     <!-- Projects will be loaded here -->
                 </div>
 
@@ -106,10 +110,10 @@
                         </p>
                     </div>
                 </footer>
-            </aside>
+            </section>
 
-            <!-- Session views are appended here by the renderer and never
-                 rebuilt, so a status poll cannot touch a running terminal. -->
+            <!-- Each open project's view is appended here by the renderer and
+                 never rebuilt, so a status poll cannot touch a running terminal. -->
             <section id="workspace" class="workspace" data-testid="workspace">
                 <div id="workspace-placeholder" class="workspace-placeholder"></div>
             </section>
