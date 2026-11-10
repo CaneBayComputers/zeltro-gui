@@ -661,7 +661,6 @@
   "panel.session.largerText": "文字を大きく",
   "panel.session.messageAgent": "エージェントにメッセージ",
   "panel.session.working": "作業中…",
-  "panel.session.summaryEmpty": "エージェントの作業内容がここに表示されます。",
   "panel.session.sendTitle": "送信 (Ctrl+Enter)",
   "panel.session.smallerText": "文字を小さく",
   "panel.session.terminalInput": "ターミナル入力",

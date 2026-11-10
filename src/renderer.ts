@@ -1411,52 +1411,6 @@ function inAllWindows<T extends Element = Element>(selector: string): T[] {
 }
 window.addEventListener('beforeunload', () => { if (popout) { closingPopout = true; popout.close(); } });
 
-// The panel beside the message box: what the agent is on and what it last
-// said, since the terminal is behind its tab now (Shawn, Oct 2026).
-function renderAgentSummary(session: TerminalSession): void {
-    const panel = session.view.querySelector('.agent-summary');
-    if (!panel) return;
-    const title = panel.querySelector('.agent-summary-title') as HTMLElement;
-    const text = panel.querySelector('.agent-summary-text') as HTMLElement;
-    const empty = panel.querySelector('.agent-summary-empty') as HTMLElement;
-    title.textContent = session.activityTitle || '';
-    text.innerHTML = summaryHtml(session.summary?.text || '');
-    title.style.display = session.activityTitle ? '' : 'none';
-    text.style.display = session.summary?.text ? '' : 'none';
-    empty.style.display = session.activityTitle || session.summary?.text ? 'none' : '';
-}
-
-// Agents write their summaries in Markdown. The few pieces they use (bold,
-// code, bullets) are shown as such; everything else stays plain text, and all
-// of it is escaped first.
-function summaryHtml(text: string): string {
-    const inline = (s: string) => escapeHtml(s)
-        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-        .replace(/`([^`]+)`/g, '<code>$1</code>');
-    const out: string[] = [];
-    let list = false;
-    for (const line of text.split('\n')) {
-        const item = line.match(/^\s*[-*]\s+(.*)$/);
-        if (item) {
-            if (!list) { out.push('<ul>'); list = true; }
-            out.push(`<li>${inline(item[1]!)}</li>`);
-            continue;
-        }
-        if (list) { out.push('</ul>'); list = false; }
-        if (line.trim()) out.push(`<p>${inline(line.replace(/^#+\s*/, ''))}</p>`);
-    }
-    if (list) out.push('</ul>');
-    return out.join('');
-}
-
-function setAgentSummary(session: TerminalSession | undefined, text: string): void {
-    if (!session) return;
-    const clean = String(text || '').replace(/\s+\n/g, '\n').trim().slice(0, 2000);
-    if (!clean) return;
-    session.summary = { text: clean, at: Date.now() };
-    renderAgentSummary(session);
-}
-
 // "Working": the agent's screen is changing. Agents redraw while they think
 // (Claude Code's spinner) and go still when they wait for the person, so
 // recent output is a sign that holds for every agent, with or without hooks.
@@ -7632,9 +7586,6 @@ interface TerminalSession {
     view: HTMLElement;
     /** When the pty last printed: the "working" sign under the App tab. */
     lastOutputAt?: number;
-    /** What the agent says it is doing: its terminal title, and its latest summary. */
-    activityTitle?: string;
-    summary?: { text: string; at: number };
     /** The terminal question the App tab was last turned away from, if any. */
     promptShown?: string;
     promptSwitched?: boolean;
@@ -7881,11 +7832,6 @@ function buildSessionView(session: TerminalSession): HTMLElement {
         <textarea class="tile-compose-input" rows="3"
                   data-testid="compose-input-${project}"
                   placeholder="${tr('panel.session.composePlaceholder')}" data-i18n-placeholder="panel.session.composePlaceholder"></textarea>
-        <div class="agent-summary" data-testid="agent-summary-${project}" aria-live="polite">
-            <div class="agent-summary-title"></div>
-            <div class="agent-summary-text"></div>
-            <div class="agent-summary-empty" data-i18n="panel.session.summaryEmpty">${tr('panel.session.summaryEmpty')}</div>
-        </div>
         <div class="tile-compose-actions">
             <button class="btn btn-secondary btn-small"
                     data-testid="compose-attach-${project}"
@@ -8803,7 +8749,6 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     const slot = tab.dock.querySelector('.dock-session') as HTMLElement;
     slot.innerHTML = '';
     slot.appendChild(live);
-    renderAgentSummary(session);
     terminalSessions.set(id, session);
 
     // The tab has to be showing before xterm measures it, or the first fit
@@ -8816,17 +8761,6 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     term.onData((data: string) => {
         if (data.includes('\r')) noteTurnStarted(id);
         ipcRenderer.invoke('pty-input', id, data);
-    });
-    // Agents name what they are on in the terminal's title (Claude Code keeps
-    // it to a few words). Shown in the summary panel, without the spinner.
-    term.onTitleChange((title: string) => {
-        const clean = String(title || '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
-        // Only a title that says what the agent is on. Where it is ("shawn:
-        // ~/zeltro-projects/app", a path) or which program ("Claude Code", or
-        // ConPTY's "C:\WINDOWS\System32\wsl.exe" until the agent sets one) says
-        // nothing the panel needs.
-        session.activityTitle = /^[^\s:]+:\s*[~/]|^[~/]|^[a-z]:[\\/]|^(claude( code)?|codex|gemini|qwen( code)?|aider|opencode|agy|antigravity( cli)?|hermes( agent)?)$/i.test(clean) ? '' : clean;
-        renderAgentSummary(session);
     });
     watchWorkspaceSize(live.querySelector('.session-viewport'));
     renderProjects();
@@ -11992,7 +11926,6 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
         case 'event':
             // A finished turn can carry the agent's last message (the CLI's
             // hook reads it), which is the summary until the next one.
-            if (a.event === 'turn-done' && typeof a.message === 'string') setAgentSummary(src.session, a.message);
             handleGuiEvent(src, String(a.event));
             return;
         case 'screenshot': {
@@ -12024,9 +11957,9 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
             return;
         }
         case 'status': {
-            // `zeltro gui status "<what I'm doing / what changed>"`: a line for
-            // the panel beside the message box. Does not wait, like notify.
-            setAgentSummary(src.session, String(a.text || ''));
+            // `zeltro gui status "<text>"`: it went to a panel beside the
+            // message box, which Shawn dropped (Nov 2026). Still accepted, so
+            // an agent that calls it gets no error; it shows nothing now.
             return;
         }
         case 'preview': {

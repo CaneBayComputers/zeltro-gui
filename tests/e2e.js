@@ -4785,12 +4785,12 @@ async function run() {
         check('the agent can refresh the preview, and a finished turn refreshes it',
           /case 'preview': \{[^]*?refreshSessionPreview\(src\.session, path\)/.test(rendP)
           && /if \(event === 'turn-done' \|\| event === 'build-done'\) refreshSessionPreview\(src\.session\);/.test(rendP));
-        // With the terminal behind its tab, the message box says the agent is
-        // working and shows what it says it is doing (Shawn, Oct 2026).
-        check('the message box shows when the agent is working, and a panel beside it with what it is doing',
+        // The message box says the agent is working; the panel beside it with
+        // what the agent said it was doing was dropped (Shawn, Nov 2026), and
+        // `zeltro gui status` is still accepted, quietly.
+        check('the message box shows when the agent is working; no "what it is doing" panel; gui status still accepted',
           /session\.view\.classList\.toggle\('agent-busy', working\)/.test(rendP)
-          && /term\.onTitleChange\(/.test(rendP) && /case 'status': \{[^]*?setAgentSummary\(src\.session/.test(rendP)
-          && /a\.event === 'turn-done' && typeof a\.message === 'string'\) setAgentSummary/.test(rendP));
+          && !/agent-summary/.test(rendP) && /case 'status': \{[^}]*return;/.test(rendP));
         check('an agent can screenshot its app (off screen when another project is showing) and file a bug in Bugsink',
           /case 'screenshot': \{[^]*?screenshotForAgent\(src\.session, path\)/.test(rendP)
           && /classList\.add\('capturing'\)/.test(rendP) && /Promise\.race\(\[page\.capturePage\(\)/.test(rendP)
@@ -4800,8 +4800,6 @@ async function run() {
           && /EXCLUDE_UPLOADS_SCRIPT\(`\$\{projectsDir\}\/\$\{projectName\}`\)/.test(mainP));
         check('a session opened before the first capability check still gets ZELTRO_GUI_SESSION',
           /if \(!hostGuiActions\.has\(hostId\)\) await aiCapsOf\(hostId\)/.test(mainP));
-        check('the summary panel skips path-only titles and shows the agent\'s Markdown as formatting',
-          /\^\[\^\\s:\]\+:\\s\*\[~\/\]/.test(rendP) && /text\.innerHTML = summaryHtml\(/.test(rendP));
         check('an agent\'s question can be answered by typing, not only by its options',
           /const allowText = a\.allow_text === true \|\| options\.length === 0;/.test(rendP));
         // "Chat about element": the picker runs in a world of its own inside

@@ -661,7 +661,6 @@
   "panel.session.largerText": "放大文字",
   "panel.session.messageAgent": "给智能体发消息",
   "panel.session.working": "工作中…",
-  "panel.session.summaryEmpty": "代理正在做的事会显示在这里。",
   "panel.session.sendTitle": "发送（Ctrl+Enter）",
   "panel.session.smallerText": "缩小文字",
   "panel.session.terminalInput": "终端输入",

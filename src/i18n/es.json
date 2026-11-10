@@ -691,7 +691,6 @@
   "panel.session.largerText": "Texto más grande",
   "panel.session.messageAgent": "Enviar mensaje al agente",
   "panel.session.working": "Trabajando…",
-  "panel.session.summaryEmpty": "Aquí se muestra lo que está haciendo el agente.",
   "panel.session.sendTitle": "Enviar (Ctrl+Enter)",
   "panel.session.smallerText": "Texto más pequeño",
   "panel.session.terminalInput": "Entrada del terminal",
