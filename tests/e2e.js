@@ -2024,8 +2024,9 @@ async function run() {
       check('…with no price shown anywhere in it', ![empty, good, down].some((r) => /\$\s?\d|US\$|99[.,]99/.test(r.text)));
     }
 
-    // This computer's own CLI updates automatically too, on its own switch:
-    // on for the installed app, off when running from source (a dev checkout).
+    // This computer's own CLI updates itself too, quietly, on by default in
+    // every build (Shawn, Nov 2026); a checkout with commits or edits of its
+    // own is left alone.
     {
       const r = await win.evaluate(async () => {
         const ipc = require('electron').ipcRenderer;
@@ -2033,9 +2034,10 @@ async function run() {
         const out = { defaultOn: (await realInvoke.call(ipc, 'local-cli-auto')).on };
         const ran = [];
         let on = true;
+        let ahead = 0;
         ipc.invoke = async (ch, ...a) => {
           if (ch === 'local-cli-auto') return { on };
-          if (ch === 'cli-host-status' && a[0] === 'local') return { hostId: 'local', kind: 'git', local: 'aaa', remote: 'bbb', behind: 3, dirty: false };
+          if (ch === 'cli-host-status' && a[0] === 'local') return { hostId: 'local', kind: 'git', local: 'aaa', remote: 'bbb', behind: 3, dirty: false, ahead };
           if (ch === 'cli-host-update') { ran.push(a[0]); return { ok: true, output: '' }; }
           return realInvoke.call(ipc, ch, ...a);
         };
@@ -2047,6 +2049,9 @@ async function run() {
           ran.length = 0; on = false;
           await autoUpdateLocalCli();
           out.ranWhenOff = ran.slice();
+          ran.length = 0; on = true; ahead = 2;
+          await autoUpdateLocalCli();
+          out.ranWhenAhead = ran.slice();
         } finally {
           ipc.invoke = realInvoke;
           if (!hadLocal) dashboardHosts.splice(dashboardHosts.findIndex((h) => h.id === 'local'), 1);
@@ -2057,9 +2062,15 @@ async function run() {
         out.savedOff = (await realInvoke.call(ipc, 'local-cli-auto')).on;
         return out;
       });
-      check('this computer\'s CLI is left alone by default when Zeltro runs from source', r.defaultOn === false, JSON.stringify(r));
-      check('…with its switch on, a CLI that is behind gets updated; off, nothing runs',
-        JSON.stringify(r.ranWhenOn) === '["local"]' && r.ranWhenOff.length === 0, JSON.stringify(r));
+      check('this computer\'s CLI updates itself by default, even when Zeltro runs from source', r.defaultOn === true, JSON.stringify(r));
+      check('…a CLI that is behind gets updated; switched off, or with commits of its own, nothing runs',
+        JSON.stringify(r.ranWhenOn) === '["local"]' && r.ranWhenOff.length === 0 && r.ranWhenAhead.length === 0, JSON.stringify(r));
+      {
+        const rendU = require('fs').readFileSync(require('path').join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
+        check('…and the CLI is never offered in the update banner or badge: it updates itself, without a word',
+          /r\.behind > 0 && r\.id !== 'cli' && !\(r\.kind === 'app'/.test(rendU) && /updateStatus\.filter\(\(r\) => r\.behind > 0 && r\.id !== 'cli'\);/.test(rendU)
+          && !/showSuccess\(tr\('flow\.updates\.cliAutoUpdated'/.test(rendU));
+      }
       check('…and the switch is remembered', r.savedOn === true && r.savedOff === false, JSON.stringify(r));
     }
 

@@ -1862,6 +1862,7 @@ const CLI_STATUS_SCRIPT = [
   '  g fetch --quiet origin 2>/dev/null || echo FETCH=failed',
   '  echo "REMOTE=$(g rev-parse --short @{u} 2>/dev/null)"',
   '  echo "BEHIND=$(g rev-list --count HEAD..@{u} 2>/dev/null)"',
+  '  echo "AHEAD=$(g rev-list --count @{u}..HEAD 2>/dev/null)"',
   'else',
   '  u=$(g rev-parse --abbrev-ref --symbolic-full-name @{u} 2>/dev/null)',
   '  r=$(g ls-remote origin "refs/heads/${u#*/}" 2>/dev/null | cut -f1)',
@@ -1883,6 +1884,8 @@ interface CliHostStatus {
   /** Behind, by a count only a fetch could give. */
   behindUnknown?: boolean;
   dirty: boolean;
+  /** Commits here that aren't upstream: a checkout someone works in. Never auto-updated. */
+  ahead?: number;
   error?: string;
 }
 
@@ -1895,7 +1898,8 @@ ipcMain.handle('cli-host-status', async (_event: IpcMainInvokeEvent, hostId: str
   if (field('KIND') === 'package') return { ...base, kind: 'package' };
   if (field('FETCH') === 'failed') return { ...base, kind: 'git', local: field('LOCAL'), error: t('sys.update.fetchFailed') };
   return { ...base, kind: 'git', local: field('LOCAL'), remote: field('REMOTE'),
-    behind: Number(field('BEHIND')) || 0, behindUnknown: field('BEHIND_UNKNOWN') === '1', dirty: field('DIRTY') === '1' };
+    behind: Number(field('BEHIND')) || 0, behindUnknown: field('BEHIND_UNKNOWN') === '1', dirty: field('DIRTY') === '1',
+    ahead: Number(field('AHEAD')) || 0 };
 });
 
 // The installers chmod +x every script, and one (classify.sh) is committed
@@ -5290,9 +5294,13 @@ function termsAccepted(): boolean {
 // This computer's CLI, updated automatically or not. An installed app keeps it
 // current by default, like its remotes; a run from source leaves it alone, since
 // there the CLI is usually a checkout someone is working in.
+// On by default everywhere (Shawn, Nov 2026: the CLI updates itself, no
+// prompt), source copies included: only a clean checkout that's purely
+// behind its upstream is ever pulled, so a checkout someone works in (edits,
+// commits not pushed) is left alone. Settings can still turn it off.
 ipcMain.handle('local-cli-auto', async () => {
   const set = readUiSettings().autoUpdateLocalCli;
-  return { on: typeof set === 'boolean' ? set : app.isPackaged, explicit: typeof set === 'boolean' };
+  return { on: typeof set === 'boolean' ? set : true, explicit: typeof set === 'boolean' };
 });
 ipcMain.handle('set-local-cli-auto', async (_event: IpcMainInvokeEvent, on: boolean) => {
   writeUiSettings({ autoUpdateLocalCli: on === true });

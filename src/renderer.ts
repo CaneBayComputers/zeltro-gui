@@ -11219,8 +11219,9 @@ function renderUpdateBanner(): void {
                     onclick="dismissUpdateBanner()">${tr('flow.updates.later')}</button>`;
         return;
     }
-    // While it downloads there is nothing to do about it yet.
-    const behind = updateStatus.filter((r) => r.behind > 0 && !(r.kind === 'app' && r.appState === 'downloading'));
+    // While it downloads there is nothing to do about it yet. The CLI isn't
+    // offered here at all: it updates itself (autoUpdateHostClis).
+    const behind = updateStatus.filter((r) => r.behind > 0 && r.id !== 'cli' && !(r.kind === 'app' && r.appState === 'downloading'));
     if (behind.length === 0 || !autoUpdateCheckEnabled()) {
         bar.style.display = 'none';
         return;
@@ -11248,8 +11249,8 @@ async function checkUpdatesInBackground(): Promise<void> {
     // one restart (Shawn, Oct 2026: it should update itself).
     const appRow = updateStatus.find((r) => r.kind === 'app');
     if (appRow?.appState === 'available' && autoUpdateCheckEnabled()) void downloadAppUpdate(true);
-    const behind = [...updateStatus.filter((r) => r.behind > 0),
-        ...Object.values(hostCliStatus).filter((h) => h.kind === 'git' && h.behind > 0)];
+    // The CLI updates itself, so it's no reason for a badge.
+    const behind = updateStatus.filter((r) => r.behind > 0 && r.id !== 'cli');
     const badge = document.getElementById('update-badge');
     if (badge) {
         // Only shown when there is something to do. A permanent badge is
@@ -11304,6 +11305,8 @@ function renderUpdates(): void {
 interface HostCliStatus {
     hostId: string; kind: 'git' | 'package' | 'unknown';
     local: string; remote: string; behind: number; behindUnknown?: boolean; dirty: boolean; error?: string;
+    /** Commits of its own, not upstream: someone works in it. */
+    ahead?: number;
     updating?: boolean;
 }
 
@@ -11361,7 +11364,9 @@ async function runHostCliUpdate(hostId: string, quiet = false): Promise<boolean>
     renderUpdates();
     const result = await ipcRenderer.invoke('cli-host-update', hostId);
     const label = dashboardHosts.find((d) => d.id === hostId)?.label || hostId;
-    if (!quiet || !result.ok) {
+    // A background update says nothing either way: a failure shows in the
+    // Updates panel and is tried again at the next launch.
+    if (!quiet) {
         if (result.ok) showSuccess(tr('flow.updates.cliUpdated', { host: label }));
         else showError(tr('flow.updates.cliUpdateFailed', { host: label, detail: result.output || '' }));
     }
@@ -11378,10 +11383,17 @@ async function autoUpdateLocalCli(): Promise<void> {
     const setting = await ipcRenderer.invoke('local-cli-auto').catch(() => ({ on: false }));
     if (!setting?.on) return;
     const status: HostCliStatus | null = await ipcRenderer.invoke('cli-host-status', 'local').catch(() => null);
-    if (!status || status.kind !== 'git' || status.behind <= 0 || status.dirty || status.error) return;
-    const result = await ipcRenderer.invoke('cli-host-update', 'local');
-    if (result?.ok) showSuccess(tr('flow.updates.cliAutoUpdated', { hosts: tr('common.thisComputer') }));
-    else showError(tr('flow.updates.cliUpdateFailed', { host: tr('common.thisComputer'), detail: result?.output || '' }));
+    if (!status || !cliAutoUpdatable(status)) return;
+    // Quietly (Shawn, Nov 2026: no prompt, no message). A failure shows in
+    // the Updates panel, and is tried again at the next launch.
+    const result = await ipcRenderer.invoke('cli-host-update', 'local').catch(() => null);
+    track('cli_auto_update', { host_kind: 'local', result: result?.ok ? 'ok' : 'failed' });
+}
+
+// A CLI that updates itself: a clean checkout only behind its upstream. With
+// edits or commits of its own, someone works in it, and it's left alone.
+function cliAutoUpdatable(h: HostCliStatus): boolean {
+    return h.kind === 'git' && h.behind > 0 && !h.dirty && !h.error && !(h.ahead && h.ahead > 0);
 }
 
 // Startup: every remote host whose CLI is a clean checkout behind its upstream
@@ -11391,12 +11403,11 @@ async function autoUpdateHostClis(): Promise<void> {
     await autoUpdateLocalCli();
     if (!autoCliUpdates()) return;
     await refreshHostCliStatus();
-    const due = Object.values(hostCliStatus).filter((h) => h.kind === 'git' && h.behind > 0 && !h.dirty && !h.error);
-    const updated: string[] = [];
+    const due = Object.values(hostCliStatus).filter(cliAutoUpdatable);
     for (const h of due) {
-        if (await runHostCliUpdate(h.hostId, true)) updated.push(dashboardHosts.find((d) => d.id === h.hostId)?.label || h.hostId);
+        const ok = await runHostCliUpdate(h.hostId, true);
+        track('cli_auto_update', { host_kind: h.hostId === WSL_HOST ? 'wsl' : 'ssh', result: ok ? 'ok' : 'failed' });
     }
-    if (updated.length) showSuccess(tr('flow.updates.cliAutoUpdated', { hosts: updated.join(', ') }));
 }
 
 // An installed copy (the Windows installer) updates from GitHub Releases, not
