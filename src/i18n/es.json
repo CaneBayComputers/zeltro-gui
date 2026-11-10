@@ -608,7 +608,7 @@
   "panel.aiEditor.noLocalServer": "No se encontró ningún servidor local: escribe el nombre del modelo.",
   "panel.aiEditor.noModels": "No se pudieron listar los modelos de este endpoint: escribe el nombre del modelo.",
   "panel.aiEditor.nodeTooOld": "{agent} necesita Node {min}+. Este equipo tiene Node {major}, donde se instala con una advertencia EBADENGINE y no es compatible.",
-  "panel.aiEditor.noteAnthropicCompatible": "Debe ser compatible con Anthropic: un proxy LiteLLM para modelos locales, no una URL directa de Ollama.",
+  "panel.aiEditor.noteAnthropicCompatible": "Solo compatible con Anthropic: Ollama 0.14 o posterior en http://localhost:11434, o un proxy LiteLLM para otros servidores locales.",
   "panel.aiEditor.noteOpenAiCompatible": "Endpoint compatible con OpenAI.",
   "panel.aiEditor.modelFormatProvider": "Sin endpoint, usa proveedor/modelo, p. ej. openai/gpt-5.4-mini o anthropic/claude-sonnet-5-5.",
   "panel.aiEditor.modelFormatEndpoint": "Con endpoint, usa el nombre de modelo de ese servidor, p. ej. qwen3-coder:30b.",

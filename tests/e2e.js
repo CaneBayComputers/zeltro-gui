@@ -3433,8 +3433,11 @@ async function run() {
     await win.evaluate(() => { document.getElementById('ai-api-base').value = ''; });
     await win.selectOption('#ai-agent', 'claude');
     await win.waitForTimeout(250);
-    check('claude is offered no OpenAI-shaped endpoint chips',
-      await win.locator('#ai-endpoint-presets .endpoint-chip').count() === 0);
+    // Only Anthropic-shaped addresses: OpenRouter's /api and Ollama's root
+    // (0.14+), never an OpenAI-style /v1.
+    check('claude is offered only Anthropic-shaped endpoint chips: OpenRouter and Ollama',
+      JSON.stringify(await win.locator('#ai-endpoint-presets .endpoint-chip').evaluateAll((c) => c.map((x) => x.getAttribute('title'))))
+        === JSON.stringify(['https://openrouter.ai/api', 'http://localhost:11434']));
 
     await win.selectOption('#ai-agent', 'codex');
     await win.waitForTimeout(250);

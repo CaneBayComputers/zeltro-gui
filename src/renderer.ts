@@ -4620,7 +4620,7 @@ const AI_AGENT_RULES: Record<string, {
     prereqKey?: string;
 }> = {
     claude: { modelRequired: false, keyRequired: false, apiBase: true, apiBaseAdvanced: true,
-              apiBaseNoteKey: 'panel.aiEditor.noteAnthropicCompatible', endpoints: ['openrouter-anthropic'] },
+              apiBaseNoteKey: 'panel.aiEditor.noteAnthropicCompatible', endpoints: ['openrouter-anthropic', 'ollama-anthropic'] },
     codex:  { modelRequired: false, keyRequired: false, apiBase: true,
               apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible', endpoints: ['ollama', 'lmstudio', 'openrouter'] },
     gemini: { modelRequired: false, keyRequired: false, apiBase: false,
@@ -4646,7 +4646,8 @@ const AI_AGENT_RULES: Record<string, {
 
 function modelNeeded(agent: string, apiBase: string): boolean {
     const rules = AI_AGENT_RULES[agent];
-    return Boolean(rules?.modelRequired || (rules?.modelRequiredWithBase && apiBase.trim()));
+    // A local server (Ollama, LM Studio) has no default model: name one.
+    return Boolean(rules?.modelRequired || (rules?.modelRequiredWithBase && apiBase.trim()) || isLocalEndpoint(apiBase));
 }
 
 // The parts of the model field that depend on the endpoint as well as the
@@ -4677,8 +4678,10 @@ const AI_ENDPOINTS: Record<string, { label: string; url: string; key?: string }>
     ollama:     { label: 'Ollama',     url: 'http://localhost:11434/v1', key: 'ollama' },
     lmstudio:   { label: 'LM Studio',  url: 'http://localhost:1234/v1',  key: 'local' },
     openrouter: { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1' },
-    // Claude Code speaks Anthropic's format, which OpenRouter serves at /api.
-    'openrouter-anthropic': { label: 'OpenRouter', url: 'https://openrouter.ai/api' }
+    // Claude Code speaks Anthropic's format, which OpenRouter serves at /api,
+    // and Ollama 0.14 and later at its root (zeltro-cli docs/guide/cheap-models.md).
+    'openrouter-anthropic': { label: 'OpenRouter', url: 'https://openrouter.ai/api' },
+    'ollama-anthropic': { label: 'Ollama', url: 'http://localhost:11434', key: 'ollama' }
 };
 
 function isLocalEndpoint(url: string): boolean {
@@ -6098,13 +6101,15 @@ const AI_PROVIDERS: Record<string, AiProvider> = {
     // (no /v1); everything else takes its OpenAI-style /api/v1.
     'openrouter-claude': { id: 'openrouter-claude', label: 'OpenRouter', auth: 'endpoint', base: 'https://openrouter.ai/api' },
     openrouter:         { id: 'openrouter', label: 'OpenRouter', auth: 'endpoint', base: 'https://openrouter.ai/api/v1' },
+    // Ollama 0.14+ speaks Anthropic's format too, at its root, for Claude Code.
+    'ollama-claude':    { id: 'ollama-claude', label: 'Ollama', auth: 'endpoint', base: 'http://localhost:11434', key: 'ollama' },
     openai:             { id: 'openai', label: 'OpenAI', auth: 'endpoint', base: 'https://api.openai.com/v1' },
     ollama:             { id: 'ollama', label: 'Ollama', auth: 'endpoint', base: 'http://localhost:11434/v1', key: 'ollama' },
     lmstudio:           { id: 'lmstudio', label: 'LM Studio', auth: 'endpoint', base: 'http://localhost:1234/v1', key: 'local' },
     custom:             { id: 'custom', label: '', auth: 'endpoint', base: '' }
 };
 const AI_AGENT_PROVIDERS: Record<string, string[]> = {
-    claude: ['anthropic', 'openrouter-claude', 'custom'],
+    claude: ['anthropic', 'openrouter-claude', 'ollama-claude', 'custom'],
     codex: ['openai-own', 'custom'],
     agy: ['google'],
     gemini: ['google'],

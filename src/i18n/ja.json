@@ -578,7 +578,7 @@
   "panel.aiEditor.noLocalServer": "到達できるローカルサーバーがありません — モデル名を入力してください。",
   "panel.aiEditor.noModels": "このエンドポイントのモデル一覧を取得できませんでした — モデル名を入力してください。",
   "panel.aiEditor.nodeTooOld": "{agent} には Node {min} 以上が必要です。このマシンの Node は {major} で、EBADENGINE 警告付きでインストールされますがサポート対象外です。",
-  "panel.aiEditor.noteAnthropicCompatible": "Anthropic 互換である必要があります。ローカルモデルの場合は LiteLLM プロキシを使い、Ollama の URL を直接指定しないでください。",
+  "panel.aiEditor.noteAnthropicCompatible": "Anthropic 互換のみ：Ollama 0.14 以降（http://localhost:11434）、またはその他のローカルサーバーには LiteLLM プロキシ。",
   "panel.aiEditor.noteOpenAiCompatible": "OpenAI 互換のエンドポイントです。",
   "panel.aiEditor.modelFormatProvider": "エンドポイントなしの場合は provider/model 形式で指定します（例: openai/gpt-5.4-mini、anthropic/claude-sonnet-5-5）。",
   "panel.aiEditor.modelFormatEndpoint": "エンドポイントありの場合は、そのサーバーのモデル名を指定します（例: qwen3-coder:30b）。",
