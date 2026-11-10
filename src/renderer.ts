@@ -5405,6 +5405,7 @@ async function afterSetupSteps(): Promise<void> {
         while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 300));
         // Its own finish comes back here, through maybeResumeWslSetup.
         if (await maybeOfferGithub().catch(() => false)) return;
+        void checkStarterAtLaunch();
         if (!firstRunActive) return;
         firstRunActive = false;
         if (!dashboardHosts.length || projects.length) return;
@@ -6128,12 +6129,14 @@ let aiSetup: { firstRun: boolean; step: AiSetupStep; agent: string; provider: st
     /** The account the picked AI is already signed in to on this computer, if any. */
     signedInAs: string;
     /** What's selected on a choice screen: clicking a card selects, Continue goes on. */
-    choice: string } | null = null;
+    choice: string;
+    /** Opened because Zeltro's key ran out: the new AI takes its place. */
+    replaceStarter?: boolean } | null = null;
 
 // What the free credit runs: Claude Code, on Claude through Zeltro's proxy.
 const GIFT_AGENT = 'claude';
 
-async function openAiSetup(firstRun: boolean): Promise<void> {
+async function openAiSetup(firstRun: boolean, replaceStarter = false): Promise<void> {
     // Only the free credit's state decides the first screen, and it's known
     // here without asking anything. Which AIs this computer's Zeltro can run
     // (a zeltro run) comes in behind it, for the list of AIs.
@@ -6146,7 +6149,7 @@ async function openAiSetup(firstRun: boolean): Promise<void> {
     // GitHub's state on the host, asked now so the step after the AI needn't wait.
     if (firstRun) prefetchGithubStatus();
     const gift = !!starter?.available;
-    aiSetup = { firstRun, step: gift ? 'gift' : 'pick', agent: '', provider: '', history: [], signedInAs: '', choice: gift ? 'yes' : 'claude' };
+    aiSetup = { firstRun, step: gift ? 'gift' : 'pick', agent: '', provider: '', history: [], signedInAs: '', choice: gift ? 'yes' : 'claude', replaceStarter };
     track('ai_setup_shown', { first_run: firstRun, gift });
     renderAiSetup();
     showModal('ai-setup-modal');
@@ -6418,11 +6421,13 @@ async function saveAiSetupProfile(input: { auth: AiAuth; apiKey?: string; apiBas
     const result = await ipcRenderer.invoke('save-ai-profile', {
         name: freshProfileName(`${setupName(s.agent)}${input.suffix ? ` · ${input.suffix}` : ''}`),
         agent: s.agent, auth: input.auth, model: input.model || '', apiBase: input.apiBase || '', apiKey: input.apiKey || '',
-        // The first one is the default; adding more later doesn't change it.
-        makeDefault: s.firstRun || aiProfiles.length === 0
+        // The first one is the default; adding more later doesn't change it,
+        // except to take the place of Zeltro's used-up key.
+        makeDefault: s.firstRun || aiProfiles.length === 0 || !!s.replaceStarter
     });
     if (!result?.ok) throw new Error(result?.error || tr('panel.aiEditor.saveFailed'));
     await loadAiProfiles();
+    if (s.replaceStarter) void replaceStarterProfiles(result.id);
     return result.id;
 }
 
@@ -7590,6 +7595,8 @@ interface TerminalSession {
     profileLabel: string;
     /** The agent the profile runs; '' for a host default, read from the host. */
     agent: string;
+    /** The profile it was opened with ('' for none). */
+    profileId?: string;
     startedAt: string;
     view: HTMLElement;
     /** When the pty last printed: the "working" sign under the App tab. */
@@ -8753,6 +8760,7 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
         project, hostId,
         profileLabel: profile ? profile.name : '',
         agent: profile ? profile.agent : '',
+        profileId: options.profileId || '',
         startedAt: new Date().toISOString(),
         view: document.createElement('div')
     };
@@ -9504,6 +9512,10 @@ ipcRenderer.on('pty-data', (_event: any, payload: { sessionId: string; data: str
     if (session) {
         session.term.write(payload.data);
         session.lastOutputAt = Date.now();
+        // The proxy's own words when Zeltro's key has run out (or its token
+        // is gone): the agent prints them.
+        if (session.profileId && /starter credit is used up|starter token is not valid/i.test(payload.data)
+            && isStarterProfileId(session.profileId)) void starterGone();
     }
     noteOutput(payload.sessionId);
 });
@@ -11827,6 +11839,10 @@ function handleGuiEvent(src: { session?: TerminalSession | undefined; project: s
     // A finished turn has usually changed the app, so the preview shows it
     // without anyone pressing reload (Shawn, Oct 2026). On screen or not.
     if (event === 'turn-done' || event === 'build-done') refreshSessionPreview(src.session);
+    // On Zeltro's key, what's left is asked after each turn.
+    if ((event === 'turn-done' || event === 'build-done') && src.session?.profileId && isStarterProfileId(src.session.profileId)) {
+        void checkStarterBalance(src.session.profileId);
+    }
     if (sessionOnScreen(src.session)) return;
     if (event === 'turn-done') {
         if (notifyPref('turn')) markAttention(src.key, 'turn');
@@ -12210,6 +12226,75 @@ async function maybeShowLicenseNag(): Promise<void> {
 function closeLicenseNag(): void {
     document.getElementById('license-nag-modal')?.classList.remove('show');
     void afterLicenseStep();
+}
+
+// --- Zeltro's key used up -----------------------------------------------------------
+//
+// Someone on Zeltro's key alone, once it runs out (Shawn, Nov 2026): a
+// window says so, once per computer, and Connect my AI goes on to the AI
+// setup screens. Noticed from the proxy's own refusal in a session's output,
+// from what's left after each turn on that key, and once at launch when the
+// default AI is that key. The AI they connect becomes the default, the used
+// up one is removed, and sessions that ran on it start again on the new one.
+
+function isStarterProfileId(id: string): boolean {
+    const p = aiProfiles.find((x) => x.id === id);
+    return !!p && /\/api\/v1\/starter\//.test(p.apiBase || '');
+}
+
+async function checkStarterBalance(profileId: string): Promise<void> {
+    const r = await ipcRenderer.invoke('starter-balance', profileId).catch(() => null);
+    if (r?.gone) await starterGone();
+}
+
+let starterGoneShowing = false;
+async function starterGone(): Promise<void> {
+    if (starterGoneShowing) return;
+    starterGoneShowing = true;
+    try {
+        if (await ipcRenderer.invoke('starter-out-notified').catch(() => true)) return;
+        await ipcRenderer.invoke('starter-out-notified', true);
+        // After whatever window is up now (a first run, a sign-in).
+        while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 500));
+        track('starter_used_up_shown', {});
+        showModal('starter-out-modal');
+    } finally {
+        starterGoneShowing = false;
+    }
+}
+
+async function connectAfterStarter(): Promise<void> {
+    closeModal();
+    track('starter_used_up_connect', {});
+    await openAiSetup(false, true);
+}
+
+// The AI connected after Zeltro's key ran out takes its place: the default,
+// the used-up profile removed, and its sessions started again on the new AI
+// once the setup screens (and any sign-in) are done.
+async function replaceStarterProfiles(newId: string): Promise<void> {
+    await loadAiProfiles();
+    const starters = aiProfiles.filter((p) => p.id !== newId && /\/api\/v1\/starter\//.test(p.apiBase || ''));
+    if (!starters.length) return;
+    const ids = new Set(starters.map((p) => p.id));
+    const sessions = [...terminalSessions.values()].filter((s) => s.profileId && ids.has(s.profileId) && !s.exited);
+    for (const p of starters) await ipcRenderer.invoke('delete-ai-profile', p.id).catch(() => null);
+    await ipcRenderer.invoke('set-default-ai-profile', newId).catch(() => null);
+    await loadAiProfiles();
+    void renderAiProfileList();
+    if (!sessions.length) return;
+    while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 500));
+    for (const session of sessions) {
+        const { project, hostId } = session;
+        killTerminal(session.id);
+        await startResumeSession(project, hostId, newId);
+    }
+}
+
+// At launch: the default AI on Zeltro's key, and nothing left on it.
+async function checkStarterAtLaunch(): Promise<void> {
+    await loadAiProfiles().catch(() => null);
+    if (defaultAiProfileId && isStarterProfileId(defaultAiProfileId)) await checkStarterBalance(defaultAiProfileId);
 }
 
 // --- Report a problem ------------------------------------------------------------

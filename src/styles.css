@@ -4083,3 +4083,10 @@ body.popout-body { margin: 0; height: 100vh; overflow: hidden; display: flex; fl
     box-shadow: 0 0 24px rgba(var(--glow-rgb), 0.55), 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 .btn-add-project.btn-add-project-lg:hover { filter: brightness(1.12); transform: translateY(-1px); }
+
+/* Zeltro's key used up: said once, warmly, then on to the person's own AI. */
+.starter-out { text-align: center; padding: 0.4rem 0.6rem 0.2rem; }
+.starter-out-art { font-size: 3.2rem; line-height: 1; margin-bottom: 0.6rem; }
+.starter-out h4 { margin: 0 0 0.5rem; font-size: 1.3rem; }
+.starter-out p { margin: 0 auto 0.6rem; max-width: 28rem; color: var(--text-secondary); line-height: 1.5; }
+.starter-out-kept { font-size: 0.9rem; color: var(--text-muted) !important; }

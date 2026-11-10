@@ -5101,6 +5101,10 @@ async function run() {
           && /el\.style\.display = wslPhase === 'running' \? 'none' : ''/.test(rendA)
           && /m\.id === 'wsl-setup-modal' && wslPhase === 'running'/.test(rendA));
       }
+      check('when Zeltro\'s key runs out: one styled window per computer, then the AI setup, and the new AI replaces the key',
+        /ipcMain\.handle\('starter-balance'/.test(mainA) && /starter credit is used up\|starter token is not valid/.test(rendA)
+        && /if \(await ipcRenderer\.invoke\('starter-out-notified'\)/.test(rendA) && /showModal\('starter-out-modal'\)/.test(rendA)
+        && /await openAiSetup\(false, true\)/.test(rendA) && /if \(s\.replaceStarter\) void replaceStarterProfiles\(result\.id\)/.test(rendA));
       check('a used-up or spent free start is never offered again',
         /reason === 'used_up' \|\| reason === 'pool_exhausted'[^\n]*starterDone: true/.test(mainA));
     }

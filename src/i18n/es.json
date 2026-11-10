@@ -1204,5 +1204,11 @@
   "report.thanks": "Gracias, tu informe se ha enviado.",
   "report.failed": "No se pudo enviar el informe. Revisa tu conexión a internet e inténtalo de nuevo.",
   "report.off": "Esta copia de Zeltro no puede enviar informes.",
-  "report.terms": "Acepta primero los términos y luego envía el informe."
+  "report.terms": "Acepta primero los términos y luego envía el informe.",
+  "starterOut.title": "La clave de Zeltro se ha agotado",
+  "starterOut.headline": "¡Esperamos que hayas disfrutado creando!",
+  "starterOut.body": "Tu prueba con la clave de Zeltro ha terminado. Para seguir, conecta tu propia IA: una suscripción que ya tengas o una clave.",
+  "starterOut.kept": "Tus proyectos siguen aquí, tal como los dejaste.",
+  "starterOut.connect": "Conectar mi IA",
+  "starterOut.later": "Más tarde"
 }

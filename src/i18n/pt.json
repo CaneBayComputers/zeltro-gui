@@ -1204,5 +1204,11 @@
   "report.thanks": "Obrigado, seu relato foi enviado.",
   "report.failed": "Não foi possível enviar o relato. Verifique sua conexão com a internet e tente de novo.",
   "report.off": "Esta cópia do Zeltro não pode enviar relatos.",
-  "report.terms": "Aceite os termos primeiro e depois envie o relato."
+  "report.terms": "Aceite os termos primeiro e depois envie o relato.",
+  "starterOut.title": "A chave do Zeltro acabou",
+  "starterOut.headline": "Esperamos que você tenha curtido criar!",
+  "starterOut.body": "Seu teste com a chave do Zeltro terminou. Para continuar, conecte sua própria IA: uma assinatura que você já tem, ou uma chave.",
+  "starterOut.kept": "Seus projetos continuam aqui, do jeito que você deixou.",
+  "starterOut.connect": "Conectar minha IA",
+  "starterOut.later": "Depois"
 }

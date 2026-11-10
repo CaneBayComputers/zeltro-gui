@@ -1172,5 +1172,11 @@
   "report.thanks": "ありがとうございます。報告を送信しました。",
   "report.failed": "報告を送信できませんでした。インターネット接続を確認して、もう一度お試しください。",
   "report.off": "この Zeltro からは報告を送信できません。",
-  "report.terms": "先に利用規約に同意してから報告を送信してください。"
+  "report.terms": "先に利用規約に同意してから報告を送信してください。",
+  "starterOut.title": "Zeltro のキーを使い切りました",
+  "starterOut.headline": "作るのを楽しんでいただけましたか？",
+  "starterOut.body": "Zeltro のキーでのお試しは終了しました。続けるには、ご自身の AI を接続してください。お持ちのサブスクリプションか、キーを使えます。",
+  "starterOut.kept": "プロジェクトはすべてそのまま残っています。",
+  "starterOut.connect": "自分の AI を接続",
+  "starterOut.later": "あとで"
 }

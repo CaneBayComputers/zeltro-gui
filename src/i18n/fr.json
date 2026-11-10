@@ -1204,5 +1204,11 @@
   "report.thanks": "Merci, votre signalement a été envoyé.",
   "report.failed": "Le signalement n'a pas pu être envoyé. Vérifiez votre connexion internet et réessayez.",
   "report.off": "Cette copie de Zeltro ne peut pas envoyer de signalements.",
-  "report.terms": "Acceptez d'abord les conditions, puis envoyez le signalement."
+  "report.terms": "Acceptez d'abord les conditions, puis envoyez le signalement.",
+  "starterOut.title": "La clé de Zeltro est épuisée",
+  "starterOut.headline": "On espère que vous avez aimé créer !",
+  "starterOut.body": "Votre essai avec la clé de Zeltro est terminé. Pour continuer, connectez votre propre IA : un abonnement que vous avez déjà, ou une clé.",
+  "starterOut.kept": "Vos projets sont tous là, tels que vous les avez laissés.",
+  "starterOut.connect": "Connecter mon IA",
+  "starterOut.later": "Plus tard"
 }

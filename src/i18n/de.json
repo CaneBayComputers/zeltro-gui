@@ -1188,5 +1188,11 @@
   "report.thanks": "Danke, Ihr Bericht wurde gesendet.",
   "report.failed": "Der Bericht konnte nicht gesendet werden. Prüfen Sie Ihre Internetverbindung und versuchen Sie es erneut.",
   "report.off": "Aus dieser Zeltro-Kopie können keine Berichte gesendet werden.",
-  "report.terms": "Akzeptieren Sie zuerst die Bedingungen und senden Sie dann den Bericht."
+  "report.terms": "Akzeptieren Sie zuerst die Bedingungen und senden Sie dann den Bericht.",
+  "starterOut.title": "Zeltros Schlüssel ist aufgebraucht",
+  "starterOut.headline": "Wir hoffen, das Bauen hat Spaß gemacht!",
+  "starterOut.body": "Ihr Test mit Zeltros Schlüssel ist vorbei. Um weiterzumachen, verbinden Sie Ihre eigene KI: ein Abo, das Sie schon haben, oder einen Schlüssel.",
+  "starterOut.kept": "Ihre Projekte sind alle noch da, genau wie Sie sie verlassen haben.",
+  "starterOut.connect": "Meine KI verbinden",
+  "starterOut.later": "Später"
 }

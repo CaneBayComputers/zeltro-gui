@@ -1172,5 +1172,11 @@
   "report.thanks": "谢谢，你的报告已发送。",
   "report.failed": "报告没能发送。请检查网络连接后重试。",
   "report.off": "这个 Zeltro 副本无法发送报告。",
-  "report.terms": "请先接受条款，再发送报告。"
+  "report.terms": "请先接受条款，再发送报告。",
+  "starterOut.title": "Zeltro 的密钥已用完",
+  "starterOut.headline": "希望你玩得开心！",
+  "starterOut.body": "你用 Zeltro 密钥的试用已经结束。想继续的话，请连接你自己的 AI：你已有的订阅，或一个密钥。",
+  "starterOut.kept": "你的项目都还在，和你离开时一样。",
+  "starterOut.connect": "连接我的 AI",
+  "starterOut.later": "以后再说"
 }

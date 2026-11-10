@@ -710,6 +710,8 @@ interface UiSettings {
   firstRunVersion?: string;
   /** This computer's free starter credit was claimed, used up or ran out: don't offer it again. */
   starterDone?: boolean;
+  /** "Zeltro's key is used up" was shown (once per computer). */
+  starterOutNotified?: boolean;
   /** The installer's WSL step (windows-prepare.json `at`) has been counted. */
   prepareReported?: number;
 }
@@ -5378,6 +5380,32 @@ ipcMain.handle('starter-claim', async (_event: IpcMainInvokeEvent, format: strin
   // Gone for good: this computer had it, or the pool is spent. Not offered again.
   if (reason === 'used_up' || reason === 'pool_exhausted' || reason === 'claimed') writeUiSettings({ starterDone: true });
   return { ok: false, reason };
+});
+
+// What's left on a profile that runs on Zeltro's key (the starter proxy's
+// address), from the proxy's own count. `gone`: used up, or a token the
+// server no longer knows; either way that AI can't do anything more.
+function isStarterBase(base: string): boolean {
+  return /\/api\/v1\/starter\//.test(String(base || ''));
+}
+
+ipcMain.handle('starter-balance', async (_event: IpcMainInvokeEvent, profileId: string) => {
+  const profile = readAiProfiles().profiles.find((p) => p.id === profileId);
+  if (!profile || !isStarterBase(profile.apiBase)) return { ok: false, reason: 'not_starter' };
+  const key = decryptSecret(profile.apiKey);
+  if (!key) return { ok: false, reason: 'no_key' };
+  const url = profile.apiBase.replace(/\/api\/v1\/starter\/.*$/, '/api/v1/starter/status');
+  const out = await fetchJson(url, { Authorization: `Bearer ${key}`, Accept: 'application/json' }, 8000);
+  if (out && typeof out.remaining_usd === 'number') {
+    return { ok: true, remaining: out.remaining_usd, gone: out.remaining_usd <= 0 };
+  }
+  const reason = typeof out?.reason === 'string' ? out.reason : 'network';
+  return { ok: false, reason, gone: reason === 'invalid_token' || reason === 'used_up' };
+});
+
+ipcMain.handle('starter-out-notified', async (_event: IpcMainInvokeEvent, mark = false) => {
+  if (mark) writeUiSettings({ starterOutNotified: true });
+  return readUiSettings().starterOutNotified === true;
 });
 
 ipcMain.handle('terms-decline', async () => {

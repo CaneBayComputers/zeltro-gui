@@ -1462,6 +1462,29 @@
             </div>
         </div>
 
+        <!-- Zeltro's key used up (Shawn, Nov 2026): said once per computer, then
+             on to connecting the person's own AI. -->
+        <div id="starter-out-modal" class="modal" data-testid="starter-out-modal">
+            <div class="modal-content" style="max-width: 540px;">
+                <div class="modal-header">
+                    <h3 data-i18n="starterOut.title">Zeltro's key is used up</h3>
+                    <button class="modal-close" onclick="closeModal()">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <div class="starter-out" data-testid="starter-out">
+                        <div class="starter-out-art" aria-hidden="true">🚀</div>
+                        <h4 data-i18n="starterOut.headline">Hope you enjoyed building!</h4>
+                        <p data-i18n="starterOut.body">Your try-out on Zeltro's key has run out. To keep going, connect your own AI: a subscription you already have, or a key.</p>
+                        <p class="starter-out-kept" data-i18n="starterOut.kept">Your projects are all still here, just as you left them.</p>
+                    </div>
+                </div>
+                <div class="form-actions">
+                    <button class="btn btn-secondary" onclick="closeModal()" data-testid="starter-out-later" data-i18n="starterOut.later">Later</button>
+                    <button class="btn btn-primary" onclick="connectAfterStarter()" data-testid="starter-out-connect" data-i18n="starterOut.connect">Connect my AI</button>
+                </div>
+            </div>
+        </div>
+
         <!-- Report a problem: to Bugsink, no account needed (main.ts, user-report). -->
         <div id="report-modal" class="modal" data-testid="report-modal">
             <div class="modal-content" style="max-width: 560px;">

@@ -1188,5 +1188,11 @@
   "report.thanks": "Thanks, your report was sent.",
   "report.failed": "The report couldn't be sent. Check your internet connection and try again.",
   "report.off": "Reports can't be sent from this copy of Zeltro.",
-  "report.terms": "Accept the terms first, then send the report."
+  "report.terms": "Accept the terms first, then send the report.",
+  "starterOut.title": "Zeltro's key is used up",
+  "starterOut.headline": "Hope you enjoyed building!",
+  "starterOut.body": "Your try-out on Zeltro's key has run out. To keep going, connect your own AI: a subscription you already have, or a key.",
+  "starterOut.kept": "Your projects are all still here, just as you left them.",
+  "starterOut.connect": "Connect my AI",
+  "starterOut.later": "Later"
 }
