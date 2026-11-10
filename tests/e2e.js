@@ -4021,27 +4021,18 @@ async function run() {
               return null;
             };
 
+            // Questions go in the chat now (Shawn, Nov 2026): `gui ask` is
+            // refused, with that said, and no dialog opens.
             let id = await ask('ask', { question: 'Push to the new repo now?', options: ['Yes', 'Not yet'], default: 'Yes' });
-            await win.waitForSelector('#gui-dialog-modal.show', { timeout: 8000 });
-            check('an agent\'s question opens a dialog naming the project that asked',
-              (await win.textContent('#gui-dialog-title')).includes(first)
-              && (await win.textContent(t('gui-dialog-text'))) === 'Push to the new repo now?');
-            await screenshot(win, '33-agent-ask');
-            await win.click(t('gui-dialog-button-1'));
             let r = await reply(id);
-            check('the chosen answer goes back to the agent', r?.status === 'ok' && r.result?.answer === 'Yes', JSON.stringify(r));
+            check('an agent\'s pop-up question is refused, telling it to ask in the chat',
+              r?.status === 'refused' && /chat/i.test(r.error || '') && !(await win.isVisible('#gui-dialog-modal.show')), JSON.stringify(r));
             const perm = (fsG.statSync(pathG.join(guiDir, 'replies')).mode & 0o777).toString(8);
             check('replies are private to the user', perm === '700', perm);
 
-            id = await ask('ask', { question: 'Deploy?', options: ['Go'] });
-            await win.waitForSelector('#gui-dialog-modal.show', { timeout: 8000 });
-            await win.click(t('gui-dialog-button-0'));
-            r = await reply(id);
-            check('dismissing a question tells the agent it was declined', r?.status === 'declined', JSON.stringify(r));
-
             // Withdrawn: the CLI gave up waiting after the app had picked the
             // request up, and left gui/cancel/<id>. The dialog closes, unanswered.
-            id = await ask('ask', { question: 'Still there?', options: ['Yes'] });
+            id = await ask('secret', { name: 'WITHDRAWN_KEY', file: '.env' });
             await win.waitForSelector('#gui-dialog-modal.show', { timeout: 8000 });
             fsG.mkdirSync(pathG.join(guiDir, 'cancel'), { recursive: true });
             fsG.writeFileSync(pathG.join(guiDir, 'cancel', id), '');
@@ -4076,10 +4067,13 @@ async function run() {
             check('a danger notification shows, titled with the project',
               (await win.textContent(t('agent-toast-danger'))).includes(`${first}: Deploy failed`));
             await ask('notify', { level: 'warning', title: 'Low disk' });
-            await ask('notify', { level: 'info', title: 'Tests passed' });
-            await win.waitForSelector(t('agent-toast-info'), { timeout: 8000 });
-            check('info, warning and danger each look different',
-              await win.locator(t('agent-toast-warning')).count() === 1);
+            await ask('notify', { level: 'info', title: 'Admin login', message: 'user: admin  password: suite' });
+            await ask('notify', { level: 'success', title: 'Header is blue now' });
+            await win.waitForSelector(t('agent-toast-success'), { timeout: 8000 });
+            check('info, success, warning and danger each look different',
+              await win.locator(t('agent-toast-warning')).count() === 1 && await win.locator(t('agent-toast-info')).count() === 1);
+            check('…and each is kept in the project\'s Notices list',
+              await win.evaluate((n) => (projectNotices.get(projectKey('local', n)) || []).map((x) => x.level).join(','), first) === 'success,info,warning,danger');
             await screenshot(win, '35-agent-notifications');
             await win.evaluate(() => document.querySelectorAll('.agent-toast').forEach((e) => e.remove()));
 
@@ -4106,16 +4100,6 @@ async function run() {
               const dir = await win.evaluate(() => require('electron').ipcRenderer.invoke('get-projects-dir-on', 'local'));
               const env = { ...process.env, ZELTRO_BUS_DIR: TEST_BUS_DIR, ZELTRO_GUI_SESSION: sid };
               const cwd = pathG.join(dir, first);
-              const child = require('child_process').spawn('zeltro',
-                ['gui', 'ask', 'Real CLI round trip?', '--option', 'Yes', '--option', 'No'], { cwd, env });
-              let out = '';
-              child.stdout.on('data', (d) => { out += d; });
-              const exited = new Promise((res) => child.on('close', res));
-              await win.waitForSelector('#gui-dialog-modal.show', { timeout: 10000 });
-              await win.click(t('gui-dialog-button-1'));
-              const code = await exited;
-              check('zeltro gui ask round-trips through the app and prints the answer', code === 0 && out.trim() === 'Yes',
-                `exit ${code}: ${out}`);
               const note = require('child_process').spawnSync('zeltro',
                 ['gui', 'notify', '--level', 'warning', 'From the real CLI'], { cwd, env, encoding: 'utf8' });
               await win.waitForSelector(t('agent-toast-warning'), { timeout: 8000 }).catch(() => {});
