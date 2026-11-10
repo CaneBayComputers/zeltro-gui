@@ -4517,7 +4517,7 @@ async function run() {
       await win.waitForSelector('#ai-setup-modal.show', { timeout: 5000 });
       check('the GitHub step: recommended, skippable, one button to connect',
         await win.evaluate(() => /GitHub/.test(document.getElementById('ai-setup-title')?.textContent || '')
-          && /Lovable/.test(document.getElementById('ai-setup-intro')?.textContent || '')
+          && /Lovable/.test(document.getElementById('ai-setup-step')?.textContent || '') && !!document.querySelector('.github-hero svg') && !!document.querySelector('.badge-recommended') && !/GitHub CLI/.test(document.getElementById('ai-setup-step')?.textContent || '')
           && getComputedStyle(document.getElementById('ai-setup-skip')).display !== 'none'
           && /Connect GitHub/.test(document.querySelector('[data-testid="ai-setup-continue"]')?.textContent || '')));
       await win.click(t('ai-setup-continue'));
@@ -5066,6 +5066,16 @@ async function run() {
         && /const caps = !firstLaunch \? await aiCapsFor/.test(rendA)
         && /aiSetupGo\('how'\);\s*const host = dashboardHosts\[0\]\?\.id;/.test(rendA)
         && /if \(firstRun\) prefetchGithubStatus\(\);/.test(rendA));
+      {
+        const G = require(pathA.join(R, 'dist/github.js'));
+        const older = "github.com\n  ✓ Logged in to github.com account octo (keyring)\n  - Active account: true\n  - Token scopes: 'gist', 'repo'\n";
+        const oldest = 'github.com\n  ✓ Logged in to github.com as octo (/x/hosts.yml)\n  ✓ Token scopes: gist, repo\n';
+        check('GitHub counts as connected on any gh, including ones without auth status --json (Ubuntu\'s 2.45)',
+          G.parseGhAuthText(older).login === 'octo' && G.parseGhAuthText(older).scopes.includes('repo')
+          && G.parseGhAuthText(oldest).login === 'octo' && !G.parseGhAuthText('You are not logged into any GitHub hosts.').loggedIn
+          && G.parseGhAuthJson('{"hosts":{"github.com":[{"login":"a","active":true,"state":"success","scopes":"repo, gist"}]}}').login === 'a'
+          && /account = parseGhAuthText\(/.test(mainA));
+      }
       check('a used-up or spent free start is never offered again',
         /reason === 'used_up' \|\| reason === 'pool_exhausted'[^\n]*starterDone: true/.test(mainA));
     }

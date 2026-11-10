@@ -3919,7 +3919,22 @@ body.popout-body { margin: 0; height: 100vh; overflow: hidden; display: flex; fl
 .btn-link:hover { color: var(--text-primary); }
 
 /* Connecting GitHub: the reasons, then the one-time code while GitHub waits. */
-.github-why { margin: 0 0 1rem; padding-left: 1.2rem; line-height: 1.7; }
+/* The first run's GitHub step: the mark, a green Recommended, what it's for. */
+.github-hero {
+    text-align: center; padding: 1.4rem 1.2rem 1.1rem; border-radius: 14px;
+    border: 1px solid var(--border-accent);
+    background: radial-gradient(ellipse at top, rgba(43, 255, 136, 0.10), transparent 65%), var(--bg-secondary);
+}
+.github-hero-mark { color: var(--text-primary); line-height: 0; margin-bottom: 0.7rem; }
+.github-hero.done .github-hero-mark { color: #2bd576; }
+.badge-recommended {
+    display: inline-block; padding: 0.15rem 0.65rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+    letter-spacing: 0.02em; background: #22c55e; color: #052e16; box-shadow: 0 0 12px rgba(34, 197, 94, 0.45);
+}
+.github-hero-intro { margin: 0.8rem auto 0.9rem; max-width: 30rem; color: var(--text-secondary); line-height: 1.5; }
+.github-why { list-style: none; display: inline-block; text-align: left; margin: 0 auto 0.4rem; padding: 0; line-height: 1.8; }
+.github-why li::before { content: '✓'; color: #22c55e; font-weight: 700; margin-right: 0.55rem; }
+.github-hero .github-code { margin-top: 0.4rem; }
 .github-code { text-align: center; }
 .github-code .github-actions { justify-content: center; }
 .github-code-value {

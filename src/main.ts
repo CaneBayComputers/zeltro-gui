@@ -17,6 +17,7 @@ import {
 import {
   newPkce, authUrl, readCallback, exchangeBody, keyFromExchange, OPENROUTER_KEYS_URL, SIGN_IN_TIMEOUT_MS
 } from './openrouter';
+import { parseGhAuthJson, parseGhAuthText } from './github';
 import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage, webContents, clipboard } from 'electron';
 import * as path from 'path';
 import { spawn, spawnSync, ChildProcess, execSync } from 'child_process';
@@ -2037,34 +2038,22 @@ ipcMain.handle('get-github-status', async (
     return { installed: false, loggedIn: false };
   }
 
-  if (status.code !== 0 || !status.stdout.trim().startsWith('{')) {
-    return {
-      installed: true,
-      version: version.stdout.split('\n')[0] || 'gh',
-      loggedIn: false
-    };
+  const versionLine = version.stdout.split('\n')[0] || 'gh';
+  // An older gh has no --json here: its human output instead.
+  let account = status.code === 0 ? parseGhAuthJson(status.stdout) : null;
+  if (!account) {
+    const text = await ghOn(hostId, 'gh auth status --hostname github.com 2>&1');
+    account = parseGhAuthText(`${text.stdout}\n${text.stderr}`);
   }
-
-  try {
-    const parsed = JSON.parse(status.stdout);
-    const accounts = Object.values(parsed.hosts || {}).flat() as any[];
-    const active = accounts.find((a) => a.active) || accounts[0];
-    if (!active) {
-      return { installed: true, version: version.stdout.split('\n')[0] || 'gh', loggedIn: false };
-    }
-
-    const scopes = String(active.scopes || '').split(',').map((x) => x.trim()).filter(Boolean);
-    return {
-      installed: true,
-      version: version.stdout.split('\n')[0] || 'gh',
-      loggedIn: active.state === 'success',
-      login: active.login,
-      scopes,
-      missingScopes: GH_REQUIRED_SCOPES.filter((need) => !scopes.includes(need))
-    };
-  } catch (error) {
-    return { installed: true, loggedIn: false, error: t('sys.github.statusUnreadable') };
-  }
+  if (!account.loggedIn) return { installed: true, version: versionLine, loggedIn: false };
+  return {
+    installed: true,
+    version: versionLine,
+    loggedIn: true,
+    login: account.login,
+    scopes: account.scopes,
+    missingScopes: GH_REQUIRED_SCOPES.filter((need) => !account!.scopes.includes(need))
+  };
 });
 
 // Authenticate with a token the user pastes in.

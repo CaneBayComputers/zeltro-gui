@@ -6555,15 +6555,27 @@ function githubSetupButton(): string {
         : p === 'error' ? 'aiSetup.github.retry' : 'aiSetup.github.connect';
 }
 
+const GITHUB_MARK = '<svg viewBox="0 0 16 16" width="56" height="56" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>';
+
+// The first run's GitHub step (Shawn, Nov 2026: "super blah"): the GitHub
+// mark, a green Recommended, and what it's for, then the code while GitHub
+// waits, then who's connected.
 function renderGithubSetup(body: HTMLElement): void {
     const set = (id: string, text: string) => { const el = document.getElementById(id); if (el) el.textContent = text; };
     const g = githubConnect;
     set('ai-setup-title', tr(g.phase === 'done' ? 'aiSetup.github.doneTitle' : 'aiSetup.github.title'));
-    set('ai-setup-intro', g.phase === 'done' ? '' : tr('aiSetup.github.intro'));
-    body.innerHTML = githubConnectHtml();
+    set('ai-setup-intro', '');
+    body.innerHTML = `
+        <div class="github-hero${g.phase === 'done' ? ' done' : ''}" data-testid="github-hero">
+            <div class="github-hero-mark">${GITHUB_MARK}</div>
+            ${g.phase === 'done' ? '' : `
+            <span class="badge-recommended">${escapeHtml(tr('aiSetup.recommended'))}</span>
+            <p class="github-hero-intro">${escapeHtml(tr('aiSetup.github.intro'))}</p>`}
+            ${githubConnectHtml()}
+        </div>`;
 }
 
-// The connect panel's body, for the setup screens and Settings → GitHub alike.
+// The connect panel's body, for the setup screens, Import and Settings alike.
 function githubConnectHtml(): string {
     const g = githubConnect;
     if (g.phase === 'done') {
@@ -6581,18 +6593,16 @@ function githubConnectHtml(): string {
                     <button type="button" class="btn btn-secondary btn-small" data-testid="github-open-again"
                             onclick="openUrl('https://github.com/login/device')">${escapeHtml(tr('aiSetup.github.openAgain'))}</button>
                 </div>
-                <p class="form-help">${escapeHtml(tr('aiSetup.github.cliNote'))}</p>
             </div>`;
     }
     if (g.phase === 'starting') return `<p class="ssh-status testing">${escapeHtml(tr('aiSetup.github.starting'))}</p>`;
     return `
-        <ul class="github-why">
+        ${g.where === 'setup' ? `<ul class="github-why">
             <li>${escapeHtml(tr('aiSetup.github.why1'))}</li>
             <li>${escapeHtml(tr('aiSetup.github.why2'))}</li>
             <li>${escapeHtml(tr('aiSetup.github.why3'))}</li>
-        </ul>
-        ${g.phase === 'error' ? `<p class="ssh-status bad" data-testid="github-connect-error">${escapeHtml(g.message)}</p>` : ''}
-        <p class="form-help">${escapeHtml(tr('aiSetup.github.cliNote'))}</p>`;
+        </ul>` : ''}
+        ${g.phase === 'error' ? `<p class="ssh-status bad" data-testid="github-connect-error">${escapeHtml(g.message)}</p>` : ''}`;
 }
 
 function copyGithubCode(): void {
