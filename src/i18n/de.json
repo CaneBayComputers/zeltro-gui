@@ -1193,5 +1193,6 @@
   "starterOut.body": "Ihr Test mit Zeltros Schlüssel ist vorbei. Um weiterzumachen, verbinden Sie Ihre eigene KI: ein Abo, das Sie schon haben, oder einen Schlüssel.",
   "starterOut.kept": "Ihre Projekte sind alle noch da, genau wie Sie sie verlassen haben.",
   "starterOut.connect": "Meine KI verbinden",
-  "starterOut.later": "Später"
+  "starterOut.later": "Später",
+  "panel.session.clearMessage": "Nachricht löschen"
 }

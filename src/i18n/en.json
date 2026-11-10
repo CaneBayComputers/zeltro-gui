@@ -1193,5 +1193,6 @@
   "starterOut.body": "Your try-out on Zeltro's key has run out. To keep going, connect your own AI: a subscription you already have, or a key.",
   "starterOut.kept": "Your projects are all still here, just as you left them.",
   "starterOut.connect": "Connect my AI",
-  "starterOut.later": "Later"
+  "starterOut.later": "Later",
+  "panel.session.clearMessage": "Clear the message"
 }

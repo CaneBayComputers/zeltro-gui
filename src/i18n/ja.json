@@ -1177,5 +1177,6 @@
   "starterOut.body": "Zeltro のキーでのお試しは終了しました。続けるには、ご自身の AI を接続してください。お持ちのサブスクリプションか、キーを使えます。",
   "starterOut.kept": "プロジェクトはすべてそのまま残っています。",
   "starterOut.connect": "自分の AI を接続",
-  "starterOut.later": "あとで"
+  "starterOut.later": "あとで",
+  "panel.session.clearMessage": "メッセージを消去"
 }

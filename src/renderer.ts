@@ -7829,9 +7829,14 @@ function buildSessionView(session: TerminalSession): HTMLElement {
             <span class="compose-grip" aria-hidden="true"></span>
         </div>
         <div class="compose-body">
+        <div class="compose-input-wrap">
         <textarea class="tile-compose-input" rows="3"
                   data-testid="compose-input-${project}"
                   placeholder="${tr('panel.session.composePlaceholder')}" data-i18n-placeholder="panel.session.composePlaceholder"></textarea>
+        <button type="button" class="compose-clear" data-testid="compose-clear-${project}"
+                title="${tr('panel.session.clearMessage')}" data-i18n-title="panel.session.clearMessage"
+                aria-label="${tr('panel.session.clearMessage')}" data-i18n-aria-label="panel.session.clearMessage">${icon('close')}</button>
+        </div>
         <div class="tile-compose-actions">
             <button class="btn btn-secondary btn-small"
                     data-testid="compose-attach-${project}"
@@ -7860,6 +7865,14 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     // agent that then acts on it. Sending is the rarer, more consequential
     // action here, so it takes the deliberate chord.
     const input = compose.querySelector('.tile-compose-input') as HTMLTextAreaElement;
+    // Clear: one click empties the box (Shawn, Nov 2026). Shown only with
+    // something in it; sending, a pick or dictation changes the value too.
+    const clear = compose.querySelector('.compose-clear') as HTMLButtonElement;
+    const syncClear = () => clear.classList.toggle('shown', input.value.length > 0);
+    input.addEventListener('input', syncClear);
+    new MutationObserver(syncClear).observe(input, { attributes: true });
+    setInterval(syncClear, 700);
+    clear.addEventListener('click', () => { input.value = ''; syncClear(); input.focus(); });
     input.addEventListener('keydown', (e: KeyboardEvent) => {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
             e.preventDefault();

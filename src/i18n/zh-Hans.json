@@ -1177,5 +1177,6 @@
   "starterOut.body": "你用 Zeltro 密钥的试用已经结束。想继续的话，请连接你自己的 AI：你已有的订阅，或一个密钥。",
   "starterOut.kept": "你的项目都还在，和你离开时一样。",
   "starterOut.connect": "连接我的 AI",
-  "starterOut.later": "以后再说"
+  "starterOut.later": "以后再说",
+  "panel.session.clearMessage": "清空消息"
 }

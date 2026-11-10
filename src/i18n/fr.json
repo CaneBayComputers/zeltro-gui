@@ -1209,5 +1209,6 @@
   "starterOut.body": "Votre essai avec la clé de Zeltro est terminé. Pour continuer, connectez votre propre IA : un abonnement que vous avez déjà, ou une clé.",
   "starterOut.kept": "Vos projets sont tous là, tels que vous les avez laissés.",
   "starterOut.connect": "Connecter mon IA",
-  "starterOut.later": "Plus tard"
+  "starterOut.later": "Plus tard",
+  "panel.session.clearMessage": "Effacer le message"
 }

@@ -4080,3 +4080,15 @@ body.popout-body { margin: 0; height: 100vh; overflow: hidden; display: flex; fl
 /* LOCAL / LAN against their own address, not left in a fixed slot (Shawn, Nov 2026). */
 .url-row .url-scope { text-align: right; padding-right: 0.4rem; }
 .dock-controls .url-row + .url-row { margin-left: 0.6rem; }
+
+/* Clear the message box: a small × in its corner, only with text in it. */
+.compose-input-wrap { position: relative; flex: 1 1 auto; min-width: 0; display: flex; }
+.compose-input-wrap .tile-compose-input { flex: 1 1 auto; padding-right: 2rem; }
+.compose-clear {
+    display: none; position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; padding: 0;
+    align-items: center; justify-content: center; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--border-subtle); background: var(--bg-secondary); color: var(--text-muted);
+}
+.compose-clear.shown { display: inline-flex; }
+.compose-clear:hover { color: var(--neon-pink); border-color: var(--neon-pink); }
+.compose-clear .icon { width: 13px; height: 13px; }
