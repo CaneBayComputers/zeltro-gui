@@ -5215,6 +5215,12 @@ function renderWslSetup(): void {
     }
     const remote = document.getElementById('wsl-remote-instead');
     if (remote) remote.style.display = wslPhase === 'idle' || wslPhase === 'failed' ? '' : 'none';
+    // No way out while it runs: no Close, no ×, and Escape or a click outside
+    // does nothing (closeModal). Back once it's done or has failed.
+    for (const id of ['wsl-setup-close', 'wsl-setup-x']) {
+        const el = document.getElementById(id);
+        if (el) el.style.display = wslPhase === 'running' ? 'none' : '';
+    }
     const message = document.getElementById('wsl-setup-message');
     if (message) {
         message.style.display = wslMessage ? '' : 'none';
@@ -10164,7 +10170,9 @@ async function submitImport(): Promise<void> {
 // Closes the TOP modal only. Closing all of them meant the stats window's own
 // Close button also shut the Settings window it was opened from.
 function closeModal(): void {
-    const open = [...document.querySelectorAll<HTMLElement>('.modal.show')].filter((m) => m.id !== 'terms-modal');
+    const open = [...document.querySelectorAll<HTMLElement>('.modal.show')].filter((m) => m.id !== 'terms-modal'
+        // Setting up the PC can't be closed while it runs.
+        && !(m.id === 'wsl-setup-modal' && wslPhase === 'running'));
     if (open.length === 0) return;
     const z = (el: HTMLElement) => Number(el.style.zIndex) || 1000;
     open.reduce((top, el) => (z(el) >= z(top) ? el : top)).classList.remove('show');
@@ -10174,7 +10182,10 @@ function closeModal(): void {
 }
 
 function closeAllModals(): void {
-    document.querySelectorAll('.modal.show').forEach((m) => { if (m.id !== 'terms-modal') m.classList.remove('show'); });
+    document.querySelectorAll('.modal.show').forEach((m) => {
+        if (m.id === 'terms-modal' || (m.id === 'wsl-setup-modal' && wslPhase === 'running')) return;
+        m.classList.remove('show');
+    });
     agentReadyClosed();
     wslSetupClosed();
     aiSetupClosed();

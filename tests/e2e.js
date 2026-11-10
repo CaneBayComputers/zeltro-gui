@@ -5079,6 +5079,14 @@ async function run() {
       check('Report a problem goes to Bugsink as a UserReport, scrubbed, the reply email kept, from the footer and the Help menu',
         /ipcMain\.handle\('user-report'/.test(mainA) && /type: 'UserReport'/.test(mainA) && /contact: email \|\| undefined/.test(mainA)
         && /L\('reportProblem'\)/.test(mainA) && /showReportProblem\(\)/.test(fsA.readFileSync(pathA.join(R, 'src/index.html'), 'utf8')));
+      {
+        const instHtml = fsA.readFileSync(pathA.join(R, 'src/installer.html'), 'utf8');
+        const instTs = fsA.readFileSync(pathA.join(R, 'src/installer.ts'), 'utf8');
+        check('no way back or out while setup runs: the installer\'s Back, and the Windows setup\'s Close and ×',
+          /id="back-btn"[^>]*style="display: none;"/.test(instHtml) && /getElementById\('back-btn'\)[^;]*;\s*if \(backBtn\) backBtn\.style\.display = 'none';/.test(instTs)
+          && /el\.style\.display = wslPhase === 'running' \? 'none' : ''/.test(rendA)
+          && /m\.id === 'wsl-setup-modal' && wslPhase === 'running'/.test(rendA));
+      }
       check('a used-up or spent free start is never offered again',
         /reason === 'used_up' \|\| reason === 'pool_exhausted'[^\n]*starterDone: true/.test(mainA));
     }

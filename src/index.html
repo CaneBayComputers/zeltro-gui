@@ -1150,7 +1150,7 @@
             <div class="modal-content" style="max-width: 640px;">
                 <div class="modal-header">
                     <h3 data-i18n="wsl.setup.title">Set up Zeltro on this PC</h3>
-                    <button class="modal-close" onclick="closeWslSetup()">&times;</button>
+                    <button class="modal-close" id="wsl-setup-x" onclick="closeWslSetup()">&times;</button>
                 </div>
                 <div class="modal-body">
                     <!-- Just the steps, from the start. The admin note shows only when
@@ -1171,7 +1171,7 @@
                     </details>
                 </div>
                 <div class="form-actions">
-                    <button class="btn btn-secondary" data-testid="wsl-setup-close"
+                    <button class="btn btn-secondary" id="wsl-setup-close" data-testid="wsl-setup-close"
                             onclick="closeWslSetup()" data-i18n="common.close">Close</button>
                     <button class="btn btn-secondary" id="wsl-remote-instead" data-testid="wsl-remote-instead"
                             onclick="wslRemoteInstead()" data-i18n="wsl.setup.remoteInstead">Use a remote host instead</button>

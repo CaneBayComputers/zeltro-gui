@@ -412,11 +412,11 @@ async function startInstallation(): Promise<void> {
     let progress: number = 0;
     
     try {
-        // Hide back button once installation starts
-        const backBtn = document.querySelector('.btn-secondary') as HTMLButtonElement;
-        if (backBtn && backBtn.dataset.i18n === 'setup.back') {
-            backBtn.style.display = 'none';
-        }
+        // No Back while setup runs (it starts hidden; a failed run shows it).
+        // This used to look up the page's first secondary button, which is on
+        // another step, so the install step's Back stayed up the whole time.
+        const backBtn = document.getElementById('back-btn') as HTMLButtonElement | null;
+        if (backBtn) backBtn.style.display = 'none';
         
         // A retry starts clean: the last attempt's error stayed under a
         // finished install and read as if this one had failed too.
