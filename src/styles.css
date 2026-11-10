@@ -4086,10 +4086,11 @@ body.popout-body { margin: 0; height: 100vh; overflow: hidden; display: flex; fl
 /* Start all / Stop all: the icon and its words. */
 .icon-btn.icon-labeled { width: auto; padding: 0 0.8rem 0 0.65rem; gap: 0.4rem; font: 600 0.85rem 'Inter', sans-serif; white-space: nowrap; }
 
-/* No projects yet: only the Add Project button, big, in the middle. */
+/* No projects yet: only the Add Project button, big, on the left under the search. */
 .project-grid .project-card.placeholder.empty-add {
     background: none !important; border: none !important; box-shadow: none !important;
-    padding: 4rem 1rem; display: flex; align-items: center; justify-content: center;
+    padding: 0.6rem 0; display: flex; flex-direction: row; align-items: center; justify-content: flex-start;
+    grid-column: 1 / -1; max-width: none; justify-self: stretch;
 }
 .project-grid .project-card.placeholder.empty-add::before { display: none; }
 /* Filled and glowing: on an empty Home it's the only thing to do. */
