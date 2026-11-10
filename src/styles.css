@@ -4072,3 +4072,11 @@ body.popout-body { margin: 0; height: 100vh; overflow: hidden; display: flex; fl
 /* A window doing setup work (setModalBusy): nothing to close it with. */
 .modal.busy-lock .modal-close,
 .modal.busy-lock .hide-when-busy { display: none !important; }
+
+/* Send, attach and dictate: one column, one width (Shawn, Nov 2026). */
+.dock-live .tile-compose-actions > button { width: 100%; min-width: 46px; justify-content: center; }
+.dock-live .tile-compose-actions .compose-send { height: 34px; }
+
+/* LOCAL / LAN against their own address, not left in a fixed slot (Shawn, Nov 2026). */
+.url-row .url-scope { text-align: right; padding-right: 0.4rem; }
+.dock-controls .url-row + .url-row { margin-left: 0.6rem; }
