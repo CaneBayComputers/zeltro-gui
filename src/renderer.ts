@@ -4913,6 +4913,8 @@ async function startWslSetup(auto = false): Promise<void> {
         wslPhase = 'done';
         wslMessage = tr('wsl.setup.done');
         await loadProjects();
+        // GitHub waited for this computer to be ready.
+        void offerGithubWhenFree();
     } else if (result.reboot) {
         wslPhase = 'reboot';
         // Said now, so the prompt after the restart isn't a surprise.
@@ -5554,8 +5556,13 @@ async function maybeSetUpAi(): Promise<boolean> {
 // needs nothing installed, and its sign-in waits for the first project.
 async function afterLicenseStep(): Promise<void> {
     const opened = await maybeSetUpAi().catch(() => false);
-    // Otherwise finishAiSetup carries on to it.
-    if (!opened) void maybeResumeWslSetup();
+    // Otherwise finishAiSetup carries on to them.
+    if (!opened) void afterAiStep();
+}
+
+// After the AI: connecting GitHub, then (Windows) setting up the computer.
+async function afterAiStep(): Promise<void> {
+    if (!(await maybeOfferGithub().catch(() => false))) void maybeResumeWslSetup();
 }
 
 // Closed by Escape or a click outside: the same as Skip.
@@ -5566,14 +5573,17 @@ function aiSetupClosed(): void {
 // --- AI setup screens (first run, and Settings → AI → Add) --------------------
 //
 // One question per screen (Shawn, Nov 2026):
+//   gift     first, while this computer's free credit is there: "use our key
+//            to try it out", your first project on us, which sets up Claude
+//            with no more questions. Not called a gift ("free until…", Shawn)
+//            and the amount isn't shown. "No thanks" goes on to:
 //   pick     which AI, as stacked cards with each one's logo, Claude on top and
 //            recommended. Never called a "CLI": people didn't know a CLI from a
 //            subscription from a key.
-//   starter  where that AI can run on OpenRouter and this computer's free
-//            credit is there: "on us", or your own. The amount isn't shown.
 //   how      a subscription sign-in (where the AI has one) or a key.
 //   key      the key, with the provider picked from a list that fills in the
 //            address (Anthropic, OpenRouter, OpenAI, Ollama…), or your own.
+//   github   (first run) connecting GitHub, once an AI is set up or skipped.
 // A subscription is saved and signed in right away when this computer already
 // runs Zeltro; otherwise the sign-in comes with the first project.
 // The editor in Settings stays for changing a profile.
@@ -5626,17 +5636,25 @@ function setupName(agent: string): string {
     return agent === 'agy' ? 'Google Antigravity' : agentName(agent);
 }
 
-type AiSetupStep = 'pick' | 'starter' | 'how' | 'key' | 'subscription';
-let aiSetup: { firstRun: boolean; step: AiSetupStep; agent: string; provider: string; history: AiSetupStep[]; starter: boolean;
+type AiSetupStep = 'gift' | 'pick' | 'how' | 'key' | 'subscription' | 'github';
+let aiSetup: { firstRun: boolean; step: AiSetupStep; agent: string; provider: string; history: AiSetupStep[];
     /** The account the picked AI is already signed in to on this computer, if any. */
     signedInAs: string;
     /** What's selected on a choice screen: clicking a card selects, Continue goes on. */
     choice: string } | null = null;
 
+// What the free credit runs: Claude Code, on Claude through Zeltro's proxy.
+const GIFT_AGENT = 'claude';
+
 async function openAiSetup(firstRun: boolean): Promise<void> {
-    aiSetup = { firstRun, step: 'pick', agent: '', provider: '', history: [], starter: false, signedInAs: '', choice: 'claude' };
-    cliCaps = await ipcRenderer.invoke('get-cli-capabilities').catch(() => cliCaps);
-    track('ai_setup_shown', { first_run: firstRun });
+    const [caps, starter] = await Promise.all([
+        ipcRenderer.invoke('get-cli-capabilities').catch(() => cliCaps),
+        ipcRenderer.invoke('starter-status').catch(() => null)
+    ]);
+    cliCaps = caps;
+    const gift = !!starter?.available;
+    aiSetup = { firstRun, step: gift ? 'gift' : 'pick', agent: '', provider: '', history: [], signedInAs: '', choice: gift ? 'yes' : 'claude' };
+    track('ai_setup_shown', { first_run: firstRun, gift });
     renderAiSetup();
     showModal('ai-setup-modal');
 }
@@ -5661,7 +5679,7 @@ function aiSetupBack(): void {
 function defaultAiChoice(): string {
     const s = aiSetup;
     if (!s) return '';
-    if (s.step === 'starter') return 'yes';
+    if (s.step === 'gift') return 'yes';
     if (s.step === 'how') return AI_AGENT_AUTH[s.agent]?.subscription ? 'subscription' : 'key';
     return '';
 }
@@ -5683,8 +5701,9 @@ async function aiSetupContinue(): Promise<void> {
     const s = aiSetup;
     if (!s) return;
     const c = s.choice;
+    if (s.step === 'gift') { await chooseAiStarter(); return; }
+    if (s.step === 'github') { await githubSetupContinue(); return; }
     if (s.step === 'pick') { if (c) await pickAiSetupAgent(c); return; }
-    if (s.step === 'starter') { if (c === 'yes') await chooseAiStarter(); else aiSetupGo('how'); return; }
     if (s.step === 'how') { if (c === 'subscription') await chooseAiSubscription(); else aiSetupGo('key'); return; }
     if (s.step === 'key') { await saveAiSetupKey(); return; }
     finishAiSetup();
@@ -5712,15 +5731,37 @@ function renderAiSetup(): void {
     const body = document.getElementById('ai-setup-step');
     set('ai-setup-error', '');
     show('ai-setup-back', s.history.length > 0);
-    show('ai-setup-skip', s.step === 'pick');
+    // The gift has its own "no thanks"; GitHub, once connected, has nothing to skip.
+    show('ai-setup-skip', s.step === 'pick' || (s.step === 'github' && githubConnect.phase !== 'done'));
     set('ai-setup-skip', tr(s.firstRun ? 'aiSetup.skip' : 'common.cancel'));
     const go = document.getElementById('ai-setup-save') as HTMLButtonElement | null;
     if (go) {
-        go.textContent = tr(s.step === 'key' ? 'aiSetup.save' : s.step === 'subscription' ? 'aiSetup.done' : 'aiSetup.continue');
-        go.disabled = (s.step === 'pick' || s.step === 'starter' || s.step === 'how') && !s.choice;
+        go.textContent = tr(s.step === 'key' ? 'aiSetup.save' : s.step === 'subscription' ? 'aiSetup.done'
+            : s.step === 'gift' ? 'aiSetup.gift.accept' : s.step === 'github' ? githubSetupButton() : 'aiSetup.continue');
+        go.disabled = ((s.step === 'pick' || s.step === 'how') && !s.choice)
+            || (s.step === 'github' && (githubConnect.phase === 'starting' || githubConnect.phase === 'waiting'));
     }
     const name = setupName(s.agent);
     if (!body) return;
+
+    if (s.step === 'gift') {
+        set('ai-setup-title', tr('aiSetup.gift.title'));
+        set('ai-setup-intro', '');
+        body.innerHTML = `
+            <div class="ai-gift" data-testid="ai-gift">
+                <div class="ai-gift-art" aria-hidden="true">🚀</div>
+                <h4>${escapeHtml(tr('aiSetup.gift.headline'))}</h4>
+                <p>${escapeHtml(tr('aiSetup.gift.body'))}</p>
+                <button type="button" class="btn-link ai-gift-decline" data-testid="ai-gift-decline"
+                        onclick="declineGift()">${escapeHtml(tr('aiSetup.gift.decline'))}</button>
+            </div>`;
+        return;
+    }
+
+    if (s.step === 'github') {
+        renderGithubSetup(body);
+        return;
+    }
 
     if (s.step === 'pick') {
         set('ai-setup-title', tr('aiSetup.pick.title'));
@@ -5736,19 +5777,6 @@ function renderAiSetup(): void {
                         ? ` <span class="ai-badge">${escapeHtml(tr('aiSetup.recommended'))}</span>` : ''}</span>
                     <span class="ai-pick-desc">${escapeHtml(tr(`aiSetup.desc.${c.agent}`))}</span>
                 </span>`)).join('')}</div>`;
-        return;
-    }
-
-    if (s.step === 'starter') {
-        set('ai-setup-title', tr('aiSetup.starter.title'));
-        set('ai-setup-intro', tr('aiSetup.starter.intro', { agent: name }));
-        body.innerHTML = `<div class="ai-pick-list" role="radiogroup">
-            ${aiChoiceCard('yes', `<span class="ai-logo ai-logo-emoji">🎁</span>
-                <span class="ai-pick-text"><span class="ai-pick-name">${escapeHtml(tr('aiSetup.starter.yes'))}</span>
-                <span class="ai-pick-desc">${escapeHtml(tr('aiSetup.starter.yesDesc'))}</span></span>`)}
-            ${aiChoiceCard('own', `<span class="ai-logo ai-logo-emoji">🔑</span>
-                <span class="ai-pick-text"><span class="ai-pick-name">${escapeHtml(tr('aiSetup.starter.own'))}</span>
-                <span class="ai-pick-desc">${escapeHtml(tr('aiSetup.starter.ownDesc'))}</span></span>`)}</div>`;
         return;
     }
 
@@ -5834,9 +5862,16 @@ async function pickAiSetupAgent(agent: string): Promise<void> {
         const st = await ipcRenderer.invoke('agent-status', host, agent).catch(() => null);
         if (st?.signed_in === true && st?.auth === 'subscription') aiSetup.signedInAs = String(st.account || '-');
     }
-    // "On us" only where this AI can use it and this computer's credit is there.
-    const status = starterFormat(agent) ? await ipcRenderer.invoke('starter-status').catch(() => null) : null;
-    aiSetupGo(status?.available ? 'starter' : 'how');
+    aiSetupGo('how');
+}
+
+// "No thanks" to Zeltro's key: on to choosing an AI, with your own plan or key.
+function declineGift(): void {
+    if (!aiSetup) return;
+    track('ai_setup_gift', { result: 'declined' });
+    aiSetupGo('pick');
+    aiSetup.choice = 'claude';
+    renderAiSetup();
 }
 
 function setAiSetupProvider(id: string): void {
@@ -5919,8 +5954,14 @@ async function chooseAiSubscription(): Promise<void> {
     const host = dashboardHosts[0]?.id;
     const status = host ? await ipcRenderer.invoke('agent-status', host, s.agent).catch(() => null) : null;
     if (host && status?.supported) {
-        finishAiSetup();
+        // The sign-in has screens of its own; GitHub comes after it.
+        const firstRun = s.firstRun;
+        if (firstRun) markAiSetupAsked();
+        aiSetup = null;
+        hideModal('ai-setup-modal');
+        void renderAiProfileList();
         await ensureAgentReady(host, id);
+        if (firstRun) await afterAiStep();
         return;
     }
     aiSetupGo('subscription');
@@ -5929,14 +5970,20 @@ async function chooseAiSubscription(): Promise<void> {
 async function chooseAiStarter(): Promise<void> {
     const s = aiSetup;
     if (!s) return;
+    s.agent = GIFT_AGENT;
     const err = document.getElementById('ai-setup-error');
+    const go = document.getElementById('ai-setup-save') as HTMLButtonElement | null;
+    if (go) go.disabled = true;
     const claim = await ipcRenderer.invoke('starter-claim', starterFormat(s.agent)).catch(() => null);
+    if (go) go.disabled = false;
     if (!claim?.ok) {
         track('ai_setup_starter', { agent: s.agent, result: 'failed', reason: claim?.reason || 'unknown' });
-        // Gone or not available after all: on to their own.
+        // Gone or not available after all: on to choosing an AI of their own.
         // Too many tries from one network is temporary; anything else means
         // it isn't there for this computer (main.ts decides what's final).
-        aiSetupGo('how');
+        aiSetupGo('pick');
+        s.choice = 'claude';
+        renderAiSetup();
         const after = document.getElementById('ai-setup-error');
         // Used here already, or all given out: for good. Switched off, a
         // network problem or anything unexpected: right now.
@@ -5953,21 +6000,158 @@ async function chooseAiStarter(): Promise<void> {
     finishAiSetup();
 }
 
-function finishAiSetup(): void {
+async function finishAiSetup(): Promise<void> {
     const firstRun = !!aiSetup?.firstRun;
-    aiSetup = null;
-    hideModal('ai-setup-modal');
     if (firstRun) markAiSetupAsked();
     void renderAiProfileList();
+    // On the first run, GitHub next, in the same window.
+    if (firstRun && await maybeOfferGithub().catch(() => false)) return;
+    aiSetup = null;
+    hideModal('ai-setup-modal');
     if (firstRun) void maybeResumeWslSetup();
 }
 
 // The × and Skip: nothing saved. On the first run that still counts as asked,
 // and setup carries on to what's next.
 function closeAiSetup(): void {
+    if (aiSetup?.step === 'github') { void finishGithubSetup(); return; }
     if (aiSetup) track('ai_setup_closed', { step: aiSetup.step, agent: aiSetup.agent, first_run: aiSetup.firstRun });
-    finishAiSetup();
+    void finishAiSetup();
 }
+
+// --- First run: connecting GitHub -------------------------------------------
+//
+// After the AI (Shawn, Nov 2026): skippable, but recommended, since it's how a
+// project made on Lovable, Bolt, v0 or anywhere else comes over. One button:
+// gh's own browser sign-in on the host, with the code copied and GitHub's page
+// opened here (main.ts, github-web-login-start). Shown once; not at all where
+// GitHub is already connected. With no host yet (Windows before its setup) it
+// waits for the host and comes after that setup.
+type GithubConnectPhase = 'idle' | 'starting' | 'waiting' | 'done' | 'error' | 'missing';
+const githubConnect: { phase: GithubConnectPhase; host: string; code: string; login: string; message: string; where: 'setup' | 'settings' } =
+    { phase: 'idle', host: '', code: '', login: '', message: '', where: 'setup' };
+
+async function maybeOfferGithub(): Promise<boolean> {
+    if (await ipcRenderer.invoke('github-setup-asked').catch(() => true)) return false;
+    const host = dashboardHosts[0]?.id;
+    if (!host) return false;
+    const st = await ipcRenderer.invoke('get-github-status', host).catch(() => null);
+    // Not answering (or no gh there): asked again on a later launch.
+    if (!st?.installed) return false;
+    if (st.loggedIn) { void ipcRenderer.invoke('github-setup-asked', true); return false; }
+    Object.assign(githubConnect, { phase: 'idle', host, code: '', login: '', message: '', where: 'setup' });
+    if (!aiSetup) aiSetup = { firstRun: true, step: 'github', agent: '', provider: '', history: [], signedInAs: '', choice: '' };
+    aiSetup.step = 'github';
+    aiSetup.history = [];
+    track('github_setup_shown', {});
+    renderAiSetup();
+    showModal('ai-setup-modal');
+    return true;
+}
+
+// The same offer once a new host is there (Windows, after its setup).
+async function offerGithubWhenFree(): Promise<void> {
+    while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 500));
+    await maybeOfferGithub().catch(() => false);
+}
+
+function githubSetupButton(): string {
+    const p = githubConnect.phase;
+    return p === 'done' ? 'aiSetup.continue' : p === 'waiting' || p === 'starting' ? 'aiSetup.github.waiting'
+        : p === 'error' ? 'aiSetup.github.retry' : 'aiSetup.github.connect';
+}
+
+function renderGithubSetup(body: HTMLElement): void {
+    const set = (id: string, text: string) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    const g = githubConnect;
+    set('ai-setup-title', tr(g.phase === 'done' ? 'aiSetup.github.doneTitle' : 'aiSetup.github.title'));
+    set('ai-setup-intro', g.phase === 'done' ? '' : tr('aiSetup.github.intro'));
+    body.innerHTML = githubConnectHtml();
+}
+
+// The connect panel's body, for the setup screens and Settings → GitHub alike.
+function githubConnectHtml(): string {
+    const g = githubConnect;
+    if (g.phase === 'done') {
+        return `<p class="github-connected" data-testid="github-connected">${tr('aiSetup.github.connectedAs_html',
+            { login: escapeHtml(g.login || 'GitHub') })}</p>`;
+    }
+    if (g.phase === 'waiting') {
+        return `
+            <div class="github-code" data-testid="github-code-panel">
+                <p>${escapeHtml(tr('aiSetup.github.codeHelp'))}</p>
+                <div class="github-code-value" data-testid="github-code" data-no-i18n>${escapeHtml(g.code)}</div>
+                <div class="github-actions">
+                    <button type="button" class="btn btn-secondary btn-small" data-testid="github-copy-code"
+                            onclick="copyGithubCode()">${escapeHtml(tr('aiSetup.github.copy'))}</button>
+                    <button type="button" class="btn btn-secondary btn-small" data-testid="github-open-again"
+                            onclick="openUrl('https://github.com/login/device')">${escapeHtml(tr('aiSetup.github.openAgain'))}</button>
+                </div>
+                <p class="form-help">${escapeHtml(tr('aiSetup.github.cliNote'))}</p>
+            </div>`;
+    }
+    if (g.phase === 'starting') return `<p class="ssh-status testing">${escapeHtml(tr('aiSetup.github.starting'))}</p>`;
+    return `
+        <ul class="github-why">
+            <li>${escapeHtml(tr('aiSetup.github.why1'))}</li>
+            <li>${escapeHtml(tr('aiSetup.github.why2'))}</li>
+            <li>${escapeHtml(tr('aiSetup.github.why3'))}</li>
+        </ul>
+        ${g.phase === 'error' ? `<p class="ssh-status bad" data-testid="github-connect-error">${escapeHtml(g.message)}</p>` : ''}
+        <p class="form-help">${escapeHtml(tr('aiSetup.github.cliNote'))}</p>`;
+}
+
+function copyGithubCode(): void {
+    if (githubConnect.code) void navigator.clipboard.writeText(githubConnect.code);
+    showSuccess(tr('aiSetup.github.copied'));
+}
+
+async function startGithubConnect(where: 'setup' | 'settings', host: string): Promise<void> {
+    Object.assign(githubConnect, { phase: 'starting', host, code: '', message: '', where });
+    paintGithubConnect();
+    const r = await ipcRenderer.invoke('github-web-login-start', host).catch((e: Error) => ({ ok: false, error: e.message }));
+    if (!r?.ok) {
+        Object.assign(githubConnect, { phase: 'error', message: r?.error || '' });
+        paintGithubConnect();
+    }
+}
+
+async function githubSetupContinue(): Promise<void> {
+    const g = githubConnect;
+    if (g.phase === 'done') { await finishGithubSetup(); return; }
+    if (g.phase === 'idle' || g.phase === 'error') await startGithubConnect('setup', g.host);
+}
+
+async function finishGithubSetup(): Promise<void> {
+    if (githubConnect.phase === 'waiting' || githubConnect.phase === 'starting') void ipcRenderer.invoke('github-web-login-cancel');
+    track('github_setup_closed', { result: githubConnect.phase === 'done' ? 'connected' : githubConnect.phase });
+    void ipcRenderer.invoke('github-setup-asked', true);
+    githubConnect.phase = 'idle';
+    aiSetup = null;
+    hideModal('ai-setup-modal');
+    void maybeResumeWslSetup();
+}
+
+// Wherever the connect panel is showing.
+function paintGithubConnect(): void {
+    if (githubConnect.where === 'setup') { if (aiSetup?.step === 'github') renderAiSetup(); return; }
+    renderGithubStatus();
+}
+
+ipcRenderer.on('github-login-event', async (_e: any, ev: { event: string; code?: string; message?: string }) => {
+    const g = githubConnect;
+    if (ev.event === 'code') {
+        Object.assign(g, { phase: 'waiting', code: ev.code || '' });
+    } else if (ev.event === 'done') {
+        const st = await ipcRenderer.invoke('get-github-status', g.host).catch(() => null);
+        Object.assign(g, { phase: 'done', login: st?.login || '' });
+        track('github_connected', { where: g.where });
+        if (g.where === 'settings') { g.phase = 'idle'; showSuccess(tr('sys.github.signedIn')); void loadGithubStatus(); return; }
+    } else if (ev.event === 'error') {
+        Object.assign(g, { phase: 'error', message: ev.message || '' });
+    }
+    paintGithubConnect();
+});
 
 function markAiSetupAsked(): void {
     void ipcRenderer.invoke('ai-setup-asked', true);
@@ -7345,27 +7529,40 @@ function renderGithubStatus(): void {
     }
 
     if (!st.loggedIn) {
-        // A token rather than the browser flow: `gh auth login --web` wants a
-        // terminal to print a code in and a browser on the machine running it,
-        // and over SSH there is neither.
+        // One click, as in the first run (github-web-login-start); a token
+        // stays as the fallback, for an account where that's preferred.
+        const g = githubConnect;
+        const live = g.where === 'settings' && g.host === githubHost && g.phase !== 'idle';
         el.innerHTML = `
             <p class="ssh-status bad" data-testid="github-signed-out">${tr('flow.github.notSignedIn')}</p>
-            <div class="form-group">
-                <label for="github-token">${tr('flow.github.tokenLabel')}</label>
-                <input type="password" id="github-token" data-testid="github-token"
-                       placeholder="ghp_…">
-                <span class="form-help">
-                    ${tr('flow.github.tokenHelp_html')}
-                </span>
-            </div>
+            ${live ? githubConnectHtml() : ''}
             <div class="github-actions">
-                <button class="btn btn-primary btn-small" data-testid="github-signin"
-                        onclick="githubSignIn()">${tr('flow.github.signIn')}</button>
-                <button class="btn btn-secondary btn-small"
-                        onclick="openUrl('https://github.com/settings/tokens/new?scopes=repo&description=Zeltro')">
-                    ${tr('flow.github.createToken')}</button>
+                <button class="btn btn-primary btn-small" data-testid="github-connect"
+                        ${live && (g.phase === 'starting' || g.phase === 'waiting') ? 'disabled' : ''}
+                        onclick="startGithubConnect('settings', githubHost)">${tr(live && g.phase === 'error'
+                            ? 'aiSetup.github.retry' : live && g.phase !== 'error' ? 'aiSetup.github.waiting' : 'aiSetup.github.connect')}</button>
+                ${live && g.phase === 'waiting' ? `<button class="btn btn-secondary btn-small"
+                        onclick="cancelGithubConnect()">${tr('common.cancel')}</button>` : ''}
             </div>
-            <p class="settings-note">${tr('flow.github.tokenNote_html')}</p>`;
+            <details class="github-token-fallback">
+                <summary>${tr('flow.github.useToken')}</summary>
+                <div class="form-group">
+                    <label for="github-token">${tr('flow.github.tokenLabel')}</label>
+                    <input type="password" id="github-token" data-testid="github-token"
+                           placeholder="ghp_…">
+                    <span class="form-help">
+                        ${tr('flow.github.tokenHelp_html')}
+                    </span>
+                </div>
+                <div class="github-actions">
+                    <button class="btn btn-secondary btn-small" data-testid="github-signin"
+                            onclick="githubSignIn()">${tr('flow.github.signIn')}</button>
+                    <button class="btn btn-secondary btn-small"
+                            onclick="openUrl('https://github.com/settings/tokens/new?scopes=repo,workflow&description=Zeltro')">
+                        ${tr('flow.github.createToken')}</button>
+                </div>
+                <p class="settings-note">${tr('flow.github.tokenNote_html')}</p>
+            </details>`;
         return;
     }
 
@@ -7396,6 +7593,12 @@ async function githubSignIn(): Promise<void> {
     if (field) field.value = '';
     if (result.ok) showSuccess(result.detail); else showError(result.detail);
     await loadGithubStatus();
+}
+
+function cancelGithubConnect(): void {
+    void ipcRenderer.invoke('github-web-login-cancel');
+    githubConnect.phase = 'idle';
+    renderGithubStatus();
 }
 
 async function githubSignOut(): Promise<void> {

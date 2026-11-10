@@ -4450,6 +4450,73 @@ async function run() {
             && !/\bCLI\b/.test(document.getElementById('ai-setup-step')?.textContent || '');
         }));
       await win.evaluate(() => window.closeAiSetup());
+
+      // The free start comes first, "use our key to try it out" (Nov 2026), and the GitHub step
+      // after the AI. The main-process answers are stood in for: no claim and
+      // no GitHub sign-in leave this machine.
+      const stub = (handlers) => app.evaluate(({ ipcMain, BrowserWindow }, list) => {
+        global.__stubbed = global.__stubbed || {};
+        for (const [name, body] of Object.entries(list)) {
+          if (!global.__stubbed[name]) global.__stubbed[name] = ipcMain._invokeHandlers.get(name);
+          ipcMain.removeHandler(name);
+          // eslint-disable-next-line no-new-func
+          ipcMain.handle(name, new Function('BrowserWindow', `return async (e, ...a) => { ${body} }`)(BrowserWindow));
+        }
+      }, handlers);
+      const unstub = () => app.evaluate(({ ipcMain }) => {
+        for (const [name, h] of Object.entries(global.__stubbed || {})) { ipcMain.removeHandler(name); ipcMain.handle(name, h); }
+        global.__stubbed = {};
+      });
+      await stub({ 'starter-status': 'return { available: true };', 'starter-claim': "return { ok: false, reason: 'used_up' };" });
+      await win.click(t('ai-profile-add'));
+      await win.waitForSelector(t('ai-gift'), { state: 'visible', timeout: 8000 });
+      check('with the free start there, the setup opens on it: use Zeltro\'s key, or no thanks',
+        await win.evaluate(() => /Zeltro's key/.test(document.querySelector('[data-testid="ai-setup-continue"]')?.textContent || '')
+          && !!document.querySelector('[data-testid="ai-gift-decline"]')
+          && getComputedStyle(document.getElementById('ai-setup-skip')).display === 'none'
+          && !/\$|dollar|gift|\bCLI\b/i.test(document.getElementById('ai-setup-step')?.textContent || '')));
+      await screenshot(win, '38-ai-gift');
+      await win.click(t('ai-gift-decline'));
+      await win.waitForSelector(t('ai-choice-claude'), { state: 'visible', timeout: 5000 });
+      check('"no thanks" goes on to choosing an AI, Claude selected, with a way back',
+        await win.evaluate(() => document.querySelector('[data-testid="ai-choice-claude"]')?.classList.contains('selected')
+          && getComputedStyle(document.getElementById('ai-setup-back')).display !== 'none'));
+      await win.click(t('ai-setup-back'));
+      await win.waitForSelector(t('ai-gift'), { state: 'visible', timeout: 5000 });
+      await win.click(t('ai-setup-continue'));
+      await win.waitForSelector(t('ai-choice-claude'), { state: 'visible', timeout: 8000 });
+      check('a gift that turns out to be gone says so and goes on to choosing an AI',
+        (await win.textContent(t('ai-setup-error'))).length > 0, await win.textContent(t('ai-setup-error')));
+      await win.evaluate(() => window.closeAiSetup());
+
+      await stub({
+        'github-setup-asked': 'return false;',
+        'get-github-status': "return { installed: true, loggedIn: !!global.__ghDone, login: 'octo-test' };",
+        'github-web-login-start': `const w = BrowserWindow.getAllWindows()[0];
+          setTimeout(() => w.webContents.send('github-login-event', { id: 'x', event: 'code', code: 'ABCD-1234' }), 100);
+          setTimeout(() => { global.__ghDone = true; w.webContents.send('github-login-event', { id: 'x', event: 'done' }); }, 900);
+          return { ok: true, id: 'x' };`
+      });
+      await win.evaluate(() => window.maybeOfferGithub());
+      await win.waitForSelector('#ai-setup-modal.show', { timeout: 5000 });
+      check('the GitHub step: recommended, skippable, one button to connect',
+        await win.evaluate(() => /GitHub/.test(document.getElementById('ai-setup-title')?.textContent || '')
+          && /Lovable/.test(document.getElementById('ai-setup-intro')?.textContent || '')
+          && getComputedStyle(document.getElementById('ai-setup-skip')).display !== 'none'
+          && /Connect GitHub/.test(document.querySelector('[data-testid="ai-setup-continue"]')?.textContent || '')));
+      await win.click(t('ai-setup-continue'));
+      await win.waitForSelector(t('github-code'), { state: 'visible', timeout: 5000 });
+      check('…which shows the one-time code while GitHub waits', (await win.textContent(t('github-code'))) === 'ABCD-1234'
+        && await win.evaluate(() => document.querySelector('[data-testid="ai-setup-continue"]').disabled));
+      await screenshot(win, '39-github-code');
+      await win.waitForSelector(t('github-connected'), { state: 'visible', timeout: 5000 });
+      check('…and says who is connected once GitHub has approved', /octo-test/.test(await win.textContent(t('github-connected'))));
+      await win.click(t('ai-setup-continue'));
+      await win.waitForTimeout(400);
+      check('…then the step closes', !(await win.isVisible('#ai-setup-modal.show')));
+      await unstub();
+      await app.evaluate(() => { delete global.__ghDone; });
+
       await win.evaluate(() => window.editAiProfile(''));
       await win.waitForSelector(t('ai-profile-name'), { state: 'visible' });
       check('a new profile does not offer "None" as its agent',
@@ -4942,10 +5009,17 @@ async function run() {
       const rendA = fsA.readFileSync(pathA.join(R, 'src/renderer.ts'), 'utf8');
       const mainA = fsA.readFileSync(pathA.join(R, 'src/main.ts'), 'utf8');
       const after = rendA.slice(rendA.indexOf('function afterTermsAccepted'), rendA.indexOf('function afterTermsAccepted') + 600);
-      check('first run: language, terms, license, then the AI, then WSL',
+      check('first run: language, terms, license, then the AI, then GitHub, then WSL',
         !/maybeSetUpAi/.test(after) && /closeLicenseNag[\s\S]{0,200}afterLicenseStep\(\)/.test(rendA)
-        && /async function afterLicenseStep[\s\S]{0,300}maybeResumeWslSetup/.test(rendA)
-        && /function finishAiSetup[\s\S]{0,400}if \(firstRun\) void maybeResumeWslSetup\(\)/.test(rendA));
+        && /async function afterLicenseStep[\s\S]{0,300}afterAiStep\(\)/.test(rendA)
+        && /async function afterAiStep[\s\S]{0,200}maybeOfferGithub\(\)[\s\S]{0,80}maybeResumeWslSetup/.test(rendA)
+        && /async function finishAiSetup[\s\S]{0,500}maybeOfferGithub\(\)[\s\S]{0,200}if \(firstRun\) void maybeResumeWslSetup\(\)/.test(rendA)
+        && /async function finishGithubSetup[\s\S]{0,600}maybeResumeWslSetup\(\)/.test(rendA));
+      check('GitHub waits for a host: offered after the Windows setup when there was none',
+        /if \(!host\) return false;/.test(rendA) && /wslPhase = 'done';[\s\S]{0,200}offerGithubWhenFree\(\)/.test(rendA));
+      check('connecting GitHub is gh\'s browser sign-in on the host: code copied, GitHub opened here, git set up after',
+        /gh auth login --web /.test(mainA) && /clipboard\.writeText\(code\)/.test(mainA)
+        && /shell\.openExternal\(GITHUB_DEVICE_URL\)/.test(mainA) && /gh auth setup-git/.test(mainA));
       check('Claude reaches OpenRouter at its Anthropic-style /api, the others at /api/v1',
         /'openrouter-claude': \{[^}]*base: 'https:\/\/openrouter\.ai\/api' \}/.test(rendA)
         && /openrouter: +\{[^}]*base: 'https:\/\/openrouter\.ai\/api\/v1' \}/.test(rendA)
@@ -4953,7 +5027,7 @@ async function run() {
       const status = mainA.slice(mainA.indexOf("ipcMain.handle('starter-status'"), mainA.indexOf("ipcMain.handle('starter-claim'"));
       check('the free start is offered without asking the server, and only claimed on the click',
         status.length > 0 && !/postJson|fetch|https?:/.test(status) && /readUiSettings\(\)\.starterDone !== true/.test(status)
-        && /chooseAiStarter[\s\S]{0,300}'starter-claim'/.test(rendA));
+        && /chooseAiStarter[\s\S]{0,500}'starter-claim'/.test(rendA));
       check('a first run always shows the AI screens; only an update carries a signed-in AI over silently',
         /const firstLaunch = !i18nState\.chosen;/.test(rendA)
         && /agent && !firstLaunch \? await ipcRenderer\.invoke\('agent-status'/.test(rendA)

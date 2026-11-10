@@ -17,7 +17,7 @@ import {
 import {
   newPkce, authUrl, readCallback, exchangeBody, keyFromExchange, OPENROUTER_KEYS_URL, SIGN_IN_TIMEOUT_MS
 } from './openrouter';
-import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage, webContents } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage, webContents, clipboard } from 'electron';
 import * as path from 'path';
 import { spawn, spawnSync, ChildProcess, execSync } from 'child_process';
 import * as fs from 'fs';
@@ -685,6 +685,8 @@ interface UiSettings {
   wslAfterFirmware?: boolean;
   /** The optional first-run AI setup has been offered (or a profile made). */
   aiSetupAsked?: boolean;
+  /** The first run's "connect GitHub" step was shown (or wasn't needed). */
+  githubSetupAsked?: boolean;
   /** This computer's free starter credit was claimed, used up or ran out: don't offer it again. */
   starterDone?: boolean;
   /** The installer's WSL step (windows-prepare.json `at`) has been counted. */
@@ -2087,6 +2089,70 @@ ipcMain.handle('github-login', async (
   return result.code === 0
     ? { ok: true, detail: t('sys.github.signedIn') }
     : { ok: false, detail: (result.stderr || result.stdout).split('\n')[0] || t('sys.github.refusedToken') };
+});
+
+// Connecting GitHub in one click (Shawn, Nov 2026: "easy, like Lovable"): gh's
+// own browser sign-in, run on the host. Without a terminal gh doesn't wait for
+// Enter or open a browser itself; it prints a one-time code and the address,
+// then waits for the approval. The app copies the code, opens GitHub's page
+// here, and shows the code in case the copy didn't take. That works the same
+// over SSH and WSL, where the old reason for a pasted token (no terminal to
+// show the code in, no browser beside gh) no longer applies.
+const githubLogins = new Map<string, LiveProcess>();
+const GITHUB_DEVICE_URL = 'https://github.com/login/device';
+
+ipcMain.handle('github-web-login-start', async (event: IpcMainInvokeEvent, hostId: string) => {
+  const executor = executorFor(hostId);
+  if (!executor.liveShell) return { ok: false, error: t('sys.github.cannotSignIn', { host: hostId }) };
+  for (const [id, old] of githubLogins) { old.kill(); githubLogins.delete(id); }
+  const id = crypto.randomUUID();
+  // workflow on top of gh's defaults (repo, read:org, gist): a project brought
+  // over from elsewhere often has a .github/workflows folder, and pushing one
+  // without it is refused. BROWSER=true keeps a desktop host from opening a
+  // second browser tab of its own.
+  const proc = executor.liveShell(`${REMOTE_PATH_PREFIX} NO_COLOR=1 GH_PROMPT_DISABLED=1 BROWSER=true exec gh auth login --web `
+    + '--hostname github.com --git-protocol https --scopes workflow');
+  githubLogins.set(id, proc);
+  const send = (ev: any) => { if (!event.sender.isDestroyed()) event.sender.send('github-login-event', { id, ...ev }); };
+  let seen = '';
+  let coded = false;
+  proc.onData((chunk) => {
+    seen = (seen + stripAnsi(chunk)).slice(-4000);
+    const m = !coded && seen.match(/one-time code:\s*([A-Z0-9]{4}-[A-Z0-9]{4})/i);
+    if (m) {
+      coded = true;
+      const code = m[1]!.toUpperCase();
+      try { clipboard.writeText(code); } catch { /* shown on screen anyway */ }
+      void shell.openExternal(GITHUB_DEVICE_URL);
+      send({ event: 'code', code, url: GITHUB_DEVICE_URL });
+    }
+  });
+  void proc.done.then(async (code) => {
+    if (githubLogins.get(id) !== proc) return;
+    githubLogins.delete(id);
+    if (code === 0) {
+      // So git itself (clone, push over https) uses the same sign-in.
+      await ghOn(hostId, 'gh auth setup-git --hostname github.com').catch(() => null);
+      send({ event: 'done' });
+      return;
+    }
+    const lines = seen.split('\n').map((l) => l.trim()).filter((l) => l && !/one-time code|login\/device/i.test(l));
+    send({ event: 'error', message: lines.slice(-2).join(' ') || t('sys.github.ghExited', { code }) });
+  });
+  return { ok: true, id };
+});
+
+ipcMain.handle('github-web-login-cancel', async () => {
+  for (const proc of githubLogins.values()) proc.kill();
+  githubLogins.clear();
+  return { ok: true };
+});
+
+app.on('before-quit', () => { for (const proc of githubLogins.values()) proc.kill(); });
+
+ipcMain.handle('github-setup-asked', async (_event: IpcMainInvokeEvent, mark = false) => {
+  if (mark) writeUiSettings({ githubSetupAsked: true });
+  return readUiSettings().githubSetupAsked === true;
 });
 
 ipcMain.handle('github-logout', async (
@@ -4527,6 +4593,8 @@ interface Executor {
   execStream(args: string[], onData: (chunk: string) => void, env?: CommandEnv): Promise<CommandResult>;
   /** A zeltro command whose stdin stays open for answers typed later (agent sign-in). */
   live?(args: string[], env?: CommandEnv): LiveProcess;
+  /** The same for a shell command, which must end in `exec <program> ...` (see livePidScript). */
+  liveShell?(command: string): LiveProcess;
   dispose(): void;
 }
 
@@ -4606,9 +4674,17 @@ class LocalExecutor implements Executor {
   live(args: string[], env: CommandEnv = {}): LiveProcess {
     assertEnvNames(env);
     const zeltro = resolveIfZeltro('zeltro', args);
+    return this.liveSpawn(zeltro.command, zeltro.args, env);
+  }
+
+  liveShell(command: string): LiveProcess {
+    return this.liveSpawn('sh', ['-c', command], {});
+  }
+
+  private liveSpawn(command: string, args: string[], env: CommandEnv): LiveProcess {
     // Its own process group, so a kill reaches the agent's sign-in under it:
     // a signal to the zeltro script alone leaves that running.
-    const child = spawn(zeltro.command, zeltro.args, {
+    const child = spawn(command, args, {
       cwd: os.homedir(),
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
@@ -4842,7 +4918,11 @@ class SshExecutor implements Executor {
   }
 
   live(args: string[], env: CommandEnv = {}): LiveProcess {
-    const command = livePidScript(this.zeltroCommand(args, env, true));
+    return this.liveShell(this.zeltroCommand(args, env, true));
+  }
+
+  liveShell(shellCommand: string): LiveProcess {
+    const command = livePidScript(shellCommand);
     return remoteLive((onChunk) => {
       let channel: any = null;
       const queued: string[] = [];
@@ -4967,7 +5047,11 @@ class WslExecutor implements Executor {
   }
 
   live(args: string[], env: CommandEnv = {}): LiveProcess {
-    const script = livePidScript(this.zeltroCommand(args, env, true));
+    return this.liveShell(this.zeltroCommand(args, env, true));
+  }
+
+  liveShell(command: string): LiveProcess {
+    const script = livePidScript(command);
     return remoteLive((onChunk) => {
       let child: ChildProcess | null = null;
       const done = new Promise<number>((resolve) => {
