@@ -623,8 +623,10 @@ async function run() {
       /gh auth status --json hosts/.test(ghSrc));
     // --with-token is the only non-interactive route: the browser flow needs a
     // terminal to print a code in and a browser on the machine running it.
-    check('sign-in uses the non-interactive token route',
-      /gh auth login --with-token/.test(ghSrc) && !/auth login --web/.test(ghSrc));
+    // One click since Nov 2026: gh's browser sign-in, its code shown in the
+    // app (works over SSH and WSL too); a pasted token is the fallback.
+    check('sign-in is gh\'s browser sign-in, with a pasted token as the fallback',
+      /gh auth login --web /.test(ghSrc) && /gh auth login --with-token/.test(ghSrc));
 
     // --- Dictation --------------------------------------------------------
     //
@@ -1260,8 +1262,8 @@ async function run() {
       check('a disabled project IS visible under the Disabled filter',
         hiding.seenIn.disabled, JSON.stringify(hiding.seenIn));
 
-      // Its tile must not offer actions the CLI will refuse, but must keep the
-      // two that work: Enable, and Trash.
+      // Its card must not offer actions the CLI will refuse, but keeps Enable;
+      // Trash is in the project's panel with its other controls (Nov 2026).
       const tileActions = await win.evaluate(async () => {
         const name = window.__visibleProjects()[0].name;
         window.__setMetaStatus(name, 'disabled');
@@ -1278,9 +1280,8 @@ async function run() {
       });
       check('a disabled tile offers no Start, Modify with AI or Edit',
         !tileActions.some((b) => /Start|Modify with AI|^Edit$/.test(b)), tileActions.join('|'));
-      check('a disabled tile keeps Enable and Trash',
-        tileActions.includes('Enable') && tileActions.includes('Trash'),
-        tileActions.join('|'));
+      check('a disabled card keeps Enable',
+        tileActions.includes('Enable'), tileActions.join('|'));
 
       // Clear the filter the previous check left on, or this reads an empty
       // list and "no project carries last_on" is true for the wrong reason.
@@ -1696,6 +1697,16 @@ async function run() {
     // verified against the real CLI by hand; what matters here is that the GUI
     // renders that contract correctly and never offers a database for an app.
     console.log('\ncreate with ai');
+    // Create with AI needs an AI (with none, Continue is off and it says to
+    // add one), so a test profile for this section, removed after it.
+    const createTestProfile = await win.evaluate(async () => {
+      const r = await require('electron').ipcRenderer.invoke('save-ai-profile',
+        { name: 'Suite Claude', agent: 'claude', auth: 'subscription', makeDefault: true });
+      await loadAiProfiles();
+      return r.id;
+    });
+    // Its agent is taken as ready, so nothing here installs or signs in.
+    await win.evaluate(() => { window.__realProfileProblem = profileProblem; profileProblem = async () => ({ message: '' }); });
     await win.click(t('create-ai'));
     await win.waitForSelector('#create-ai-modal.show', { timeout: 5000 });
     check('create modal opens', await win.isVisible('#create-ai-modal'));
@@ -2543,6 +2554,14 @@ async function run() {
         ui.shown && /Bare box/.test(ui.prompt) && ui.typed === 'hunter2' && ui.cleared, JSON.stringify(ui));
       check('…a wrong password says so, and cancelling gives nothing', ui.none === null && /didn't work/.test(ui.wrongText), ui.wrongText);
     }
+
+    // Create with AI's test profile goes, so later sections start with no AI.
+    await win.evaluate(async (id) => {
+      if (window.__realProfileProblem) profileProblem = window.__realProfileProblem;
+      await require('electron').ipcRenderer.invoke('delete-ai-profile', id);
+      await loadAiProfiles();
+      closeAllModals();
+    }, createTestProfile);
 
     // --- Import (Add Project's GitHub option; was the Clone window) -----
     console.log('\nimport');
