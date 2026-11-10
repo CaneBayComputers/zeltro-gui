@@ -1140,7 +1140,6 @@
   "aiSetup.github.openAgain": "Abrir GitHub de nuevo",
   "aiSetup.github.connectedAs_html": "Conectado como <strong data-no-i18n>{login}</strong>. Todo listo.",
   "aiSetup.pick.title": "Elige tu IA",
-  "aiSetup.pick.intro": "Es la IA que crea y cambia tus proyectos. Puedes añadir otras más tarde en Ajustes.",
   "aiSetup.desc.claude": "La IA de programación de Anthropic. Funciona con un plan Claude Pro o Max, o con una clave.",
   "aiSetup.desc.codex": "La IA de programación de OpenAI. Funciona con un plan de ChatGPT, o con una clave.",
   "aiSetup.desc.opencode": "De código abierto. Funciona con muchos modelos de IA, incluidos algunos de bajo coste.",

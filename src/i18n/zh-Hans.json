@@ -1108,7 +1108,6 @@
   "aiSetup.github.openAgain": "重新打开 GitHub",
   "aiSetup.github.connectedAs_html": "已以 <strong data-no-i18n>{login}</strong> 身份连接。一切就绪。",
   "aiSetup.pick.title": "选择你的 AI",
-  "aiSetup.pick.intro": "这是为你创建和修改项目的 AI。之后可以在“设置”里添加更多。",
   "aiSetup.desc.claude": "Anthropic 的编程 AI。可使用 Claude Pro 或 Max 订阅，或密钥。",
   "aiSetup.desc.codex": "OpenAI 的编程 AI。可使用 ChatGPT 订阅，或密钥。",
   "aiSetup.desc.opencode": "开源。可运行多种 AI 模型，包括低成本模型。",

@@ -6249,7 +6249,7 @@ function renderAiSetup(): void {
 
     if (s.step === 'pick') {
         set('ai-setup-title', tr('aiSetup.pick.title'));
-        set('ai-setup-intro', tr('aiSetup.pick.intro'));
+        set('ai-setup-intro', '');
         // What this computer's Zeltro can run; Gemini CLI is retired.
         const offered = AI_PICK_CARDS.filter((c) =>
             (c.agent !== 'qwen' || cliCaps.qwen) && (c.agent !== 'opencode' || cliCaps.opencode) && (c.agent !== 'hermes' || cliCaps.hermes));

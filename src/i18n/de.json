@@ -1124,7 +1124,6 @@
   "aiSetup.github.openAgain": "GitHub erneut öffnen",
   "aiSetup.github.connectedAs_html": "Verbunden als <strong data-no-i18n>{login}</strong>. Alles bereit.",
   "aiSetup.pick.title": "Wählen Sie Ihre KI",
-  "aiSetup.pick.intro": "Das ist die KI, die Ihre Projekte erstellt und ändert. Weitere können Sie später in den Einstellungen hinzufügen.",
   "aiSetup.desc.claude": "Die Programmier-KI von Anthropic. Funktioniert mit einem Claude-Pro- oder -Max-Abo oder einem Schlüssel.",
   "aiSetup.desc.codex": "Die Programmier-KI von OpenAI. Funktioniert mit einem ChatGPT-Abo oder einem Schlüssel.",
   "aiSetup.desc.opencode": "Open Source. Läuft mit vielen KI-Modellen, auch günstigen.",

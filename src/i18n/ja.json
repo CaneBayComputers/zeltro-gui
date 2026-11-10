@@ -1108,7 +1108,6 @@
   "aiSetup.github.openAgain": "GitHub をもう一度開く",
   "aiSetup.github.connectedAs_html": "<strong data-no-i18n>{login}</strong> として接続しました。準備完了です。",
   "aiSetup.pick.title": "AI を選ぶ",
-  "aiSetup.pick.intro": "プロジェクトを作成・変更する AI です。ほかの AI はあとから「設定」で追加できます。",
   "aiSetup.desc.claude": "Anthropic のコーディング AI。Claude Pro / Max プラン、またはキーで使えます。",
   "aiSetup.desc.codex": "OpenAI のコーディング AI。ChatGPT プラン、またはキーで使えます。",
   "aiSetup.desc.opencode": "オープンソース。低コストなものも含め、多くの AI モデルで動きます。",

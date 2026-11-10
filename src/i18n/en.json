@@ -1124,7 +1124,6 @@
   "aiSetup.github.openAgain": "Open GitHub again",
   "aiSetup.github.connectedAs_html": "Connected as <strong data-no-i18n>{login}</strong>. You're all set.",
   "aiSetup.pick.title": "Choose your AI",
-  "aiSetup.pick.intro": "This is the AI that builds and changes your projects. You can add others later in Settings.",
   "aiSetup.desc.claude": "Anthropic's coding AI. Works with a Claude Pro or Max plan, or a key.",
   "aiSetup.desc.codex": "OpenAI's coding AI. Works with a ChatGPT plan, or a key.",
   "aiSetup.desc.opencode": "Open source. Runs on many AI models, including low-cost ones.",
