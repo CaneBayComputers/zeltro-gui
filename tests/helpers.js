@@ -46,9 +46,13 @@ async function launchApp(options = {}) {
     // read from main.ts so a new terms version cannot silently block the suite.
     const terms = (fs.readFileSync(path.join(ROOT, 'src', 'main.ts'), 'utf8')
       .match(/const TERMS_VERSION = '([^']+)'/) || [])[1];
+    // And the release's forced first run (FIRST_RUN_VERSION), which would
+    // otherwise clear all of this at launch.
+    const firstRunVersion = (fs.readFileSync(path.join(ROOT, 'src', 'main.ts'), 'utf8')
+      .match(/const FIRST_RUN_VERSION = '([^']+)'/) || [])[1];
     fs.writeFileSync(uiSettings, JSON.stringify({ language: 'en', languageChosen: true, termsAccepted: terms,
-      // The optional first-run AI step would open over everything too.
-      aiSetupAsked: !options.firstRun }));
+      // The optional first-run AI and GitHub steps would open over everything too.
+      aiSetupAsked: !options.firstRun, githubSetupAsked: !options.firstRun, firstRunVersion }));
   }
   const app = await electron.launch({
     // --no-focus so a test run does not steal the keyboard from whoever is at

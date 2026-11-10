@@ -3930,3 +3930,107 @@ body.popout-body { margin: 0; height: 100vh; overflow: hidden; display: flex; fl
 .github-connected { font-size: 1.05rem; }
 .github-token-fallback { margin-top: 1rem; }
 .github-token-fallback summary { cursor: pointer; color: var(--text-secondary); }
+
+/* --- Add Project (Nov 2026) --------------------------------------------------- */
+
+.btn-add-project {
+    background: transparent;
+    color: var(--neon-cyan);
+    border: 1px solid var(--neon-cyan);
+    font-weight: 600;
+    white-space: nowrap;
+}
+.btn-add-project:hover { background: rgba(var(--glow-rgb), 0.12); }
+
+/* "Describe what you want": the first and biggest thing in the window. */
+.describe-hero {
+    position: relative;
+    padding: 1.2rem 1.3rem 1rem;
+    border-radius: 14px;
+    border: 1px solid var(--neon-purple);
+    background:
+        radial-gradient(ellipse at top left, rgba(236, 72, 153, 0.18), transparent 60%),
+        radial-gradient(ellipse at bottom right, rgba(0, 255, 255, 0.10), transparent 60%),
+        var(--bg-secondary);
+    box-shadow: 0 0 22px rgba(168, 85, 247, 0.18);
+}
+.describe-hero-head { display: flex; gap: 0.9rem; align-items: flex-start; margin-bottom: 0.8rem; }
+.describe-hero-icon { font-size: 2.2rem; line-height: 1; }
+.describe-hero-head strong { display: block; font-size: 1.25rem; margin-bottom: 0.25rem; }
+.describe-hero-head span:not(.describe-hero-icon) { color: var(--text-secondary); line-height: 1.45; }
+.describe-hero textarea {
+    width: 100%; box-sizing: border-box; resize: vertical; min-height: 4.5rem;
+    font: inherit; font-size: 1rem; padding: 0.7rem 0.8rem; border-radius: 10px;
+    color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border-subtle);
+}
+.describe-hero textarea:focus { outline: none; border-color: var(--neon-cyan); }
+.describe-hero-actions { display: flex; justify-content: flex-end; align-items: center; gap: 0.6rem; margin-top: 0.7rem; }
+.describe-hero-actions .btn-create { font-size: 1rem; padding: 0.6rem 1.3rem; }
+.kind-or {
+    display: flex; align-items: center; gap: 0.8rem; margin: 1.2rem 0 0.9rem;
+    color: var(--text-muted); font-size: 0.85rem;
+}
+.kind-or::before, .kind-or::after { content: ''; flex: 1 1 auto; height: 1px; background: var(--border-subtle); }
+.kind-grid { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.8rem; }
+.kind-grid .kind-option { padding: 1.1rem 1rem; }
+.kind-icon-github { color: var(--text-primary); display: inline-flex; }
+
+/* Importing: the account's repositories, then a link. */
+.import-connect { padding: 0.9rem 1rem; border-radius: 10px; background: var(--bg-secondary); border: 1px dashed var(--border-accent); margin-bottom: 1rem; }
+.import-connect p { margin: 0 0 0.6rem; }
+.import-repos-head { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; margin-bottom: 0.4rem; }
+.import-repos-head label { font-weight: 600; }
+.import-repos-head input {
+    flex: 0 1 16rem; font: inherit; font-size: 0.85rem; padding: 0.3rem 0.55rem; border-radius: 6px;
+    color: var(--text-primary); background: var(--card-bg); border: 1px solid var(--border-subtle);
+}
+.import-repos {
+    max-height: 18rem; overflow-y: auto; display: flex; flex-direction: column; gap: 0.35rem;
+    padding: 0.2rem; margin-bottom: 1rem; border-radius: 10px; border: 1px solid var(--border-subtle);
+}
+.import-repo {
+    display: grid; grid-template-columns: 1fr auto; gap: 0.1rem 0.8rem; text-align: left;
+    padding: 0.55rem 0.7rem; border-radius: 8px; border: 1px solid transparent;
+    background: transparent; color: var(--text-primary); font: inherit; cursor: pointer;
+}
+.import-repo:hover { background: var(--card-hover); }
+.import-repo.selected { border-color: var(--neon-cyan); background: rgba(var(--glow-rgb), 0.08); }
+.import-repo-name { font-weight: 600; }
+.import-repo-owner { color: var(--text-muted); font-weight: 400; }
+.import-repo-private {
+    margin-left: 0.4rem; padding: 0 0.4rem; border-radius: 999px; font-size: 0.68rem; font-weight: 500;
+    border: 1px solid var(--border-accent); color: var(--text-secondary); vertical-align: 1px;
+}
+.import-repo-desc { grid-column: 1; font-size: 0.8rem; color: var(--text-secondary); }
+.import-repo-when { grid-column: 2; grid-row: 1; font-size: 0.72rem; color: var(--text-muted); white-space: nowrap; align-self: center; }
+.import-more { margin: 0 0 1rem; }
+.import-more summary { cursor: pointer; color: var(--text-secondary); margin-bottom: 0.6rem; }
+
+/* --- Which AI: cards with logos ------------------------------------------------ */
+
+.ai-logo-sm { flex-basis: 30px; width: 30px; height: 30px; border-radius: 8px; }
+.ai-logo-sm img { width: 18px; height: 18px; }
+.ai-logo-sm img[src$=".png"] { width: 30px; height: 30px; }
+.profile-choice { align-items: center; }
+
+.create-profile-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 0.6rem; }
+.create-profile-card {
+    display: flex; align-items: center; gap: 0.75rem; text-align: left;
+    padding: 0.7rem 0.8rem; border-radius: 12px; cursor: pointer;
+    font: inherit; color: var(--text-primary);
+    background: var(--card-bg); border: 1.5px solid var(--border-subtle);
+    transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.create-profile-card:hover { border-color: var(--border-accent); transform: translateY(-1px); }
+.create-profile-card.selected { border-color: var(--neon-cyan); box-shadow: 0 0 0 1px var(--neon-cyan), 0 0 14px rgba(var(--glow-rgb), 0.18); }
+.create-profile-text { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+.create-profile-name { font-weight: 600; }
+.create-profile-detail { font-size: 0.78rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.create-profile-add { border-style: dashed; color: var(--text-secondary); }
+.create-profile-add .ai-logo { font-size: 1.2rem; }
+
+/* Create with AI's idea box: the main thing in the window. */
+#create-stage-idea textarea#create-idea {
+    font-size: 1.05rem; min-height: 6rem; padding: 0.8rem 0.9rem; border-radius: 10px;
+}
+#create-stage-idea > .form-group > label[for="create-idea"] { font-size: 1.1rem; font-weight: 600; }

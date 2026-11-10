@@ -47,8 +47,9 @@
                     <button class="btn btn-create" onclick="showCreateWithAI()" data-testid="create-ai" data-i18n="common.createWithAi">✨ Create with AI</button>
                     <button class="icon-btn icon-lg icon-ok" data-icon="play-all" onclick="startAllProjects()" data-testid="start-all" title="Start all projects" aria-label="Start all projects" data-i18n-title="page.header.startAll" data-i18n-aria-label="page.header.startAll"></button>
                     <button class="icon-btn icon-lg icon-warn" data-icon="stop-all" onclick="stopAllProjects()" data-testid="stop-all" title="Stop all projects" aria-label="Stop all projects" data-i18n-title="page.header.stopAll" data-i18n-aria-label="page.header.stopAll"></button>
-                    <button class="icon-btn icon-lg icon-primary" data-icon="plus" onclick="createNewProject()" data-testid="new-project" title="New project" aria-label="New project" data-i18n-title="page.header.newProject" data-i18n-aria-label="page.header.newProject"></button>
-                    <button class="icon-btn icon-lg icon-primary" data-icon="clone" onclick="cloneProject()" data-testid="clone-project" title="Clone a repository" aria-label="Clone a repository" data-i18n-title="page.header.cloneRepo" data-i18n-aria-label="page.header.cloneRepo"></button>
+                    <!-- One way in for every kind of project, importing from
+                         GitHub included (Shawn, Nov 2026). -->
+                    <button class="btn btn-add-project" onclick="createNewProject()" data-testid="new-project" data-i18n="page.header.addProject">Add Project</button>
                     <button class="icon-btn icon-lg" data-icon="settings" onclick="showSettings('appearance')" data-testid="settings-open" title="Settings" aria-label="Settings" data-i18n-title="common.settings" data-i18n-aria-label="common.settings"></button>
                 </div>
             </div>
@@ -123,7 +124,7 @@
         <div id="new-project-modal" class="modal">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h3 data-i18n="page.newProject.title">Create New Project</h3>
+                    <h3 data-i18n="page.newProject.title">Add Project</h3>
                     <button class="modal-close" onclick="closeModal()">&times;</button>
                 </div>
                 <div class="modal-body">
@@ -142,39 +143,109 @@
                     <div id="new-project-host" class="kind-choice" data-testid="new-project-host"
                          style="display: none;"></div>
 
-                    <div id="new-project-choice" class="kind-choice" data-testid="new-project-choice">
-                        <button type="button" class="btn btn-create kind-describe" onclick="describeInstead()"
-                                data-testid="kind-describe" data-i18n="panel.newProject.describe">✨ Not sure? Describe what you want</button>
-                        <button type="button" class="kind-option" onclick="chooseProjectKind('framework')"
-                                data-testid="kind-framework">
-                            <span class="kind-icon">🧱</span>
-                            <strong data-i18n="page.newProject.kind.framework.title">Start from a framework</strong>
-                            <span class="kind-note" data-i18n="page.newProject.kind.framework.note">Scaffold an empty project you write yourself — Laravel,
-                                WordPress, Drupal and the rest of the catalogue.</span>
-                        </button>
-                        <button type="button" class="kind-option" onclick="chooseProjectKind('app')"
-                                data-testid="kind-app">
-                            <span class="kind-icon">📦</span>
-                            <strong data-i18n="page.newProject.kind.app.title">Install a ready-made app</strong>
-                            <span class="kind-note" data-i18n="page.newProject.kind.app.note">Deploy finished software someone else wrote, already
-                                configured and ready to log into.</span>
-                        </button>
-                        <!-- A plain folder with AI sessions: no containers, no address
-                             (CLI #113). For scripts, tools, docs and data. -->
-                        <button type="button" class="kind-option" onclick="chooseProjectKind('folder')"
-                                data-testid="kind-folder">
-                            <span class="kind-icon">📁</span>
-                            <strong data-i18n="page.newProject.kind.folder.title">Just a folder</strong>
-                            <span class="kind-note" data-i18n="page.newProject.kind.folder.note">A folder with an AI session, for scripts, tools, docs
-                                and data. No web server or database.</span>
-                        </button>
-                        <button type="button" class="kind-option" onclick="chooseProjectKind('existing')"
-                                data-testid="kind-existing">
-                            <span class="kind-icon">📂</span>
-                            <strong data-i18n="page.newProject.kind.existing.title">Add an existing folder</strong>
-                            <span class="kind-note" data-i18n="page.newProject.kind.existing.note">Work on a folder you already have, with AI sessions.
-                                It stays where it is; nothing is copied or changed.</span>
-                        </button>
+                    <div id="new-project-choice" data-testid="new-project-choice">
+                        <!-- The first thing offered, and the easiest (Shawn, Nov
+                             2026): say it in your own words, and Create with AI
+                             takes it from there. -->
+                        <div class="describe-hero dictation-scope" data-testid="describe-hero">
+                            <div class="describe-hero-head">
+                                <span class="describe-hero-icon" aria-hidden="true">✨</span>
+                                <div>
+                                    <strong data-i18n="page.newProject.describe.title">Describe what you want</strong>
+                                    <span data-i18n="page.newProject.describe.text">Not sure where to start? Say it in your own words. The AI works out the right setup and builds it with you.</span>
+                                </div>
+                            </div>
+                            <textarea id="describe-idea" rows="3" data-testid="describe-idea"
+                                      placeholder="e.g. a booking page for my barber shop that texts reminders"
+                                      data-i18n-placeholder="page.newProject.describe.placeholder"
+                                      onkeydown="if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); describeInstead(); }"></textarea>
+                            <div class="describe-hero-actions">
+                                <button class="btn btn-secondary btn-small mic-button mic-button-off" type="button"
+                                        data-testid="describe-idea-mic" title="Dictate"
+                                        disabled onclick="toggleDictation(this)">🎤 <span data-i18n="page.createAi.idea.dictate">Dictate</span></button>
+                                <button type="button" class="btn btn-create" onclick="describeInstead()"
+                                        data-testid="kind-describe" data-i18n="page.newProject.describe.go">✨ Build it with AI</button>
+                            </div>
+                        </div>
+                        <div class="kind-or"><span data-i18n="page.newProject.or">or start another way</span></div>
+                        <div class="kind-choice kind-grid">
+                            <!-- Bringing a project in from GitHub: the way over from
+                                 Lovable, Bolt, v0 or anywhere else. -->
+                            <button type="button" class="kind-option" onclick="chooseProjectKind('import')"
+                                    data-testid="kind-import">
+                                <span class="kind-icon kind-icon-github"><svg viewBox="0 0 16 16" width="30" height="30" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></span>
+                                <strong data-i18n="page.newProject.kind.import.title">Import from GitHub</strong>
+                                <span class="kind-note" data-i18n="page.newProject.kind.import.note">Bring in a project from Lovable, Bolt, v0, or any GitHub repository.</span>
+                            </button>
+                            <button type="button" class="kind-option" onclick="chooseProjectKind('framework')"
+                                    data-testid="kind-framework">
+                                <span class="kind-icon">🧰</span>
+                                <strong data-i18n="page.newProject.kind.framework.title">Start from a framework</strong>
+                                <span class="kind-note" data-i18n="page.newProject.kind.framework.note">Scaffold an empty project you write yourself — Laravel,
+                                    WordPress, Drupal and the rest of the catalogue.</span>
+                            </button>
+                            <button type="button" class="kind-option" onclick="chooseProjectKind('app')"
+                                    data-testid="kind-app">
+                                <span class="kind-icon">📦</span>
+                                <strong data-i18n="page.newProject.kind.app.title">Install a ready-made app</strong>
+                                <span class="kind-note" data-i18n="page.newProject.kind.app.note">Deploy finished software someone else wrote, already
+                                    configured and ready to log into.</span>
+                            </button>
+                            <!-- A plain folder with AI sessions: no containers, no address
+                                 (CLI #113). For scripts, tools, docs and data. -->
+                            <button type="button" class="kind-option" onclick="chooseProjectKind('folder')"
+                                    data-testid="kind-folder">
+                                <span class="kind-icon">📁</span>
+                                <strong data-i18n="page.newProject.kind.folder.title">Just a folder</strong>
+                                <span class="kind-note" data-i18n="page.newProject.kind.folder.note">A folder with an AI session, for scripts, tools, docs
+                                    and data. No web server or database.</span>
+                            </button>
+                            <button type="button" class="kind-option" onclick="chooseProjectKind('existing')"
+                                    data-testid="kind-existing">
+                                <span class="kind-icon">📂</span>
+                                <strong data-i18n="page.newProject.kind.existing.title">Add an existing folder</strong>
+                                <span class="kind-note" data-i18n="page.newProject.kind.existing.note">Work on a folder you already have, with AI sessions.
+                                    It stays where it is; nothing is copied or changed.</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Importing: pick one of your GitHub repositories, or paste
+                         any Git link. Runs `zeltro clone` on the chosen host. -->
+                    <div id="import-form" data-testid="import-form" style="display: none;">
+                        <div class="form-group project-ai-profile" style="display: none;">
+                            <label for="import-ai-profile" data-i18n="page.newProject.aiProfile">AI profile</label>
+                            <select id="import-ai-profile" data-testid="import-ai-profile"></select>
+                        </div>
+                        <div id="import-github" data-testid="import-github"></div>
+                        <div class="form-group">
+                            <label for="import-url" data-i18n="page.import.url">Or paste a link to a Git repository</label>
+                            <input type="url" id="import-url" data-testid="import-url" spellcheck="false" placeholder="https://github.com/you/your-app"
+                                   oninput="importUrlTyped()">
+                            <span class="form-help" data-i18n="page.import.urlHelp">Any Git link works: GitHub, GitLab, Bitbucket and others.</span>
+                            <div class="field-error" id="import-url-error"></div>
+                        </div>
+                        <details class="import-more">
+                            <summary data-i18n="page.import.more">More options</summary>
+                            <div class="form-group">
+                                <label for="import-mode" data-i18n="page.import.mode">On GitHub</label>
+                                <select id="import-mode" data-testid="import-mode">
+                                    <option value="work-directly" selected data-i18n="page.import.modeWork">Keep working in this repository (your changes go back to it)</option>
+                                    <option value="fork" data-i18n="page.import.modeFork">Make my own copy on GitHub (a fork)</option>
+                                    <option value="new-repo" data-i18n="page.import.modeNew">Start a new GitHub repository for it</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="import-name" data-i18n="page.import.name">Project name</label>
+                                <input type="text" id="import-name" data-testid="import-name" maxlength="50">
+                                <span class="form-help" data-i18n="page.import.nameHelp">Leave it empty to use the repository's name.</span>
+                                <div class="field-error" id="import-name-error"></div>
+                            </div>
+                        </details>
+                        <div class="form-actions">
+                            <button class="btn btn-secondary" type="button" onclick="showProjectKindStep()" data-testid="import-back" data-i18n="common.back">← Back</button>
+                            <button class="btn btn-primary" type="button" onclick="submitImport()" data-testid="import-submit" data-i18n="page.import.submit">Import</button>
+                        </div>
                     </div>
 
                     <div id="new-folder-form" data-testid="new-folder-form" style="display: none;">
@@ -979,11 +1050,11 @@
                                 <select id="create-host" data-testid="create-host"
                                         onchange="setCreateHost(this.value)"></select>
                             </div>
-                            <div class="form-group">
-                                <label for="create-profile" data-i18n="page.createAi.profile">AI profile</label>
-                                <select id="create-profile" data-testid="create-profile"
-                                        onchange="setCreateProfile(this.value)"></select>
-                            </div>
+                        </div>
+                        <!-- Which AI builds it, as cards with each one's logo. -->
+                        <div class="form-group">
+                            <label data-i18n="page.createAi.profile">Which AI builds it</label>
+                            <div id="create-profiles" class="create-profile-list" role="radiogroup" data-testid="create-profiles"></div>
                         </div>
                         <div id="create-no-agent" class="agent-warning" data-testid="create-no-agent" style="display: none;"></div>
                     </div>
@@ -1401,49 +1472,6 @@
                     <button class="btn btn-secondary" onclick="closeModal()" id="install-cancel-btn" data-testid="install-cancel">Cancel</button>
                     <button class="btn btn-primary" onclick="handleInstallApp()" id="install-submit-btn"
                             data-testid="install-submit" disabled>Install</button>
-                </div>
-            </div>
-        </div>
-
-        <div id="clone-project-modal" class="modal">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h3 data-i18n="page.clone.title">📥 Clone Project</h3>
-                    <button class="modal-close" onclick="closeModal()">&times;</button>
-                </div>
-                <div class="modal-body">
-                    <form id="clone-project-form">
-                        <div class="form-group project-ai-profile" style="display: none;">
-                            <label for="clone-ai-profile" data-i18n="page.newProject.aiProfile">AI profile</label>
-                            <select id="clone-ai-profile" data-testid="clone-ai-profile"></select>
-                        </div>
-                        <div class="form-group">
-                            <label for="clone-repo-url" data-i18n="page.clone.url">Git Repository URL:</label>
-                            <input type="url" id="clone-repo-url" data-testid="clone-repo-url" name="repoUrl" required placeholder="https://github.com/user/repo.git">
-                            <span class="form-help" data-i18n="page.clone.urlHelp">Enter the full Git repository URL to clone</span>
-                            <div class="field-error" id="clone-repo-url-error"></div>
-                        </div>
-                        <div class="form-group">
-                            <label for="clone-mode" data-i18n="page.clone.mode">How should this repo be handled?</label>
-                            <select id="clone-mode" name="cloneMode" data-testid="clone-mode">
-                                <option value="work-directly" selected data-i18n="page.clone.modeWorkDirectly">Work directly &mdash; keep the original as upstream</option>
-                                <option value="fork" data-i18n="page.clone.modeFork">Fork &mdash; fork to your GitHub account and work from the fork</option>
-                                <option value="new-repo" data-i18n="page.clone.modeNewRepo">New repo &mdash; create a fresh GitHub repo for this project</option>
-                            </select>
-                            <span class="form-help" data-i18n-html="page.clone.modeHelp_html">Required by <code>zeltro clone</code>. Fork and new-repo need the GitHub CLI to be authenticated.</span>
-                            <div class="field-error" id="clone-mode-error"></div>
-                        </div>
-                        <div class="form-group">
-                            <label for="clone-project-name" data-i18n="page.clone.name">Local Project Name (optional):</label>
-                            <input type="text" id="clone-project-name" name="projectName" maxlength="50" placeholder="Leave empty to use repository name" data-i18n-placeholder="page.clone.namePlaceholder" data-testid="clone-project-name">
-                            <span class="form-help" data-i18n="page.clone.nameHelp">If empty, will use the repository name</span>
-                            <div class="field-error" id="clone-project-name-error"></div>
-                        </div>
-                        <div class="form-actions">
-                            <button type="button" onclick="closeModal()" data-i18n="common.cancel">Cancel</button>
-                            <button type="submit" data-testid="clone-submit" data-i18n="page.clone.submit">📥 Clone Project</button>
-                        </div>
-                    </form>
                 </div>
             </div>
         </div>

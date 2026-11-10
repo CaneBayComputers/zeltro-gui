@@ -293,7 +293,7 @@ async function run() {
     // The splash fades over 0.5s; let it finish so the capture is the dashboard.
     await win.waitForTimeout(600);
     await screenshot(win, '01-dashboard');
-    for (const id of ['create-ai', 'start-all', 'stop-all', 'new-project', 'clone-project']) {
+    for (const id of ['create-ai', 'start-all', 'stop-all', 'new-project']) {
       check(`header action "${id}" present`, await win.locator(t(id)).count() === 1);
     }
     // Install App folded into New Project's first step; a stray button here
@@ -2253,9 +2253,9 @@ async function run() {
         /stay where they are/.test(r.asked[0] || '') && /trash/.test(r.asked[1] || '')
         && JSON.stringify(r.removeArgs) === '[["old-scripts","--json-output"],["photo-renamer","--json-output"]]', JSON.stringify(r.asked));
       check('New Project offers a plain folder and adding an existing one',
-        ['kind-framework', 'kind-app', 'kind-folder', 'kind-existing'].every((k) => r.kinds.includes(k)), r.kinds.join(','));
+        ['kind-import', 'kind-framework', 'kind-app', 'kind-folder', 'kind-existing'].every((k) => r.kinds.includes(k)), r.kinds.join(','));
       check('…but not where that host\'s CLI has no folder projects yet',
-        r.kindsOldCli.join(',') === 'kind-framework,kind-app', r.kindsOldCli.join(','));
+        r.kindsOldCli.filter((k) => k !== 'kind-describe').join(',') === 'kind-import,kind-framework,kind-app', r.kindsOldCli.join(','));
       check('…adding one browses this computer, and turns the CLI\'s error code into a sentence',
         r.addFormShown && r.browseShown && /already added, as “old-scripts”/.test(r.addError), r.addError);
       check('…and opening New Project again shows only the machine choice, not the last form or the kinds',
@@ -2533,23 +2533,22 @@ async function run() {
       check('…a wrong password says so, and cancelling gives nothing', ui.none === null && /didn't work/.test(ui.wrongText), ui.wrongText);
     }
 
-    // --- Clone modal (mode selector added during the CLI re-sync) -------
-    console.log('\nclone');
-    await win.click(t('clone-project'));
-    await win.waitForSelector('#clone-project-modal.show', { timeout: 5000 });
-    check('clone modal opens', await win.isVisible('#clone-project-modal'));
-
-    const modes = await win.locator(`${t('clone-mode')} option`).evaluateAll(
-      (opts) => opts.map((o) => o.value)
-    );
-    check('clone offers all three required modes',
-      ['work-directly', 'fork', 'new-repo'].every((m) => modes.includes(m)),
-      modes.join(', '));
-    check('clone defaults to work-directly',
-      await win.locator(t('clone-mode')).inputValue() === 'work-directly');
-
-    await screenshot(win, '04-clone-modal');
-    await win.click('#clone-project-modal .modal-close');
+    // --- Import (Add Project's GitHub option; was the Clone window) -----
+    console.log('\nimport');
+    check('the header says Add Project, and there is no separate clone button',
+      /Add Project/.test(await win.textContent(t('new-project'))) && await win.locator(t('clone-project')).count() === 0);
+    await win.evaluate(() => window.cloneProject());
+    await win.waitForSelector(`${t('import-form')}:visible`, { timeout: 8000 }).catch(() => {});
+    check('importing opens Add Project on the import form', await win.isVisible(t('import-form')));
+    const modes = await win.locator(`${t('import-mode')} option`).evaluateAll((opts) => opts.map((o) => o.value));
+    check('import offers all three of zeltro clone\'s modes',
+      ['work-directly', 'fork', 'new-repo'].every((m) => modes.includes(m)), modes.join(', '));
+    check('import defaults to work-directly', await win.locator(t('import-mode')).inputValue() === 'work-directly');
+    await win.waitForSelector(`${t('import-repos')}, ${t('import-connect')}`, { timeout: 20000 }).catch(() => {});
+    check('import lists the GitHub account\'s repositories, or offers to connect GitHub',
+      await win.locator(t('import-repos')).count() === 1 || await win.locator(t('import-connect')).count() === 1);
+    await screenshot(win, '04-import');
+    await win.evaluate(() => window.closeAllModals());
     await win.waitForTimeout(200);
 
     // --- New Project modal ----------------------------------------------
@@ -4586,7 +4585,9 @@ async function run() {
       await win.evaluate(() => window.showCreateWithAI());
       await win.waitForSelector('#create-ai-modal.show', { timeout: 8000 });
       await win.waitForTimeout(500);
-      check('Create with AI pre-selects the default profile', (await win.inputValue(t('create-profile'))) === created.id);
+      check('Create with AI pre-selects the default profile, as a card with its logo',
+        await win.evaluate((id) => { const c = document.querySelector('#create-profiles .create-profile-card.selected');
+          return c?.dataset.id === id && !!c.querySelector('.ai-logo'); }, created.id));
       await win.evaluate(() => window.closeAllModals());
 
       // Deleting the only (default) profile leaves Zeltro with no AI.
@@ -5054,6 +5055,11 @@ async function run() {
       check('changed terms are shown again, saying they changed and what changed',
         /const TERMS_VERSION = '2026-11-07'/.test(mainA) && /previous: before && before !== TERMS_VERSION/.test(mainA)
         && /tr\(updated \? 'terms\.updatedTitle' : 'terms\.title'\)/.test(rendA));
+      check('a new FIRST_RUN_VERSION walks every install through the first run once, keeping its data',
+        /const FIRST_RUN_VERSION = '[\d-]+';/.test(mainA)
+        && /writeUiSettings\(\{ firstRunVersion: FIRST_RUN_VERSION, languageChosen: false, termsAccepted: '',\s*aiSetupAsked: false, githubSetupAsked: false \}\)/.test(mainA)
+        && /forceFirstRunOnce\(\); applyStoredLanguage\(\); createWindow\(\);/.test(mainA)
+        && /if \(aiProfiles\.length && !forced\)/.test(rendA));
       check('a used-up or spent free start is never offered again',
         /reason === 'used_up' \|\| reason === 'pool_exhausted'[^\n]*starterDone: true/.test(mainA));
     }

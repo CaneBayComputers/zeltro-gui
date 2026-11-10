@@ -302,15 +302,6 @@ function setupEventListeners(): void {
         githubCheckbox.addEventListener('change', toggleGithubOptions);
     }
 
-    // Clone Project form handler
-    const cloneProjectForm = document.getElementById('clone-project-form');
-    if (cloneProjectForm) {
-        cloneProjectForm.addEventListener('submit', (e) => {
-            e.preventDefault();
-            submitCloneProject();
-        });
-    }
-
     // F5 key listener for manual refresh
     document.addEventListener('keydown', (e: KeyboardEvent) => {
         if (e.key === 'F5') {
@@ -3322,9 +3313,20 @@ function chooseProjectHost(hostId: string): void {
 
 // From the kind choice to Create with AI, for someone who doesn't know which
 // kind of project they want (Shawn, Oct 2026).
+// What was typed in the window's "Describe what you want" goes along, and
+// with something typed, the stack is worked out right away.
 async function describeInstead(): Promise<void> {
+    const box = document.getElementById('describe-idea') as HTMLTextAreaElement | null;
+    const idea = box?.value.trim() || '';
     closeModal();
     await showCreateWithAI();
+    const field = document.getElementById('create-idea') as HTMLTextAreaElement | null;
+    if (box) box.value = '';
+    if (!field) return;
+    field.value = idea;
+    field.focus();
+    const go = document.getElementById('create-classify-btn') as HTMLButtonElement | null;
+    if (idea && go && !go.disabled) await handleClassifyIdea();
 }
 
 function showProjectKindStep(): void {
@@ -3334,11 +3336,18 @@ function showProjectKindStep(): void {
     const hostEl = document.getElementById('new-project-host');
 
     if (hostEl) hostEl.style.display = 'none';
-    if (choice) choice.style.display = 'grid';
+    if (choice) choice.style.display = '';
     if (form) form.style.display = 'none';
-    for (const id of ['new-folder-form', 'add-folder-form']) {
+    for (const id of ['new-folder-form', 'add-folder-form', 'import-form']) {
         const el = document.getElementById(id);
         if (el) el.style.display = 'none';
+    }
+    // Asked for one kind directly (Import from the empty Home): straight to it.
+    if (pendingKind) {
+        const kind = pendingKind;
+        pendingKind = null;
+        void chooseProjectKind(kind);
+        return;
     }
     // Folder projects only where that host's CLI has them.
     const folderKinds = ['kind-folder', 'kind-existing']
@@ -3352,15 +3361,19 @@ function showProjectKindStep(): void {
     if (footer) footer.style.display = 'none';
 }
 
-async function chooseProjectKind(kind: 'framework' | 'app' | 'folder' | 'existing'): Promise<void> {
-    await Promise.all(['folder-ai-profile', 'add-folder-ai-profile', 'project-ai-profile'].map((id) => fillProfileSelect(id)));
+type ProjectKind = 'framework' | 'app' | 'folder' | 'existing' | 'import';
+let pendingKind: ProjectKind | null = null;
+
+async function chooseProjectKind(kind: ProjectKind): Promise<void> {
+    await Promise.all(['folder-ai-profile', 'add-folder-ai-profile', 'project-ai-profile', 'import-ai-profile'].map((id) => fillProfileSelect(id)));
+    if (kind === 'import') { showImportForm(); return; }
     if (kind === 'folder' || kind === 'existing') {
         // Small forms of their own: no framework, database or GitHub options.
         clearFieldErrors();
         const choice = document.getElementById('new-project-choice');
         if (choice) choice.style.display = 'none';
         const formId = kind === 'folder' ? 'new-folder-form' : 'add-folder-form';
-        for (const id of ['new-folder-form', 'add-folder-form']) {
+        for (const id of ['new-folder-form', 'add-folder-form', 'import-form']) {
             const el = document.getElementById(id);
             if (el) el.style.display = id === formId ? '' : 'none';
         }
@@ -5780,6 +5793,7 @@ async function renderAiProfileList(): Promise<void> {
                            onchange="setDefaultAiProfile('${id}')">
                     ${tr('common.default')}
                 </label>
+                ${aiLogo(p.agent, true)}
                 <div class="ai-profile-main">
                     <strong>${escapeHtml(aiProfileLabel(p))}</strong>
                     <span class="form-help">${escapeHtml(aiProfileDetail(p))}</span>
@@ -5938,7 +5952,10 @@ function cancelAiEditor(): void {
 async function maybeSetUpAi(): Promise<boolean> {
     if (await ipcRenderer.invoke('ai-setup-asked').catch(() => false)) return false;
     await loadAiProfiles();
-    if (aiProfiles.length) { markAiSetupAsked(); return false; }
+    // A first run this release brought back (FIRST_RUN_VERSION) shows the AI
+    // screens even to an install that has profiles already.
+    const forced = await ipcRenderer.invoke('first-run-forced').catch(() => false);
+    if (aiProfiles.length && !forced) { markAiSetupAsked(); return false; }
 
     const host = dashboardHosts[0]?.id || 'local';
     const caps = await aiCapsFor(host).catch(() => null);
@@ -6127,10 +6144,13 @@ function aiChoiceCard(choice: string, inner: string, extraClass = ''): string {
                 onclick="selectAiSetupChoice('${choice}')" ondblclick="selectAiSetupChoice('${choice}'); aiSetupContinue()">${inner}</button>`;
 }
 
-function aiLogo(agent: string): string {
-    const card = AI_PICK_CARDS.find((c) => c.agent === agent);
-    if (!card) return '';
-    return `<span class="ai-logo" style="background:${card.bg}"><img src="../assets/ai/${card.logo}" alt=""></span>`;
+// Each agent's logo on its colour; Gemini CLI (retired, but older profiles
+// still run it) isn't offered in setup, so it isn't among the cards.
+function aiLogo(agent: string, small = false): string {
+    const card = AI_PICK_CARDS.find((c) => c.agent === agent)
+        || (agent === 'gemini' ? { agent, logo: 'googlegemini.svg', bg: '#1A73E8' } : null);
+    if (!card) return `<span class="ai-logo ai-logo-emoji${small ? ' ai-logo-sm' : ''}">🤖</span>`;
+    return `<span class="ai-logo${small ? ' ai-logo-sm' : ''}" style="background:${card.bg}"><img src="../assets/ai/${card.logo}" alt=""></span>`;
 }
 
 function renderAiSetup(): void {
@@ -6438,8 +6458,9 @@ function closeAiSetup(): void {
 // GitHub is already connected. With no host yet (Windows before its setup) it
 // waits for the host and comes after that setup.
 type GithubConnectPhase = 'idle' | 'starting' | 'waiting' | 'done' | 'error' | 'missing';
-const githubConnect: { phase: GithubConnectPhase; host: string; code: string; login: string; message: string; where: 'setup' | 'settings' } =
+const githubConnect: { phase: GithubConnectPhase; host: string; code: string; login: string; message: string; where: GithubConnectWhere } =
     { phase: 'idle', host: '', code: '', login: '', message: '', where: 'setup' };
+type GithubConnectWhere = 'setup' | 'settings' | 'import';
 
 async function maybeOfferGithub(): Promise<boolean> {
     if (await ipcRenderer.invoke('github-setup-asked').catch(() => true)) return false;
@@ -6516,7 +6537,7 @@ function copyGithubCode(): void {
     showSuccess(tr('aiSetup.github.copied'));
 }
 
-async function startGithubConnect(where: 'setup' | 'settings', host: string): Promise<void> {
+async function startGithubConnect(where: GithubConnectWhere, host: string): Promise<void> {
     Object.assign(githubConnect, { phase: 'starting', host, code: '', message: '', where });
     paintGithubConnect();
     const r = await ipcRenderer.invoke('github-web-login-start', host).catch((e: Error) => ({ ok: false, error: e.message }));
@@ -6545,6 +6566,7 @@ async function finishGithubSetup(): Promise<void> {
 // Wherever the connect panel is showing.
 function paintGithubConnect(): void {
     if (githubConnect.where === 'setup') { if (aiSetup?.step === 'github') renderAiSetup(); return; }
+    if (githubConnect.where === 'import') { renderImportGithub(); return; }
     renderGithubStatus();
 }
 
@@ -6557,6 +6579,7 @@ ipcRenderer.on('github-login-event', async (_e: any, ev: { event: string; code?:
         Object.assign(g, { phase: 'done', login: st?.login || '' });
         track('github_connected', { where: g.where });
         if (g.where === 'settings') { g.phase = 'idle'; showSuccess(tr('sys.github.signedIn')); void loadGithubStatus(); return; }
+        if (g.where === 'import') { g.phase = 'idle'; void loadImportRepos(); return; }
     } else if (ev.event === 'error') {
         Object.assign(g, { phase: 'error', message: ev.message || '' });
     }
@@ -7053,14 +7076,30 @@ function renderCreatePickers(): void {
     // One host needs no choosing.
     if (hostGroup) hostGroup.style.display = dashboardHosts.length > 1 ? '' : 'none';
 
-    const profileSel = document.getElementById('create-profile') as HTMLSelectElement | null;
-    if (profileSel) {
-        profileSel.innerHTML = aiProfiles.map((p) =>
-            `<option value="${escapeHtml(p.id)}"${p.id === createProfileId ? ' selected' : ''}>${
-                p.id === defaultAiProfileId
-                    ? tr('panel.createAi.defaultProfileOption', { name: escapeHtml(aiProfileLabel(p)) })
-                    : escapeHtml(aiProfileLabel(p))}</option>`
-        ).join('');
+    // The AIs as cards with their logos (Shawn, Nov 2026), and a way to add one.
+    const list = document.getElementById('create-profiles');
+    if (list) {
+        list.innerHTML = aiProfiles.map((p) => {
+            const id = escapeHtml(p.id);
+            const on = p.id === createProfileId;
+            return `
+            <button type="button" role="radio" aria-checked="${on}" class="create-profile-card${on ? ' selected' : ''}"
+                    data-id="${id}" data-testid="create-profile-${id}" onclick="setCreateProfile(this.dataset.id)">
+                ${aiLogo(p.agent)}
+                <span class="create-profile-text">
+                    <span class="create-profile-name">${escapeHtml(aiProfileLabel(p))}${p.id === defaultAiProfileId
+                        ? ` <span class="rec-badge">${tr('common.default')}</span>` : ''}</span>
+                    <span class="create-profile-detail">${escapeHtml(aiProfileDetail(p))}</span>
+                </span>
+            </button>`;
+        }).join('') + `
+            <button type="button" class="create-profile-card create-profile-add" data-testid="create-profile-add"
+                    onclick="closeModal(); openAiSetup(false)">
+                <span class="ai-logo ai-logo-emoji">＋</span>
+                <span class="create-profile-text">
+                    <span class="create-profile-name">${tr(aiProfiles.length ? 'panel.createAi.addAi' : 'panel.dock.setUpAi')}</span>
+                </span>
+            </button>`;
     }
 }
 
@@ -7071,6 +7110,11 @@ async function setCreateHost(hostId: string): Promise<void> {
 
 async function setCreateProfile(profileId: string): Promise<void> {
     createProfileId = profileId;
+    document.querySelectorAll<HTMLElement>('#create-profiles .create-profile-card[data-id]').forEach((el) => {
+        const on = el.dataset.id === profileId;
+        el.classList.toggle('selected', on);
+        el.setAttribute('aria-checked', String(on));
+    });
     await checkCreateReady();
 }
 
@@ -9190,6 +9234,7 @@ function renderProfileChooser(): void {
             <input type="radio" name="profile-choice" value="${escapeHtml(p.id)}"
                    ${p.id === chosenProfileId ? 'checked' : ''}
                    onchange="chooseProfile('${escapeHtml(p.id)}')">
+            ${aiLogo(p.agent, true)}
             <span class="profile-choice-main">
                 <span class="profile-choice-name">
                     <strong>${escapeHtml(aiProfileLabel(p))}</strong>
@@ -9809,81 +9854,182 @@ function unseenStreamText(id: string, payload: { type: string; data: string }): 
     return payload.data.slice(n);
 }
 
+// --- Importing a project from GitHub (or any Git link) -------------------------
+//
+// One of Add Project's options (Shawn, Nov 2026), replacing "Clone a
+// repository": the repositories of the GitHub account signed in on the host,
+// newest first, to pick from; or any Git link pasted in. Runs `zeltro clone`
+// on that host. Not signed in, the window connects GitHub right there.
+interface GithubRepo { fullName: string; name: string; owner: string; private: boolean; description: string; url: string; updated: string; }
+let importRepos: GithubRepo[] | null = null;
+let importReposError = '';
+let importQuery = '';
+let importPicked = '';
+
+/** Add Project, straight to importing. */
 function cloneProject(): void {
-    showModal('clone-project-modal');
-    void fillProfileSelect('clone-ai-profile');
+    pendingKind = 'import';
+    void createNewProject();
 }
 
-async function submitCloneProject(): Promise<void> {
-    const form = document.getElementById('clone-project-form') as HTMLFormElement;
-    const formData = new FormData(form);
-    
-    const repoUrl = formData.get('repoUrl') as string;
-    const projectName = formData.get('projectName') as string;
-    
-    // Clear previous errors
+function showImportForm(): void {
     clearFieldErrors();
-    
-    // Validate URL
-    if (!repoUrl || !repoUrl.trim()) {
-        showFieldError('clone-repo-url', tr('flow.clone.urlRequired'));
+    const choice = document.getElementById('new-project-choice');
+    if (choice) choice.style.display = 'none';
+    for (const id of ['new-folder-form', 'add-folder-form']) {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+    }
+    const form = document.getElementById('import-form');
+    if (form) form.style.display = '';
+    for (const id of ['import-url', 'import-name']) {
+        const el = document.getElementById(id) as HTMLInputElement | null;
+        if (el) el.value = '';
+    }
+    const mode = document.getElementById('import-mode') as HTMLSelectElement | null;
+    if (mode) mode.value = 'work-directly';
+    importPicked = '';
+    importQuery = '';
+    importRepos = null;
+    importReposError = '';
+    track('import_shown', {});
+    void loadImportRepos();
+}
+
+async function loadImportRepos(): Promise<void> {
+    renderImportGithub();
+    const st = await ipcRenderer.invoke('get-github-status', newProjectHost).catch(() => null);
+    githubStatus = st;
+    if (!st?.loggedIn) { renderImportGithub(); return; }
+    const r = await ipcRenderer.invoke('github-repos', newProjectHost).catch((e: Error) => ({ ok: false, error: e.message }));
+    importRepos = r?.ok ? r.repos : [];
+    importReposError = r?.ok ? '' : String(r?.error || '');
+    renderImportGithub();
+}
+
+function renderImportGithub(): void {
+    const el = document.getElementById('import-github');
+    if (!el) return;
+    const st = githubStatus;
+    const g = githubConnect;
+    if (!st) {
+        el.innerHTML = `<p class="ssh-status testing">${tr('page.import.loading')}</p>`;
         return;
     }
-    
-    try {
-        new URL(repoUrl); // This will throw if invalid URL
-    } catch {
-        showFieldError('clone-repo-url', tr('flow.clone.invalidUrl'));
+    if (!st.loggedIn) {
+        const live = g.where === 'import' && g.phase !== 'idle';
+        el.innerHTML = `
+            <div class="import-connect" data-testid="import-connect">
+                <p>${escapeHtml(tr('page.import.connect'))}</p>
+                ${live ? githubConnectHtml() : ''}
+                <button type="button" class="btn btn-primary btn-small" data-testid="import-connect-github"
+                        ${live && (g.phase === 'starting' || g.phase === 'waiting') ? 'disabled' : ''}
+                        onclick="startGithubConnect('import', newProjectHost)">${tr(live && g.phase === 'error'
+                            ? 'aiSetup.github.retry' : live ? 'aiSetup.github.waiting' : 'aiSetup.github.connect')}</button>
+            </div>`;
         return;
     }
-    
-    // Validate project name if provided
-    if (projectName && projectName.trim()) {
-        if (!/^[a-zA-Z0-9_\s-]+$/.test(projectName.trim())) {
-            showFieldError('clone-project-name', tr('flow.validation.nameInvalidChars'));
-            return;
-        }
-        if (projectName.trim().length > 50) {
-            showFieldError('clone-project-name', tr('flow.validation.nameTooLong'));
-            return;
-        }
+    if (importRepos === null) {
+        el.innerHTML = `<p class="ssh-status testing">${tr('page.import.loading')}</p>`;
+        return;
     }
-    
+    const q = importQuery.toLowerCase();
+    const shown = importRepos.filter((r) => !q || r.fullName.toLowerCase().includes(q) || r.description.toLowerCase().includes(q));
+    el.innerHTML = `
+        <div class="import-repos-head">
+            <label for="import-search">${tr('page.import.yourRepos', { login: escapeHtml(st.login || '') })}</label>
+            <input type="search" id="import-search" data-testid="import-search" autocomplete="off" spellcheck="false"
+                   placeholder="${escapeHtml(tr('page.import.search'))}" value="${escapeHtml(importQuery)}"
+                   oninput="setImportQuery(this.value)">
+        </div>
+        <div class="import-repos" role="listbox" data-testid="import-repos">
+            ${importReposError ? `<p class="ssh-status bad">${escapeHtml(tr('page.import.failedList', { error: importReposError }))}</p>`
+            : shown.length === 0 ? `<p class="app-list-empty">${tr('page.import.none')}</p>`
+            : shown.map((r) => `
+            <button type="button" role="option" class="import-repo${r.url === importPicked ? ' selected' : ''}" aria-selected="${r.url === importPicked}"
+                    data-url="${escapeHtml(r.url)}" data-testid="import-repo-${escapeHtml(r.fullName)}"
+                    onclick="pickImportRepo(this.dataset.url)" ondblclick="pickImportRepo(this.dataset.url); submitImport()">
+                <span class="import-repo-name">${r.owner !== st.login ? `<span class="import-repo-owner">${escapeHtml(r.owner)} /</span> ` : ''}${escapeHtml(r.name)}
+                    ${r.private ? `<span class="import-repo-private">${tr('page.import.private')}</span>` : ''}</span>
+                ${r.description ? `<span class="import-repo-desc">${escapeHtml(r.description)}</span>` : ''}
+                <span class="import-repo-when">${escapeHtml(tr('page.import.updated', { date: formatRepoDate(r.updated) }))}</span>
+            </button>`).join('')}
+        </div>`;
+    if (document.activeElement?.id !== 'import-url') {
+        const search = document.getElementById('import-search') as HTMLInputElement | null;
+        if (search && importQuery) { search.focus(); search.setSelectionRange(importQuery.length, importQuery.length); }
+    }
+}
+
+function formatRepoDate(iso: string): string {
+    const d = new Date(iso);
+    return isNaN(d.getTime()) ? '' : d.toLocaleDateString(i18n.intlLocale(), { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+function setImportQuery(q: string): void {
+    importQuery = q;
+    renderImportGithub();
+}
+
+function pickImportRepo(url: string): void {
+    importPicked = url;
+    const field = document.getElementById('import-url') as HTMLInputElement | null;
+    if (field) field.value = url;
+    document.querySelectorAll<HTMLElement>('.import-repo').forEach((el) => {
+        const on = el.dataset.url === url;
+        el.classList.toggle('selected', on);
+        el.setAttribute('aria-selected', String(on));
+    });
+}
+
+// A link typed by hand unpicks whatever was picked in the list.
+function importUrlTyped(): void {
+    const v = (document.getElementById('import-url') as HTMLInputElement | null)?.value.trim() || '';
+    if (v === importPicked) return;
+    importPicked = '';
+    document.querySelectorAll<HTMLElement>('.import-repo.selected').forEach((el) => { el.classList.remove('selected'); el.setAttribute('aria-selected', 'false'); });
+}
+
+async function submitImport(): Promise<void> {
+    clearFieldErrors();
+    const url = (document.getElementById('import-url') as HTMLInputElement | null)?.value.trim() || '';
+    const name = (document.getElementById('import-name') as HTMLInputElement | null)?.value.trim() || '';
+    const mode = (document.getElementById('import-mode') as HTMLSelectElement | null)?.value || 'work-directly';
+    if (!url) { showFieldError('import-url', tr('page.import.pickOne')); return; }
+    // https, ssh (git@host:owner/repo) or a bare github.com/owner/repo.
+    const repo = /^[\w.-]+\/[\w.-]+$/.test(url) ? `https://github.com/${url}`
+        : /^github\.com\//i.test(url) ? `https://${url}` : url;
+    if (!/^(https?:\/\/|git@|ssh:\/\/)/i.test(repo)) { showFieldError('import-url', tr('flow.clone.invalidUrl')); return; }
+    if (name && !/^[a-zA-Z0-9_\s-]+$/.test(name)) { showFieldError('import-name', tr('flow.validation.nameInvalidChars')); return; }
+    const host = newProjectHost;
+    const profileId = selectedProfile('import-ai-profile');
+    const args = [mode, repo];
+    if (name) args.push(name);
+    args.push('--json-output');
+
+    closeModal();
+    showLoadingOverlay(tr('flow.clone.overlayTitle'), tr('flow.clone.overlayMessage', { repo }));
+    let result: any;
     try {
-        closeModal();
-        showLoadingOverlay(tr('flow.clone.overlayTitle'), tr('flow.clone.overlayMessage', { repo: repoUrl }));
-        
-        // Signature is `zeltro clone <mode> <repo> [name]` — the mode positional
-        // is required and the command hard-errors without it.
-        const cloneMode = (document.getElementById('clone-mode') as HTMLSelectElement)?.value || 'work-directly';
-
-        const args = [cloneMode, repoUrl];
-        if (projectName && projectName.trim()) {
-            args.push(projectName.trim());
-        }
-        args.push('--json-output');
-
-        const result = await ipcRenderer.invoke('execute-zeltro', 'clone', args);
-        
-        hideLoadingOverlay();
-        
-        if (result.code === 0) {
-            const finalProjectName = projectName?.trim() || repoUrl.split('/').pop()?.replace('.git', '') || 'cloned-project';
-            await projectCreatedWith('local', finalProjectName, selectedProfile('clone-ai-profile'));
-            showSuccess(tr('flow.clone.success', { project: finalProjectName }));
-            // Clear form
-            form.reset();
-            // Refresh project list
-            setTimeout(() => {
-                loadProjects();
-            }, 1000);
-        } else {
-            showError(tr('flow.clone.failed', { error: result.stderr || result.stdout }));
-        }
+        result = await ipcRenderer.invoke('execute-zeltro-on', host, 'clone', args);
     } catch (error) {
         hideLoadingOverlay();
         showError(tr('flow.clone.error', { error: (error as Error).message }));
+        return;
     }
+    hideLoadingOverlay();
+    const out = parseJsonOut(result);
+    if (result.code !== 0 || out?.status === 'error') {
+        track('project_imported', { result: 'failed', from_list: !!importPicked });
+        showError(tr('flow.clone.failed', { error: out?.message || out?.error || result.stderr || result.stdout }));
+        return;
+    }
+    const project = String(out?.project_name || name || repo.replace(/\.git$/, '').split(/[/:]/).pop() || '');
+    track('project_imported', { result: 'ok', from_list: !!importPicked, mode });
+    await projectCreatedWith(host, project, profileId);
+    showSuccess(tr('flow.clone.success', { project }));
+    await loadProjects();
+    if (findProject(host, project)) void openProject(projectKey(host, project));
 }
 
 // Closes the TOP modal only. Closing all of them meant the stats window's own
@@ -11266,7 +11412,6 @@ document.addEventListener('click', function(event: Event) {
 (window as any).showFieldError = showFieldError;
 (window as any).clearFieldErrors = clearFieldErrors;
 (window as any).submitNewProject = submitNewProject;
-(window as any).submitCloneProject = submitCloneProject;
 (window as any).handleCreateProject = handleCreateProject;
 (window as any).toggleDropdown = toggleDropdown;
 (window as any).showAboutModal = showAboutModal;

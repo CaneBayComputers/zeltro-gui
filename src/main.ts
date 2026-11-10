@@ -704,6 +704,8 @@ interface UiSettings {
   aiSetupAsked?: boolean;
   /** The first run's "connect GitHub" step was shown (or wasn't needed). */
   githubSetupAsked?: boolean;
+  /** The FIRST_RUN_VERSION this install last walked through the first run for. */
+  firstRunVersion?: string;
   /** This computer's free starter credit was claimed, used up or ran out: don't offer it again. */
   starterDone?: boolean;
   /** The installer's WSL step (windows-prepare.json `at`) has been counted. */
@@ -2167,6 +2169,22 @@ ipcMain.handle('github-web-login-cancel', async () => {
 
 app.on('before-quit', () => { for (const proc of githubLogins.values()) proc.kill(); });
 
+// The repositories Import lists: everything the signed-in account can reach
+// (its own, its organisations', and ones it collaborates on), most recently
+// pushed first. gh's jq keeps what crosses the wire to what the list shows.
+ipcMain.handle('github-repos', async (_event: IpcMainInvokeEvent, hostId: string) => {
+  const jq = '[.[] | {f: .full_name, n: .name, o: .owner.login, p: .private, d: (.description // ""), u: .clone_url, t: .pushed_at}]';
+  const r = await ghOn(hostId, `gh api 'user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member' --jq '${jq}'`);
+  if (r.code !== 0) return { ok: false, error: (r.stderr || r.stdout).split('\n')[0] || t('sys.github.refused') };
+  try {
+    const list = JSON.parse(r.stdout || '[]') as any[];
+    return { ok: true, repos: list.map((x) => ({ fullName: String(x.f || ''), name: String(x.n || ''), owner: String(x.o || ''),
+      private: !!x.p, description: String(x.d || ''), url: String(x.u || ''), updated: String(x.t || '') })).filter((x) => x.url) };
+  } catch {
+    return { ok: false, error: t('sys.github.statusUnreadable') };
+  }
+});
+
 ipcMain.handle('github-setup-asked', async (_event: IpcMainInvokeEvent, mark = false) => {
   if (mark) writeUiSettings({ githubSetupAsked: true });
   return readUiSettings().githubSetupAsked === true;
@@ -2585,8 +2603,27 @@ function checkZeltroStatus(): ZeltroStatus {
   }
 }
 
+// Every install walks through the first run again, once, when this moves
+// (Shawn, Nov 2026: the beta with the new first run shows it to everyone, not
+// only to new installs). Only the answers that bring each step back are
+// cleared: the language, the terms, and whether the AI and GitHub steps were
+// asked. Projects, AI profiles, hosts, keys and the free credit's "used" mark
+// all stay.
+const FIRST_RUN_VERSION = '2026-11-09';
+let firstRunForced = false;
+
+function forceFirstRunOnce(): void {
+  const settings = readUiSettings();
+  if (settings.firstRunVersion === FIRST_RUN_VERSION) return;
+  firstRunForced = true;
+  writeUiSettings({ firstRunVersion: FIRST_RUN_VERSION, languageChosen: false, termsAccepted: '',
+    aiSetupAsked: false, githubSetupAsked: false });
+}
+
+ipcMain.handle('first-run-forced', async () => firstRunForced);
+
 // The language has to be known before the menu is built or a page paints.
-app.whenReady().then(() => { applyStoredLanguage(); createWindow(); });
+app.whenReady().then(() => { forceFirstRunOnce(); applyStoredLanguage(); createWindow(); });
 
 // The app preview is someone's project, i.e. any web page: it gets no Node, no
 // preload and a sandbox, whatever the markup asked for, and only http(s). Links
