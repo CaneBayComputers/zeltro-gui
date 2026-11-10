@@ -457,7 +457,6 @@
   "page.newProject.laravelVersion.label": "Laravel のバージョン",
   "page.newProject.name.help": "コンテナー名用に整形されます（スペース→ハイフン、小文字化）",
   "page.newProject.name.label": "プロジェクト名",
-  "page.newProject.aiProfile": "AI プロファイル",
   "page.newProject.name.placeholder": "すてきなプロジェクト",
   "page.newProject.submit": "プロジェクトを作成",
   "page.newProject.title": "プロジェクトを追加",

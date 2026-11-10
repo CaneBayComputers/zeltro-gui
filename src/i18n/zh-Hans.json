@@ -457,7 +457,6 @@
   "page.newProject.laravelVersion.label": "Laravel 版本",
   "page.newProject.name.help": "会转换为合法的容器名称（空格→短横线，转为小写）",
   "page.newProject.name.label": "项目名称",
-  "page.newProject.aiProfile": "AI 配置",
   "page.newProject.name.placeholder": "我的超棒项目",
   "page.newProject.submit": "创建项目",
   "page.newProject.title": "添加项目",

@@ -3328,9 +3328,13 @@ async function describeInstead(): Promise<void> {
     if (box) box.value = '';
     if (!field) return;
     field.value = idea;
-    field.focus();
-    const go = document.getElementById('create-classify-btn') as HTMLButtonElement | null;
-    if (idea && go && !go.disabled) await handleClassifyIdea();
+    // Not started yet: which AI builds it is asked first (Shawn, Nov 2026),
+    // right under the idea, and Work out the stack goes on.
+    const which = document.getElementById('create-profiles');
+    which?.closest('.form-group')?.classList.add('ask-attention');
+    setTimeout(() => which?.closest('.form-group')?.classList.remove('ask-attention'), 2400);
+    (document.querySelector('#create-profiles .create-profile-card.selected') as HTMLElement | null
+        || document.getElementById('create-classify-btn'))?.focus();
 }
 
 function showProjectKindStep(): void {
@@ -7151,29 +7155,7 @@ function renderCreatePickers(): void {
 
     // The AIs as cards with their logos (Shawn, Nov 2026), and a way to add one.
     const list = document.getElementById('create-profiles');
-    if (list) {
-        list.innerHTML = aiProfiles.map((p) => {
-            const id = escapeHtml(p.id);
-            const on = p.id === createProfileId;
-            return `
-            <button type="button" role="radio" aria-checked="${on}" class="create-profile-card${on ? ' selected' : ''}"
-                    data-id="${id}" data-testid="create-profile-${id}" onclick="setCreateProfile(this.dataset.id)">
-                ${aiLogo(p.agent)}
-                <span class="create-profile-text">
-                    <span class="create-profile-name">${escapeHtml(aiProfileLabel(p))}${p.id === defaultAiProfileId
-                        ? ` <span class="rec-badge">${tr('common.default')}</span>` : ''}</span>
-                    <span class="create-profile-detail">${escapeHtml(aiProfileDetail(p))}</span>
-                </span>
-            </button>`;
-        }).join('') + `
-            <button type="button" class="create-profile-card create-profile-add" data-testid="create-profile-add"
-                    onclick="closeModal(); openAiSetup(false)">
-                <span class="ai-logo ai-logo-emoji">＋</span>
-                <span class="create-profile-text">
-                    <span class="create-profile-name">${tr(aiProfiles.length ? 'panel.createAi.addAi' : 'panel.dock.setUpAi')}</span>
-                </span>
-            </button>`;
-    }
+    if (list) list.innerHTML = profileCardsHtml(createProfileId, 'setCreateProfile(this.dataset.id)');
 }
 
 async function setCreateHost(hostId: string): Promise<void> {
@@ -8879,15 +8861,89 @@ function projectProfileId(hostId: string, project: string): string {
 
 // The "AI profile" dropdown in the project forms: every profile, the given one
 // (or the default) selected. Hidden when there are none: no AI, no question.
+// Every way of adding a project asks which AI works on it (Shawn, Nov 2026),
+// as the same cards with logos as Create with AI. The select stays, hidden,
+// as what the forms read (selectedProfile). With no AI yet, the one card sets
+// one up; the project can still be made without.
+const PROFILE_CARD_SELECTS = new Set(['project-ai-profile', 'folder-ai-profile', 'add-folder-ai-profile', 'import-ai-profile', 'install-ai-profile']);
+
 async function fillProfileSelect(selectId: string, selected = ''): Promise<void> {
     await loadAiProfiles();
     const sel = document.getElementById(selectId) as HTMLSelectElement | null;
     if (!sel) return;
     const group = sel.closest('.project-ai-profile') as HTMLElement | null;
-    if (group) group.style.display = aiProfiles.length ? '' : 'none';
+    const cards = PROFILE_CARD_SELECTS.has(selectId);
+    if (group) group.style.display = aiProfiles.length || cards ? '' : 'none';
     const pick = selected || defaultAiProfileId;
     sel.innerHTML = aiProfiles.map((p) => `<option value="${escapeHtml(p.id)}"${p.id === pick ? ' selected' : ''}>${
         p.id === defaultAiProfileId ? tr('panel.createAi.defaultProfileOption', { name: escapeHtml(p.name) }) : escapeHtml(p.name)}</option>`).join('');
+    if (!cards) return;
+    sel.style.display = 'none';
+    let list = group?.querySelector('.create-profile-list') as HTMLElement | null;
+    if (!list && group) {
+        list = document.createElement('div');
+        list.className = 'create-profile-list';
+        list.setAttribute('role', 'radiogroup');
+        list.dataset.testid = `${selectId}-cards`;
+        group.appendChild(list);
+    }
+    if (list) list.innerHTML = profileCardsHtml(pick, `pickProfileCard('${selectId}', this.dataset.id)`, selectId);
+}
+
+// The AIs as cards with their logos, the picked one selected, and a card to
+// add one. `onPick` runs with `this` the card.
+function profileCardsHtml(picked: string, onPick: string, testPrefix = 'create-profile'): string {
+    return aiProfiles.map((p) => {
+        const id = escapeHtml(p.id);
+        const on = p.id === picked;
+        return `
+        <button type="button" role="radio" aria-checked="${on}" class="create-profile-card${on ? ' selected' : ''}"
+                data-id="${id}" data-testid="${testPrefix}-${id}" onclick="${onPick}">
+            ${aiLogo(p.agent)}
+            <span class="create-profile-text">
+                <span class="create-profile-name">${escapeHtml(aiProfileLabel(p))}${p.id === defaultAiProfileId
+                    ? ` <span class="rec-badge">${tr('common.default')}</span>` : ''}</span>
+                <span class="create-profile-detail">${escapeHtml(aiProfileDetail(p))}</span>
+            </span>
+        </button>`;
+    }).join('') + `
+        <button type="button" class="create-profile-card create-profile-add" data-testid="${testPrefix}-add"
+                onclick="addAiFromPicker()">
+            <span class="ai-logo ai-logo-emoji">＋</span>
+            <span class="create-profile-text">
+                <span class="create-profile-name">${tr(aiProfiles.length ? 'panel.createAi.addAi' : 'panel.dock.setUpAi')}</span>
+            </span>
+        </button>`;
+}
+
+function pickProfileCard(selectId: string, id: string): void {
+    const sel = document.getElementById(selectId) as HTMLSelectElement | null;
+    if (sel) sel.value = id;
+    const group = sel?.closest('.project-ai-profile');
+    group?.querySelectorAll<HTMLElement>('.create-profile-card[data-id]').forEach((el) => {
+        const on = el.dataset.id === id;
+        el.classList.toggle('selected', on);
+        el.setAttribute('aria-checked', String(on));
+    });
+}
+
+// Adding an AI from a picker: the AI setup screens over the window, and the
+// picker refilled when they close, the new AI picked.
+async function addAiFromPicker(): Promise<void> {
+    const before = new Set(aiProfiles.map((p) => p.id));
+    await openAiSetup(false);
+    while (document.getElementById('ai-setup-modal')?.classList.contains('show')) await new Promise((r) => setTimeout(r, 300));
+    await loadAiProfiles();
+    const added = aiProfiles.find((p) => !before.has(p.id))?.id || '';
+    for (const id of PROFILE_CARD_SELECTS) {
+        const sel = document.getElementById(id) as HTMLSelectElement | null;
+        if (sel && sel.closest('.modal.show')) await fillProfileSelect(id, added || sel.value);
+    }
+    if (document.getElementById('create-ai-modal')?.classList.contains('show')) {
+        if (added) createProfileId = added;
+        renderCreatePickers();
+        await checkCreateReady();
+    }
 }
 
 function selectedProfile(selectId: string): string {

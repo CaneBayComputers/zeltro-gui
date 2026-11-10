@@ -470,7 +470,6 @@
   "page.newProject.laravelVersion.label": "Laravel-Version",
   "page.newProject.name.help": "Wird für den Container-Namen bereinigt (Leerzeichen→Bindestriche, Kleinbuchstaben)",
   "page.newProject.name.label": "Projektname",
-  "page.newProject.aiProfile": "KI-Profil",
   "page.newProject.name.placeholder": "Mein tolles Projekt",
   "page.newProject.submit": "Projekt erstellen",
   "page.newProject.title": "Projekt hinzufügen",

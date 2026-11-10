@@ -470,7 +470,6 @@
   "page.newProject.laravelVersion.label": "Laravel Version",
   "page.newProject.name.help": "Will be sanitized for container name (spaces→dashes, lowercase)",
   "page.newProject.name.label": "Project Name",
-  "page.newProject.aiProfile": "AI profile",
   "page.newProject.name.placeholder": "My Awesome Project",
   "page.newProject.submit": "Create Project",
   "page.newProject.title": "Add Project",

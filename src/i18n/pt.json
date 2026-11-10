@@ -483,7 +483,6 @@
   "page.newProject.laravelVersion.label": "Versão do Laravel",
   "page.newProject.name.help": "Será ajustado para o nome do contêiner (espaços→hífens, minúsculas)",
   "page.newProject.name.label": "Nome do projeto",
-  "page.newProject.aiProfile": "Perfil de IA",
   "page.newProject.name.placeholder": "Meu Projeto Incrível",
   "page.newProject.submit": "Criar projeto",
   "page.newProject.title": "Adicionar projeto",

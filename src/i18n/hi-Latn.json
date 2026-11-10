@@ -470,7 +470,6 @@
   "page.newProject.laravelVersion.label": "Laravel version",
   "page.newProject.name.help": "Container name ke liye saaf kiya jaayega (spaces→dashes, lowercase)",
   "page.newProject.name.label": "Project name",
-  "page.newProject.aiProfile": "AI profile",
   "page.newProject.name.placeholder": "Mera Zabardast Project",
   "page.newProject.submit": "Project create karein",
   "page.newProject.title": "Project jodein",
