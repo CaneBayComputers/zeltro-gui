@@ -146,31 +146,16 @@
                          style="display: none;"></div>
 
                     <div id="new-project-choice" data-testid="new-project-choice">
-                        <!-- The first thing offered, and the easiest (Shawn, Nov
-                             2026): say it in your own words, and Create with AI
-                             takes it from there. -->
-                        <div class="describe-hero dictation-scope" data-testid="describe-hero">
-                            <div class="describe-hero-head">
-                                <span class="describe-hero-icon" aria-hidden="true">✨</span>
-                                <div>
-                                    <strong data-i18n="page.newProject.describe.title">Describe what you want</strong>
-                                    <span data-i18n="page.newProject.describe.text">Not sure where to start? Say it in your own words. The AI works out the right setup and builds it with you.</span>
-                                </div>
-                            </div>
-                            <textarea id="describe-idea" rows="3" data-testid="describe-idea"
-                                      placeholder="e.g. a booking page for my barber shop that texts reminders"
-                                      data-i18n-placeholder="page.newProject.describe.placeholder"
-                                      onkeydown="if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); describeInstead(); }"></textarea>
-                            <div class="describe-hero-actions">
-                                <button class="btn btn-secondary btn-small mic-button mic-button-off" type="button"
-                                        data-testid="describe-idea-mic" title="Dictate"
-                                        disabled onclick="toggleDictation(this)">🎤 <span data-i18n="page.createAi.idea.dictate">Dictate</span></button>
-                                <button type="button" class="btn btn-create" onclick="describeInstead()"
-                                        data-testid="kind-describe" data-i18n="page.newProject.describe.go">✨ Build it with AI</button>
-                            </div>
-                        </div>
-                        <div class="kind-or"><span data-i18n="page.newProject.or">or start another way</span></div>
+                        <!-- Six ways in, as a 3×2 grid (Shawn, Nov 2026). The first,
+                             and the easiest, is Create with AI, where the idea is
+                             written (a text box here confused). -->
                         <div class="kind-choice kind-grid">
+                            <button type="button" class="kind-option kind-describe-card" onclick="describeInstead()"
+                                    data-testid="describe-hero">
+                                <span class="kind-icon">✨</span>
+                                <strong data-i18n="page.newProject.describe.title">Describe what you want</strong>
+                                <span class="kind-note" data-i18n="page.newProject.describe.text">Not sure where to start? Say it in your own words. The AI works out the right setup and builds it with you.</span>
+                            </button>
                             <!-- Bringing a project in from GitHub: the way over from
                                  Lovable, Bolt, v0 or anywhere else. -->
                             <button type="button" class="kind-option" onclick="chooseProjectKind('import')"

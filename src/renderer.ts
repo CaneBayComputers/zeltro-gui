@@ -3317,24 +3317,12 @@ function chooseProjectHost(hostId: string): void {
 
 // From the kind choice to Create with AI, for someone who doesn't know which
 // kind of project they want (Shawn, Oct 2026).
-// What was typed in the window's "Describe what you want" goes along, and
-// with something typed, the stack is worked out right away.
+// Add Project's "Describe what you want": on to Create with AI, where the
+// idea is written and the AI chosen.
 async function describeInstead(): Promise<void> {
-    const box = document.getElementById('describe-idea') as HTMLTextAreaElement | null;
-    const idea = box?.value.trim() || '';
     closeModal();
     await showCreateWithAI();
-    const field = document.getElementById('create-idea') as HTMLTextAreaElement | null;
-    if (box) box.value = '';
-    if (!field) return;
-    field.value = idea;
-    // Not started yet: which AI builds it is asked first (Shawn, Nov 2026),
-    // right under the idea, and Work out the stack goes on.
-    const which = document.getElementById('create-profiles');
-    which?.closest('.form-group')?.classList.add('ask-attention');
-    setTimeout(() => which?.closest('.form-group')?.classList.remove('ask-attention'), 2400);
-    (document.querySelector('#create-profiles .create-profile-card.selected') as HTMLElement | null
-        || document.getElementById('create-classify-btn'))?.focus();
+    (document.getElementById('create-idea') as HTMLTextAreaElement | null)?.focus();
 }
 
 function showProjectKindStep(): void {

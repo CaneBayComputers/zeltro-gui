@@ -3957,37 +3957,20 @@ body.popout-body { margin: 0; height: 100vh; overflow: hidden; display: flex; fl
 }
 .btn-add-project:hover { background: rgba(var(--glow-rgb), 0.12); }
 
-/* "Describe what you want": the first and biggest thing in the window. */
-.describe-hero {
-    position: relative;
-    padding: 1.2rem 1.3rem 1rem;
-    border-radius: 14px;
-    border: 1px solid var(--neon-purple);
-    background:
-        radial-gradient(ellipse at top left, rgba(236, 72, 153, 0.18), transparent 60%),
-        radial-gradient(ellipse at bottom right, rgba(0, 255, 255, 0.10), transparent 60%),
-        var(--bg-secondary);
-    box-shadow: 0 0 22px rgba(168, 85, 247, 0.18);
-}
-.describe-hero-head { display: flex; gap: 0.9rem; align-items: flex-start; margin-bottom: 0.8rem; }
-.describe-hero-icon { font-size: 2.2rem; line-height: 1; }
-.describe-hero-head strong { display: block; font-size: 1.25rem; margin-bottom: 0.25rem; }
-.describe-hero-head span:not(.describe-hero-icon) { color: var(--text-secondary); line-height: 1.45; }
-.describe-hero textarea {
-    width: 100%; box-sizing: border-box; resize: vertical; min-height: 4.5rem;
-    font: inherit; font-size: 1rem; padding: 0.7rem 0.8rem; border-radius: 10px;
-    color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border-subtle);
-}
-.describe-hero textarea:focus { outline: none; border-color: var(--neon-cyan); }
-.describe-hero-actions { display: flex; justify-content: flex-end; align-items: center; gap: 0.6rem; margin-top: 0.7rem; }
-.describe-hero-actions .btn-create { font-size: 1rem; padding: 0.6rem 1.3rem; }
-.kind-or {
-    display: flex; align-items: center; gap: 0.8rem; margin: 1.2rem 0 0.9rem;
-    color: var(--text-muted); font-size: 0.85rem;
-}
-.kind-or::before, .kind-or::after { content: ''; flex: 1 1 auto; height: 1px; background: var(--border-subtle); }
-.kind-grid { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.8rem; }
+/* Add Project's six ways in: a 3×2 grid (two columns on a narrow window).
+   The first, Create with AI, carries its colours. */
+.kind-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.8rem; }
+@media (max-width: 760px) { .kind-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .kind-grid .kind-option { padding: 1.1rem 1rem; }
+.kind-describe-card {
+    border-color: var(--neon-purple) !important;
+    background:
+        radial-gradient(ellipse at top left, rgba(236, 72, 153, 0.22), transparent 65%),
+        radial-gradient(ellipse at bottom right, rgba(0, 255, 255, 0.10), transparent 65%),
+        var(--card-bg) !important;
+    box-shadow: 0 0 18px rgba(168, 85, 247, 0.22);
+}
+.kind-describe-card:hover, .kind-describe-card:focus-visible { border-color: var(--neon-pink) !important; box-shadow: 0 0 26px rgba(236, 72, 153, 0.35); }
 .kind-icon-github { color: var(--text-primary); display: inline-flex; }
 
 /* Importing: the account's repositories, then a link. */
