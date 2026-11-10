@@ -5060,6 +5060,12 @@ async function run() {
         && /writeUiSettings\(\{ firstRunVersion: FIRST_RUN_VERSION, languageChosen: false, termsAccepted: '',\s*aiSetupAsked: false, githubSetupAsked: false \}\)/.test(mainA)
         && /forceFirstRunOnce\(\); applyStoredLanguage\(\); createWindow\(\);/.test(mainA)
         && /if \(aiProfiles\.length && !forced\)/.test(rendA));
+      check('the first run has one backdrop under all its windows, down when it ends; slow host checks never hold up a screen',
+        /if \(firstLaunch\) setSetupCurtain\(true\);/.test(rendA)
+        && /try \{ await resumeWslSetup\(\); \} finally \{ setSetupCurtain\(false\); \}/.test(rendA)
+        && /const caps = !firstLaunch \? await aiCapsFor/.test(rendA)
+        && /aiSetupGo\('how'\);\s*const host = dashboardHosts\[0\]\?\.id;/.test(rendA)
+        && /if \(firstRun\) prefetchGithubStatus\(\);/.test(rendA));
       check('a used-up or spent free start is never offered again',
         /reason === 'used_up' \|\| reason === 'pool_exhausted'[^\n]*starterDone: true/.test(mainA));
     }

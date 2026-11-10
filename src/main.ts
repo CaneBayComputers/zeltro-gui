@@ -2028,14 +2028,15 @@ ipcMain.handle('get-github-status', async (
   _event: IpcMainInvokeEvent,
   hostId: string = 'local'
 ): Promise<GithubStatus> => {
-  const version = await ghOn(hostId, 'gh --version');
+  // Both at once: each is a round trip to the host (seconds under WSL).
+  // JSON rather than the human output: the prose form is a formatted block with
+  // ticks and indentation that changes between releases, and it goes to stderr.
+  const [version, status] = await Promise.all([ghOn(hostId, 'gh --version'),
+    ghOn(hostId, 'gh auth status --json hosts 2>/dev/null')]);
   if (version.code !== 0) {
     return { installed: false, loggedIn: false };
   }
 
-  // JSON rather than the human output: the prose form is a formatted block with
-  // ticks and indentation that changes between releases, and it goes to stderr.
-  const status = await ghOn(hostId, 'gh auth status --json hosts 2>/dev/null');
   if (status.code !== 0 || !status.stdout.trim().startsWith('{')) {
     return {
       installed: true,

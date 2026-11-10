@@ -283,6 +283,10 @@ document.addEventListener('DOMContentLoaded', (): void => {
         // launch only — ask which language to use.
         setTimeout(() => {
             hideInitialLoading();
+            // A first run is a run of windows, one after another: one dark
+            // backdrop under all of them, so the app doesn't flash through
+            // between two, or while the next one is getting ready.
+            if (firstLaunch) setSetupCurtain(true);
             maybeAskLanguage();
             if (i18nState.chosen) void maybeAskTerms();
         }, 1000);
@@ -5383,6 +5387,10 @@ async function forgetWsl(): Promise<void> {
 // straight away, since that is the one thing to do there. Which is every
 // first run on Windows.
 async function maybeResumeWslSetup(): Promise<void> {
+    try { await resumeWslSetup(); } finally { setSetupCurtain(false); }
+}
+
+async function resumeWslSetup(): Promise<void> {
     const s = await loadWslStatus();
     if (!s.supported || s.host || s.running) return;
     // Back from the firmware settings: see whether virtualization is on now.
@@ -5957,14 +5965,16 @@ async function maybeSetUpAi(): Promise<boolean> {
     const forced = await ipcRenderer.invoke('first-run-forced').catch(() => false);
     if (aiProfiles.length && !forced) { markAiSetupAsked(); return false; }
 
-    const host = dashboardHosts[0]?.id || 'local';
-    const caps = await aiCapsFor(host).catch(() => null);
-    const agent = caps?.reachable !== false ? caps?.agent || '' : '';
     // Only an agent someone actually uses is carried over without asking: one
     // signed in to its subscription. `zeltro configure` sets claude as every
     // fresh host's agent, so the host's setting alone skipped this step for
-    // every new Linux and Mac install (Joe's laptop, Oct 2026).
-    const status = agent && !firstLaunch ? await ipcRenderer.invoke('agent-status', host, agent).catch(() => null) : null;
+    // every new Linux and Mac install (Joe's laptop, Oct 2026). Never on a
+    // first launch, which always shows the screens: so it doesn't ask the
+    // host either (two zeltro runs, seconds under WSL, before the screen).
+    const host = dashboardHosts[0]?.id || 'local';
+    const caps = !firstLaunch ? await aiCapsFor(host).catch(() => null) : null;
+    const agent = caps?.reachable !== false ? caps?.agent || '' : '';
+    const status = agent ? await ipcRenderer.invoke('agent-status', host, agent).catch(() => null) : null;
     if (agent && AI_AGENT_AUTH[agent]?.subscription && status?.signed_in === true && status?.auth === 'subscription') {
         await ipcRenderer.invoke('save-ai-profile', { name: AI_AGENT_NAMES[agent] || agent, agent, auth: 'subscription', makeDefault: true });
         await loadAiProfiles();
@@ -5973,7 +5983,7 @@ async function maybeSetUpAi(): Promise<boolean> {
     }
 
     // After whatever else is still on screen, then the AI setup screens.
-    while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 500));
+    while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 100));
     await openAiSetup(true);
     return true;
 }
@@ -5986,6 +5996,31 @@ async function afterLicenseStep(): Promise<void> {
     // Otherwise finishAiSetup carries on to them.
     if (!opened) void afterAiStep();
 }
+
+// The first run's backdrop (Shawn, Nov 2026: the black faded out and in
+// between its windows, showing the app). Up from the first window to the
+// last, which is maybeResumeWslSetup deciding whether there's one more; the
+// windows' own backdrops go clear meanwhile. While no window is up yet, it
+// shows that something is happening. Taken down by itself if nothing has
+// been on it for a while, so a missed path can't leave the app behind it.
+let setupCurtainIdle = 0;
+function setSetupCurtain(on: boolean): void {
+    let el = document.getElementById('setup-curtain');
+    if (on && !el) {
+        el = document.createElement('div');
+        el.id = 'setup-curtain';
+        el.dataset.testid = 'setup-curtain';
+        el.innerHTML = '<img src="../assets/head-96.png" alt="" width="56" height="56" class="setup-curtain-mark">';
+        document.body.appendChild(el);
+    }
+    document.documentElement.classList.toggle('setup-curtain', on);
+    setupCurtainIdle = 0;
+}
+setInterval(() => {
+    if (!document.documentElement.classList.contains('setup-curtain')) return;
+    setupCurtainIdle = document.querySelector('.modal.show') ? 0 : setupCurtainIdle + 1;
+    if (setupCurtainIdle >= 20) setSetupCurtain(false);
+}, 1000);
 
 // After the AI: connecting GitHub, then (Windows) setting up the computer.
 async function afterAiStep(): Promise<void> {
@@ -6074,11 +6109,17 @@ let aiSetup: { firstRun: boolean; step: AiSetupStep; agent: string; provider: st
 const GIFT_AGENT = 'claude';
 
 async function openAiSetup(firstRun: boolean): Promise<void> {
-    const [caps, starter] = await Promise.all([
-        ipcRenderer.invoke('get-cli-capabilities').catch(() => cliCaps),
-        ipcRenderer.invoke('starter-status').catch(() => null)
-    ]);
-    cliCaps = caps;
+    // Only the free credit's state decides the first screen, and it's known
+    // here without asking anything. Which AIs this computer's Zeltro can run
+    // (a zeltro run) comes in behind it, for the list of AIs.
+    const starter = await ipcRenderer.invoke('starter-status').catch(() => null);
+    void ipcRenderer.invoke('get-cli-capabilities').then((caps: any) => {
+        if (!caps) return;
+        cliCaps = caps;
+        if (aiSetup?.step === 'pick') renderAiSetup();
+    }).catch(() => { /* the list stays as it is */ });
+    // GitHub's state on the host, asked now so the step after the AI needn't wait.
+    if (firstRun) prefetchGithubStatus();
     const gift = !!starter?.available;
     aiSetup = { firstRun, step: gift ? 'gift' : 'pick', agent: '', provider: '', history: [], signedInAs: '', choice: gift ? 'yes' : 'claude' };
     track('ai_setup_shown', { first_run: firstRun, gift });
@@ -6124,7 +6165,16 @@ function selectAiSetupChoice(choice: string): void {
 }
 
 // The footer's Continue (Save on the key screen, Done at the end).
+// A click that waits on something (the free credit's claim, GitHub, a
+// sign-in) shows it's working, and can't be clicked twice.
 async function aiSetupContinue(): Promise<void> {
+    const go = document.getElementById('ai-setup-save') as HTMLButtonElement | null;
+    if (go?.classList.contains('busy')) return;
+    go?.classList.add('busy');
+    try { await aiSetupStep(); } finally { document.getElementById('ai-setup-save')?.classList.remove('busy'); }
+}
+
+async function aiSetupStep(): Promise<void> {
     const s = aiSetup;
     if (!s) return;
     const c = s.choice;
@@ -6286,13 +6336,17 @@ async function pickAiSetupAgent(agent: string): Promise<void> {
     track('ai_setup_pick', { agent, first_run: aiSetup.firstRun });
     // Already signed in to its subscription here (Claude Code from the terminal,
     // say): the sign-in option says so, and choosing it asks nothing more.
+    // Asked behind the next screen (a zeltro run, seconds under WSL), which
+    // fills it in when it comes.
     aiSetup.signedInAs = '';
+    aiSetupGo('how');
     const host = dashboardHosts[0]?.id;
     if (host && AI_AGENT_AUTH[agent]?.subscription) {
         const st = await ipcRenderer.invoke('agent-status', host, agent).catch(() => null);
-        if (st?.signed_in === true && st?.auth === 'subscription') aiSetup.signedInAs = String(st.account || '-');
+        if (aiSetup?.agent !== agent || st?.signed_in !== true || st?.auth !== 'subscription') return;
+        aiSetup.signedInAs = String(st.account || '-');
+        if (aiSetup.step === 'how') renderAiSetup();
     }
-    aiSetupGo('how');
 }
 
 // "No thanks" to Zeltro's key: on to choosing an AI, with your own plan or key.
@@ -6462,11 +6516,20 @@ const githubConnect: { phase: GithubConnectPhase; host: string; code: string; lo
     { phase: 'idle', host: '', code: '', login: '', message: '', where: 'setup' };
 type GithubConnectWhere = 'setup' | 'settings' | 'import';
 
+let githubStatusPrefetch: { host: string; result: Promise<any> } | null = null;
+function prefetchGithubStatus(): void {
+    const host = dashboardHosts[0]?.id;
+    if (!host) return;
+    githubStatusPrefetch = { host, result: ipcRenderer.invoke('get-github-status', host).catch(() => null) };
+}
+
 async function maybeOfferGithub(): Promise<boolean> {
     if (await ipcRenderer.invoke('github-setup-asked').catch(() => true)) return false;
     const host = dashboardHosts[0]?.id;
     if (!host) return false;
-    const st = await ipcRenderer.invoke('get-github-status', host).catch(() => null);
+    const pre = githubStatusPrefetch?.host === host ? githubStatusPrefetch.result : null;
+    githubStatusPrefetch = null;
+    const st = await (pre || ipcRenderer.invoke('get-github-status', host).catch(() => null));
     // Not answering (or no gh there): asked again on a later launch.
     if (!st?.installed) return false;
     if (st.loggedIn) { void ipcRenderer.invoke('github-setup-asked', true); return false; }
