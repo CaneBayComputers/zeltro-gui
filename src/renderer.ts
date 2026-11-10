@@ -2851,6 +2851,11 @@ function zeltroFor(projectName: string, subcommand: string, args: string[] = [])
     return ipcRenderer.invoke('execute-zeltro-on', hostOf(projectName), subcommand, args);
 }
 
+// A project that's gone takes its tab with it (and the AI session in it).
+function closeRemovedProjectTab(projectName: string): void {
+    closeProjectTab(projectKey(hostOf(projectName), projectName));
+}
+
 // --- Folder projects (CLI #113) ---------------------------------------------------
 //
 // A plain folder with AI sessions: no containers, no address. Made with
@@ -2881,6 +2886,7 @@ async function removeFolderProject(projectName: string): Promise<void> {
     const result = await zeltroFor(projectName, 'remove', [projectName, '--json-output']);
     const out = parseJsonOut(result);
     if (result.code === 0 && out.status !== 'error') {
+        closeRemovedProjectTab(projectName);
         showSuccess(out.files_deleted
             ? tr('dash.projects.folderTrashed', { name: label })
             : tr('dash.projects.folderForgotten', { name: label }));
@@ -3066,6 +3072,7 @@ async function removeProject(projectName: string): Promise<void> {
         hideLoadingOverlay();
         
         if (result.code === 0) {
+            closeRemovedProjectTab(projectName);
             showSuccess(preserveDatabase
                 ? tr('dash.projects.removedKept', { name: projectName })
                 : tr('dash.projects.removedDeleted', { name: projectName }));
@@ -5951,7 +5958,10 @@ function renderAuthChoices(): void {
     show('ai-clear-key-group', editingAuth === 'endpoint' && !!profile?.hasKey);
     show('ai-api-base-group', editingAuth === 'endpoint');
     show('ai-api-base-advanced', false);
-    show('ai-local-warning', false);
+    // A small local model is the one endpoint worth a warning (confident wrong answers).
+    const localWarn = document.getElementById('ai-local-warning');
+    if (localWarn) localWarn.style.display = editingAuth === 'endpoint'
+        && isLocalEndpoint((document.getElementById('ai-api-base') as HTMLInputElement)?.value || '') ? 'block' : 'none';
     const keyReq = document.getElementById('ai-key-req');
     if (keyReq) keyReq.textContent = editingAuth === 'api_key' && !profile?.hasKey ? tr('common.required') : tr('common.optional');
     refreshModelRequirement();
@@ -10686,6 +10696,7 @@ async function confirmRemoveProject(): Promise<void> {
         hideLoadingOverlay();
         
         if (result.code === 0) {
+            closeRemovedProjectTab(currentProjectName);
             showSuccess(tr('flow.remove.success', { project: currentProjectName }));
         } else {
             showError(tr('flow.remove.failed', { error: result.stderr || result.stdout }));
@@ -10816,6 +10827,7 @@ async function renameProject(oldName: string, newName: string, github: boolean):
     const listed = projects.find((p) => p.name === oldName && ((p as any).hostId || 'local') === hostId);
     if (listed) listed.name = renamed;
     if (hadTab) { ensureProjectTab(hostId, renamed); if (wasShowing) selectProject(newKey); else renderTabStrip(); }
+    if (selectedProjectKey === oldKey) selectedProjectKey = newKey;
 
     track('project_renamed', { method: out.kind === 'folder' ? 'folder' : 'docker' });
     if (out.start_error) showError(tr('flow.rename.notRestarted', { name: renamed }));

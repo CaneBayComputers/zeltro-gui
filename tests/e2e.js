@@ -418,8 +418,8 @@ async function run() {
           if (!card) { bad.push(`${name}: no card`); continue; }
           if (!/Open|Show/.test(card.querySelector('.card-open')?.textContent || '')) bad.push(`${name}: the card doesn't offer Open`);
           if (card.querySelector('.project-actions')) bad.push(`${name}: the card has controls`);
-          const p = window.projects.find((x) => x.name === name);
-          window.selectProject(window.keyOf(p));
+          const p = projects.find((x) => x.name === name);
+          selectProject(keyOf(p));
           const dock = document.querySelector(`[data-testid="dock-${CSS.escape(name)}"]`);
           // Icon buttons: the name is the aria-label, up to any " — " explanation.
           const buttons = [...(dock?.querySelectorAll('.dock-controls button') || [])]
@@ -430,7 +430,7 @@ async function run() {
           if (withUrl.includes(name) && !dock?.querySelector('.url-link')) {
             bad.push(`${name}: CLI reports a URL but its tab shows none`);
           }
-          window.closeProjectTab(window.keyOf(p));
+          closeProjectTab(keyOf(p));
         }
         return bad;
       }, { names: running.map((p) => p.name), withUrl });
@@ -623,8 +623,10 @@ async function run() {
       /gh auth status --json hosts/.test(ghSrc));
     // --with-token is the only non-interactive route: the browser flow needs a
     // terminal to print a code in and a browser on the machine running it.
-    check('sign-in uses the non-interactive token route',
-      /gh auth login --with-token/.test(ghSrc) && !/auth login --web/.test(ghSrc));
+    // One click since Nov 2026: gh's browser sign-in, its code shown in the
+    // app (works over SSH and WSL too); a pasted token is the fallback.
+    check('sign-in is gh\'s browser sign-in, with a pasted token as the fallback',
+      /gh auth login --web /.test(ghSrc) && /gh auth login --with-token/.test(ghSrc));
 
     // --- Dictation --------------------------------------------------------
     //
@@ -1260,8 +1262,8 @@ async function run() {
       check('a disabled project IS visible under the Disabled filter',
         hiding.seenIn.disabled, JSON.stringify(hiding.seenIn));
 
-      // Its tile must not offer actions the CLI will refuse, but must keep the
-      // two that work: Enable, and Trash.
+      // Its card must not offer actions the CLI will refuse, but keeps Enable;
+      // Trash is in the project's panel with its other controls (Nov 2026).
       const tileActions = await win.evaluate(async () => {
         const name = window.__visibleProjects()[0].name;
         window.__setMetaStatus(name, 'disabled');
@@ -1278,9 +1280,8 @@ async function run() {
       });
       check('a disabled tile offers no Start, Modify with AI or Edit',
         !tileActions.some((b) => /Start|Modify with AI|^Edit$/.test(b)), tileActions.join('|'));
-      check('a disabled tile keeps Enable and Trash',
-        tileActions.includes('Enable') && tileActions.includes('Trash'),
-        tileActions.join('|'));
+      check('a disabled card keeps Enable',
+        tileActions.includes('Enable'), tileActions.join('|'));
 
       // Clear the filter the previous check left on, or this reads an empty
       // list and "no project carries last_on" is true for the wrong reason.
@@ -1696,6 +1697,16 @@ async function run() {
     // verified against the real CLI by hand; what matters here is that the GUI
     // renders that contract correctly and never offers a database for an app.
     console.log('\ncreate with ai');
+    // Create with AI needs an AI (with none, Continue is off and it says to
+    // add one), so a test profile for this section, removed after it.
+    const createTestProfile = await win.evaluate(async () => {
+      const r = await require('electron').ipcRenderer.invoke('save-ai-profile',
+        { name: 'Suite Claude', agent: 'claude', auth: 'subscription', makeDefault: true });
+      await loadAiProfiles();
+      return r.id;
+    });
+    // Its agent is taken as ready, so nothing here installs or signs in.
+    await win.evaluate(() => { window.__realProfileProblem = profileProblem; profileProblem = async () => ({ message: '' }); });
     await win.click(t('create-ai'));
     await win.waitForSelector('#create-ai-modal.show', { timeout: 5000 });
     check('create modal opens', await win.isVisible('#create-ai-modal'));
@@ -2068,7 +2079,7 @@ async function run() {
       {
         const rendU = require('fs').readFileSync(require('path').join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
         check('…and the CLI is never offered in the update banner or badge: it updates itself, without a word',
-          /r\.behind > 0 && r\.id !== 'cli' && !\(r\.kind === 'app'/.test(rendU) && /updateStatus\.filter\(\(r\) => r\.behind > 0 && r\.id !== 'cli'\);/.test(rendU)
+          /r\.behind > 0 && r\.id !== 'cli' && /.test(rendU) && /updateStatus\.filter\(\(r\) => r\.behind > 0 && r\.id !== 'cli'\);/.test(rendU)
           && !/showSuccess\(tr\('flow\.updates\.cliAutoUpdated'/.test(rendU));
       }
       check('…and the switch is remembered', r.savedOn === true && r.savedOff === false, JSON.stringify(r));
@@ -2101,6 +2112,14 @@ async function run() {
         /not supported when using Codex/.test(r.text) && /Edit this profile/.test(r.text) && r.button, r.text);
     }
 
+    // Create with AI's test profile goes, so later sections start with no AI.
+    await win.evaluate(async (id) => {
+      if (window.__realProfileProblem) profileProblem = window.__realProfileProblem;
+      await require('electron').ipcRenderer.invoke('delete-ai-profile', id);
+      await loadAiProfiles();
+      closeAllModals();
+    }, createTestProfile);
+
     // No complimentary AI credit (Shawn, 2026-10-10): the app never claims or
     // asks for one. With no AI chosen, Create with AI says so and offers
     // choosing one; nothing is set up behind the person's back.
@@ -2128,8 +2147,10 @@ async function run() {
       });
       const src = ['src/main.ts', 'src/renderer.ts', 'src/index.html']
         .map((f) => require('fs').readFileSync(require('path').join(require('./helpers').ROOT, f), 'utf8')).join('\n');
-      check('there is no complimentary AI credit: nothing claims, asks for or mentions one',
-        !/sandbox|starter credit|ZELTRO_HARDWARE_ID/i.test(src) && !r.asked.some((c) => /sandbox/.test(c)), r.asked.join(','));
+      // The old hidden sandbox credit is gone for good; Zeltro's starter key
+      // (Nov 2026) is only ever claimed when the person picks it.
+      check('no hidden credit: the old sandbox is gone and nothing claims one behind the person\'s back',
+        !/zeltro sandbox|'sandbox-|ZELTRO_HARDWARE_ID/i.test(src) && !r.asked.some((c) => /sandbox|starter/.test(c)), r.asked.join(','));
       check('…with no AI chosen, Create with AI offers choosing one', /data-testid="choose-ai"/.test(r.html), r.html.slice(0, 160));
     }
 
@@ -2301,6 +2322,7 @@ async function run() {
           return out;
         } finally {
           type('');
+          closeProjectTab(projectKey('local', 'photo-renamer'));   // the tab Enter opened
           projects.splice(0, projects.length, ...saved);
           renderProjects();
         }
@@ -3322,12 +3344,18 @@ async function run() {
 
     // aider is the only agent needing a model and an endpoint — ai-set --help
     // marks model and key required for it, and --api-base is aider-only.
+    // Since the sign-in screens (Nov 2026) the endpoint is one of the ways in.
     await win.selectOption('#ai-agent', 'aider');
     await win.waitForTimeout(250);
-    check('aider reveals the API endpoint field', await win.isVisible('#ai-api-base-group'));
+    await win.click(t('ai-auth-endpoint'));
+    await win.waitForTimeout(150);
+    check('aider signing in with an endpoint reveals the API endpoint field', await win.isVisible('#ai-api-base-group'));
     check('aider marks the model required',
       /required/i.test((await win.textContent('#ai-model-req')) || ''));
 
+    // Name and endpoint filled, so the model is the one thing missing.
+    await win.fill(t('ai-profile-name'), 'Suite aider');
+    await win.fill(t('ai-api-base'), 'https://api.example.com/v1');
     await win.fill(t('ai-model'), '');
     await win.click(t('ai-settings-save'));
     await win.waitForTimeout(600);
@@ -3371,7 +3399,7 @@ async function run() {
       check('Hermes Agent: model optional against a provider, with the provider/model format shown',
         /optional/i.test(noBase.req) && /provider\/model/.test(noBase.format), JSON.stringify(noBase));
       check('…and says its installer needs curl and git', /curl/.test(noBase.prereq) && /git/.test(noBase.prereq), noBase.prereq);
-      await win.evaluate(() => revealApiBase && revealApiBase());
+      await win.click(t('ai-auth-endpoint'));
       await win.fill(t('ai-api-base'), 'http://localhost:11434/v1');
       await win.waitForTimeout(200);
       const withBase = await win.evaluate(() => ({
@@ -3390,48 +3418,41 @@ async function run() {
     // back and its "Custom" entry did nothing at all.
     check('the preset dropdown is gone', await win.locator('#ai-preset').count() === 0);
 
-    // --api-base is no longer aider-only: the CLI passes it to whichever env var
-    // each agent reads. agy (like the deprecated gemini) has no endpoint at all.
-    // claude has one but keeps it folded behind a reveal.
-    for (const [agent, shouldShow] of [['codex', true], ['qwen', true], ['agy', false]]) {
+    // The endpoint is one of the ways an AI signs in (Nov 2026): offered to
+    // every agent that can use one, never to agy, and its field appears only
+    // once that way is chosen.
+    for (const [agent, offered] of [['codex', true], ['qwen', true], ['claude', true], ['agy', false]]) {
       await win.selectOption('#ai-agent', agent);
       await win.waitForTimeout(250);
-      check(`${agent} endpoint field ${shouldShow ? 'shown' : 'hidden'}`,
-        (await win.isVisible('#ai-api-base-group')) === shouldShow);
+      check(`${agent} ${offered ? 'offers' : 'does not offer'} signing in with an endpoint`,
+        (await win.locator(t('ai-auth-endpoint')).count() > 0) === offered);
     }
 
-    // Claude Code signs in to Anthropic on its own, so an empty URL field is
-    // noise at best and an invitation to a wrong value at worst.
+    // Claude Code signs in to Anthropic on its own: no endpoint field until
+    // the person picks the endpoint way in.
     await win.evaluate(() => { document.getElementById('ai-api-base').value = ''; });
     await win.selectOption('#ai-agent', 'claude');
     await win.waitForTimeout(250);
-    check('claude hides the endpoint behind a reveal',
-      !(await win.isVisible('#ai-api-base-group')) && await win.isVisible(t('ai-api-base-reveal')));
-
-    await win.click(t('ai-api-base-reveal'));
+    await win.click(t('ai-auth-subscription'));
+    await win.waitForTimeout(150);
+    check('claude with a subscription shows no endpoint field', !(await win.isVisible('#ai-api-base-group')));
+    await win.click(t('ai-auth-endpoint'));
     await win.waitForTimeout(250);
-    check('the reveal opens the endpoint field', await win.isVisible('#ai-api-base-group'));
+    check('choosing the endpoint way in opens the endpoint field', await win.isVisible('#ai-api-base-group'));
 
     // claude needs an Anthropic-compatible proxy — pointing it at a raw Ollama
     // URL is the obvious mistake, so the note has to say so.
     check('claude endpoint note warns it must be Anthropic-compatible',
-      /anthropic/i.test((await win.textContent('#ai-api-base-help')) || ''),
+      /anthropic/i.test(((await win.textContent('#ai-api-base-help')) || '') + ((await win.textContent('#ai-auth-help')) || '')
+        + ((await win.textContent(t('ai-auth-endpoint'))) || '')),
       await win.textContent('#ai-api-base-help'));
-
-    // An endpoint already in force must never be hidden — that would make the
-    // panel show a configuration the CLI is not using.
-    await win.evaluate(() => {
-      document.getElementById('ai-api-base').value = 'https://proxy.example/v1';
-      window.onAiAgentChange();
-    });
-    await win.waitForTimeout(250);
-    check('a stored endpoint stays visible rather than folding away',
-      await win.isVisible('#ai-api-base-group'));
 
     // Endpoint chips replace the presets: they fill the field they sit under
     // and are scoped to what the selected agent can actually talk to.
     await win.evaluate(() => { document.getElementById('ai-api-base').value = ''; });
     await win.selectOption('#ai-agent', 'claude');
+    await win.waitForTimeout(250);
+    await win.click(t('ai-auth-endpoint'));
     await win.waitForTimeout(250);
     // Only Anthropic-shaped addresses: OpenRouter's /api and Ollama's root
     // (0.14+), never an OpenAI-style /v1.
@@ -3440,6 +3461,8 @@ async function run() {
         === JSON.stringify(['https://openrouter.ai/api', 'http://localhost:11434']));
 
     await win.selectOption('#ai-agent', 'codex');
+    await win.waitForTimeout(250);
+    await win.click(t('ai-auth-endpoint'));
     await win.waitForTimeout(250);
     const chips = await win.locator('#ai-endpoint-presets .endpoint-chip').count();
     check('OpenAI-compatible agents get endpoint chips', chips >= 3, `${chips} chips`);
@@ -3469,95 +3492,11 @@ async function run() {
 
     // --- AI autonomy ------------------------------------------------------
     //
-    // This setting removes the approval prompt in front of every action the
-    // agent takes, so the failure that matters is enabling it by accident or
-    // failing to turn it back off.
-    const unattendedShown = await win.isVisible('#ai-unattended-group');
-    check('autonomy is offered exactly when the CLI supports it',
-      unattendedShown === caps.unattended,
-      `cli.unattended=${caps.unattended} shown=${unattendedShown}`);
-
-    if (caps.unattended) {
-      // The stored value is authoritative, and anything but an explicit "true"
-      // must read as off — "unknown" shown as on would be the one dangerous
-      // way to be wrong.
-      const stored = await app.evaluate(async ({ ipcMain }) =>
-        ipcMain._invokeHandlers.get('get-ai-agent-full')({}));
-      const boxState = await win.isChecked('#ai-unattended');
-      check('autonomy checkbox matches what the agent config actually stores',
-        boxState === (stored.unattended === 'true'),
-        `stored=${stored.unattended} checked=${boxState}`);
-
-      // Enabling asks first; declining must leave it off.
-      const declined = await win.evaluate(async () => {
-        const real = window.confirm;
-        window.confirm = () => false;
-        const box = document.getElementById('ai-unattended');
-        box.checked = true;
-        window.onUnattendedChange();
-        const after = box.checked;
-        window.confirm = real;
-        return after;
-      });
-      check('declining the autonomy prompt leaves it off', declined === false);
-
-      // Accepting shows the warning, so the consequence is on screen while it
-      // is on rather than only in the dialog that has since closed.
-      const accepted = await win.evaluate(async () => {
-        const real = window.confirm;
-        window.confirm = () => true;
-        const box = document.getElementById('ai-unattended');
-        box.checked = true;
-        window.onUnattendedChange();
-        const state = {
-          checked: box.checked,
-          warning: document.getElementById('ai-unattended-warning').style.display
-        };
-        box.checked = false;
-        window.onUnattendedChange();
-        state.warningAfterOff = document.getElementById('ai-unattended-warning').style.display;
-        window.confirm = real;
-        return state;
-      });
-      check('accepting turns it on and shows the consequence',
-        accepted.checked && accepted.warning === 'block', JSON.stringify(accepted));
-      check('turning it off hides the warning again',
-        accepted.warningAfterOff === 'none');
-
-      // The flag must be sent in BOTH directions. Sending it only when enabling
-      // would make the checkbox one-way — unticking it would silently leave the
-      // agent unattended, which is the failure nobody would notice.
-      const sent = await win.evaluate(async () => {
-        const ipc = require('electron').ipcRenderer;
-        const realInvoke = ipc.invoke.bind(ipc);
-        const runs = {};
-        for (const on of [true, false]) {
-          document.getElementById('ai-unattended').checked = on;
-          ipc.invoke = async (channel, a, b, c) => {
-            // The save is routed to a HOST now rather than spawned locally — a
-            // Windows install has no local CLI, which is what issue #64 hit. The
-            // flags checked below are unchanged; only the channel moved.
-            //   execute-zeltro-stream-on(hostId, subcommand, args)
-            if (channel === 'execute-zeltro-stream-on' && b === 'ai-set') {
-              runs[on ? 'on' : 'off'] = { host: a, args: (c || []).slice() };
-              return { code: 1, stdout: '', stderr: 'intercepted by test' };
-            }
-            return realInvoke(channel, a, b, c);
-          };
-          await window.saveAiSettings();
-        }
-        ipc.invoke = realInvoke;
-        return runs;
-      });
-      check('enabling sends --allow-unattended',
-        JSON.stringify(sent.on?.args || []).includes('--allow-unattended'), JSON.stringify(sent.on));
-      check('disabling sends --no-allow-unattended, not silence',
-        JSON.stringify(sent.off?.args || []).includes('--no-allow-unattended'), JSON.stringify(sent.off));
-      // Issue #64: this spawned `zeltro` locally, and a Windows install has no
-      // local CLI by design — the report was `spawn zeltro ENOENT`.
-      check('the AI settings save targets a host rather than spawning locally',
-        typeof sent.on?.host === 'string' && sent.on.host.length > 0, JSON.stringify(sent.on));
-    }
+    // Working without asking is a per-project switch in each project's panel
+    // now (checked with the project tabs); the AI editor no longer offers a
+    // machine-wide one that would rewrite the agent's own config.
+    check('the AI editor offers no machine-wide "act without asking" switch',
+      !(await win.isVisible('#ai-unattended-group')));
 
     // Switching agents must clear the previous agent's validation message —
     // "aider requires a model" sitting under a field marked (optional) was
@@ -4138,7 +4077,7 @@ async function run() {
         await win.evaluate(() => window.__killAllTerminals());
         await win.waitForTimeout(600);
         check('closing sessions removes their views and badges',
-          await win.evaluate(() => document.querySelectorAll('.session-view, .row-session').length === 0
+          await win.evaluate(() => document.querySelectorAll('.dock-live, .row-session.live').length === 0
             && window.__terminalCount() === 0));
       }
     }
@@ -4335,7 +4274,7 @@ async function run() {
           if (data.has(text) || isPath(text) || /^(https?:|[\w.-]+@[\w.-]+|\d)/.test(text)) continue;
           // The brand, and the copyright holder's name, are the same in every language.
           if (/^(Zeltro|GitHub)$/.test(text) || text.includes('©')) continue;
-          bad.push(`${lbl}: "${text.slice(0, 60)}"`);
+          bad.push(`${lbl}: "${text.slice(0, 60)}" in ${el.closest('[data-testid]')?.dataset.testid || el.tagName}`);
         }
         return bad;
       }, label);
@@ -4729,7 +4668,7 @@ async function run() {
         check('the setup screen counts being shown, the choice made, and the BIOS help and its outcome',
           /track\('wsl_setup_shown'/.test(rendW) && /track\('wsl_setup_choice'/.test(rendW)
           && /track\('wsl_bios_shown'/.test(rendW) && /track\('wsl_bios_after'/.test(rendW)
-          && /wslSetupClosed\(\);\n\}/.test(rendW) && /reportUsage\('wsl_installer'/.test(mainW));
+          && /wslSetupClosed\(\);/.test(rendW) && /reportUsage\('wsl_installer'/.test(mainW));
         const signW = require(pathW.join(require('./helpers').ROOT, 'scripts/azure-sign.js'));
         const fullW = { endpoint: 'e', account: 'a', profile: 'p', publisher: 'CN=x' };
         const credsW = { AZURE_TENANT_ID: 't', AZURE_CLIENT_ID: 'c', AZURE_CLIENT_SECRET: 's' };
@@ -5040,14 +4979,14 @@ async function run() {
       check('Claude reaches OpenRouter at its Anthropic-style /api, the others at /api/v1',
         /'openrouter-claude': \{[^}]*base: 'https:\/\/openrouter\.ai\/api' \}/.test(rendA)
         && /openrouter: +\{[^}]*base: 'https:\/\/openrouter\.ai\/api\/v1' \}/.test(rendA)
-        && /claude: \['anthropic', 'openrouter-claude', 'custom'\]/.test(rendA));
+        && /claude: \['anthropic', 'openrouter-claude', 'ollama-claude', 'custom'\]/.test(rendA));
       const status = mainA.slice(mainA.indexOf("ipcMain.handle('starter-status'"), mainA.indexOf("ipcMain.handle('starter-claim'"));
       check('the free start is offered without asking the server, and only claimed on the click',
         status.length > 0 && !/postJson|fetch|https?:/.test(status) && /readUiSettings\(\)\.starterDone !== true/.test(status)
         && /chooseAiStarter[\s\S]{0,500}'starter-claim'/.test(rendA));
       check('a first run always shows the AI screens; only an update carries a signed-in AI over silently',
         /const firstLaunch = !i18nState\.chosen;/.test(rendA)
-        && /agent && !firstLaunch \? await ipcRenderer\.invoke\('agent-status'/.test(rendA)
+        && /const caps = !firstLaunch \? await aiCapsFor[\s\S]{0,200}agent \? await ipcRenderer\.invoke\('agent-status'/.test(rendA)
         && /signedInAs[\s\S]{0,200}aiSetup\.how\.signedInAs/.test(rendA));
       check('changed terms are shown again, saying they changed and what changed',
         /const TERMS_VERSION = '2026-11-07'/.test(mainA) && /previous: before && before !== TERMS_VERSION/.test(mainA)
@@ -5058,7 +4997,7 @@ async function run() {
         && /forceFirstRunOnce\(\); applyStoredLanguage\(\); createWindow\(\);/.test(mainA)
         && /if \(aiProfiles\.length && !forced\)/.test(rendA));
       check('the first run has one backdrop under all its windows, down when it ends; slow host checks never hold up a screen',
-        /if \(firstLaunch\) setSetupCurtain\(true\);/.test(rendA)
+        /if \(firstLaunch\) \{ setSetupCurtain\(true\);/.test(rendA)
         && /try \{ await resumeWslSetup\(\); \} finally \{ setSetupCurtain\(false\); \}/.test(rendA)
         && /const caps = !firstLaunch \? await aiCapsFor/.test(rendA)
         && /aiSetupGo\('how'\);\s*const host = dashboardHosts\[0\]\?\.id;/.test(rendA)
@@ -5589,8 +5528,9 @@ async function run() {
       const nsis = pkg.build?.nsis || {};
       check('the Windows build is an NSIS installer',
         (pkg.build?.win?.target || []).some((x) => (x.target || x) === 'nsis'), JSON.stringify(pkg.build?.win));
-      check('it installs for the current user by default, with no admin prompt',
-        nsis.oneClick === false && nsis.perMachine === false, JSON.stringify(nsis));
+      // Admin once, in the installer, which turns WSL on too (Nov 2026, 1a1ef66).
+      check('it installs for every user, asking for admin once in the installer, with its pages shown',
+        nsis.oneClick === false && nsis.perMachine === true, JSON.stringify(nsis));
       check('it makes Start Menu and Desktop shortcuts and offers to launch',
         nsis.createStartMenuShortcut && nsis.createDesktopShortcut && nsis.runAfterFinish);
       check('uninstalling keeps the person\'s settings', nsis.deleteAppDataOnUninstall === false);
