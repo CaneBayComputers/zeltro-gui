@@ -2265,11 +2265,11 @@ function renderProjects(): void {
                 <button class="btn ${platformCaps?.wslSupported ? 'btn-secondary' : 'btn-primary'}" onclick="showSettings('hosts')">${tr('dash.projects.addHost')}</button>
             </div>`
             : `
-            <div class="project-card placeholder">
-                <div class="project-icon">🚀</div>
-                <h3>${tr('dash.projects.firstTitle')}</h3>
-                <p>${tr('dash.projects.firstBody')}</p>
-                <button class="btn btn-primary" onclick="showCreateProject()">${tr('dash.projects.createProject')}</button>
+            <div class="project-card placeholder empty-add">
+                <!-- No projects yet: just the way in (Shawn, Nov 2026: the
+                     "create your first project" card was confusing). -->
+                <button class="btn btn-add-project btn-add-project-lg" data-testid="empty-add-project"
+                        onclick="createNewProject()">${tr('page.header.addProject')}</button>
             </div>`;
         renderWorkspace();
         return;

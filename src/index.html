@@ -45,8 +45,8 @@
                      on screen that should never need hovering to identify. -->
                 <div class="header-actions">
                     <button class="btn btn-create" onclick="showCreateWithAI()" data-testid="create-ai" data-i18n="common.createWithAi">✨ Create with AI</button>
-                    <button class="icon-btn icon-lg icon-ok" data-icon="play-all" onclick="startAllProjects()" data-testid="start-all" title="Start all projects" aria-label="Start all projects" data-i18n-title="page.header.startAll" data-i18n-aria-label="page.header.startAll"></button>
-                    <button class="icon-btn icon-lg icon-warn" data-icon="stop-all" onclick="stopAllProjects()" data-testid="stop-all" title="Stop all projects" aria-label="Stop all projects" data-i18n-title="page.header.stopAll" data-i18n-aria-label="page.header.stopAll"></button>
+                    <button class="icon-btn icon-lg icon-ok icon-labeled" data-icon="play-all" onclick="startAllProjects()" data-testid="start-all" title="Start all projects" data-i18n-title="page.header.startAll"><span data-i18n="page.header.startAllLabel">Start all</span></button>
+                    <button class="icon-btn icon-lg icon-warn icon-labeled" data-icon="stop-all" onclick="stopAllProjects()" data-testid="stop-all" title="Stop all projects" data-i18n-title="page.header.stopAll"><span data-i18n="page.header.stopAllLabel">Stop all</span></button>
                     <!-- One way in for every kind of project, importing from
                          GitHub included (Shawn, Nov 2026). -->
                     <button class="btn btn-add-project" onclick="createNewProject()" data-testid="new-project" data-i18n="page.header.addProject">Add Project</button>

@@ -4082,3 +4082,14 @@ body.popout-body { margin: 0; height: 100vh; overflow: hidden; display: flex; fl
 .ask-attention { animation: ask-attention 0.8s ease-in-out 3; border-radius: 12px; }
 @keyframes ask-attention { 50% { box-shadow: 0 0 0 3px var(--neon-cyan), 0 0 22px rgba(var(--glow-rgb), 0.45); } }
 .project-ai-profile .create-profile-list { margin-top: 0.3rem; }
+
+/* Start all / Stop all: the icon and its words. */
+.icon-btn.icon-labeled { width: auto; padding: 0 0.8rem 0 0.65rem; gap: 0.4rem; font: 600 0.85rem 'Inter', sans-serif; white-space: nowrap; }
+
+/* No projects yet: only the Add Project button, big, in the middle. */
+.project-grid .project-card.placeholder.empty-add {
+    background: none !important; border: none !important; box-shadow: none !important;
+    padding: 4rem 1rem; display: flex; align-items: center; justify-content: center;
+}
+.project-grid .project-card.placeholder.empty-add::before { display: none; }
+.btn-add-project-lg { font-size: 1.15rem; padding: 0.85rem 2.2rem; border-width: 2px; border-radius: 12px; }
