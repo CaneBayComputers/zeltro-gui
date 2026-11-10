@@ -4437,7 +4437,7 @@ async function run() {
       check('OS locales map sensibly',
         i18nMod.matchLanguage('es-MX') === 'es' && i18nMod.matchLanguage('pt_BR.UTF-8') === 'pt'
         && i18nMod.matchLanguage('zh-CN') === 'zh-Hans' && i18nMod.matchLanguage('zh-TW') === 'en'
-        && i18nMod.matchLanguage('hi-IN') === 'hi-Latn' && i18nMod.matchLanguage('xx') === 'en');
+        && i18nMod.matchLanguage('hi-IN') === 'en' && i18nMod.matchLanguage('xx') === 'en');
       await win.evaluate(() => window.setUiLanguage('en'));
       await win.waitForTimeout(300);
     }

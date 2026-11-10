@@ -334,7 +334,7 @@ the GUI's setup has passed on real hardware. `src/wsl.ts` holds the logic,
 ## 7a. Every string a person reads is translated
 
 The GUI ships in English, Spanish, Portuguese, French, German, Simplified
-Chinese, Japanese and Hinglish (`hi-Latn`). The CLI's own output stays English
+Chinese and Japanese (Hinglish was dropped in Nov 2026). The CLI's own output stays English
 (Shawn's call). **Adding or changing UI text means changing the catalogues,
 not just the code** — the suite fails otherwise.
 

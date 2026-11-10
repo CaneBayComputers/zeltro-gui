@@ -4092,4 +4092,10 @@ body.popout-body { margin: 0; height: 100vh; overflow: hidden; display: flex; fl
     padding: 4rem 1rem; display: flex; align-items: center; justify-content: center;
 }
 .project-grid .project-card.placeholder.empty-add::before { display: none; }
-.btn-add-project-lg { font-size: 1.15rem; padding: 0.85rem 2.2rem; border-width: 2px; border-radius: 12px; }
+/* Filled and glowing: on an empty Home it's the only thing to do. */
+.btn-add-project.btn-add-project-lg {
+    font-size: 1.2rem; padding: 0.95rem 2.6rem; border: none; border-radius: 14px; color: #06121f;
+    background: linear-gradient(135deg, var(--neon-cyan), var(--accent-blue, #3da9ff));
+    box-shadow: 0 0 24px rgba(var(--glow-rgb), 0.55), 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.btn-add-project.btn-add-project-lg:hover { filter: brightness(1.12); transform: translateY(-1px); }
