@@ -675,7 +675,6 @@
   "panel.session.hideMessageBox": "Hide the message box",
   "panel.session.largerText": "Larger text",
   "panel.session.messageAgent": "Message the agent",
-  "panel.session.working": "Working…",
   "panel.session.sendTitle": "Send (Ctrl+Enter)",
   "panel.session.smallerText": "Smaller text",
   "panel.session.terminalInput": "Terminal input",
@@ -1201,5 +1200,7 @@
   "panel.dock.noticesEmpty": "Nothing yet. What the AI tells you (like a login it set up) is kept here.",
   "panel.dock.noticeCopy": "Copy",
   "panel.dock.noticeCopied": "Copied",
-  "page.settings.general.notifyAsk": "Point it out when the AI is waiting for an answer in its terminal"
+  "page.settings.general.notifyAsk": "Point it out when the AI is waiting for an answer in its terminal",
+  "flow.updates.guiUpdated": "Zeltro was updated. Restart to use the new version: open AI sessions close, projects keep running.",
+  "flow.updates.restartNow": "Restart now"
 }

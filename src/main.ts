@@ -1977,6 +1977,30 @@ ipcMain.handle('check-updates', async (event: IpcMainInvokeEvent): Promise<RepoS
   }));
 });
 
+// The GUI's own code as this run started. When the checkout's HEAD moves
+// (an update here, or a sync from another machine), what's running is no
+// longer what's on disk, and only a restart puts the new code in (Shawn, Nov
+// 2026: say that, not "Review").
+let startedGuiHead: string | null = null;
+function guiHead(): string {
+  const gui = repoPaths().find((r) => r.id === 'gui');
+  return gui ? git(gui.dir, ['rev-parse', 'HEAD']).out.trim() : '';
+}
+app.whenReady().then(() => { startedGuiHead = guiHead(); });
+
+ipcMain.handle('gui-code-changed', async () => {
+  if (!startedGuiHead) return false;
+  const now = guiHead();
+  return !!now && now !== startedGuiHead;
+});
+
+// Start again, into the code on disk now.
+ipcMain.handle('restart-app', async () => {
+  if (process.platform === 'linux') { restartLinuxApp(); return; }
+  app.relaunch();
+  app.exit(0);
+});
+
 // Pull one repo. Refuses rather than risking someone's uncommitted work.
 ipcMain.handle('update-repo', async (
   _event: IpcMainInvokeEvent,

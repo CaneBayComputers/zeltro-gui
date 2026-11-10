@@ -7849,9 +7849,7 @@ function buildSessionView(session: TerminalSession): HTMLElement {
             <button class="compose-toggle" data-testid="compose-toggle-${project}"
                     aria-label="${tr('panel.session.hideMessageBox')}" title="${tr('panel.session.hideMessageBox')}">
                 <span class="compose-chevron">▾</span> <span data-i18n="panel.session.messageAgent">${tr('panel.session.messageAgent')}</span></button>
-            <span class="agent-working" data-testid="agent-working-${project}" role="status">
-                <span class="agent-working-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span data-i18n="panel.session.working">${tr('panel.session.working')}</span></span>
+
             <span class="compose-grip" aria-hidden="true"></span>
         </div>
         <div class="compose-body">
@@ -11258,9 +11256,22 @@ function renderUpdateBanner(): void {
                     onclick="dismissUpdateBanner()">${tr('flow.updates.later')}</button>`;
         return;
     }
+    // Zeltro's own code changed on disk: only a restart runs it.
+    if (guiRestartNeeded && autoUpdateCheckEnabled()) {
+        bar.style.display = '';
+        bar.innerHTML = `
+            <span data-testid="gui-restart-text">${escapeHtml(tr('flow.updates.guiUpdated'))}</span>
+            <button class="btn btn-primary btn-small" data-testid="gui-restart"
+                    onclick="restartZeltro()">${tr('flow.updates.restartNow')}</button>
+            <button class="btn btn-secondary btn-small" data-testid="update-banner-dismiss"
+                    onclick="dismissUpdateBanner()">${tr('flow.updates.later')}</button>`;
+        return;
+    }
     // While it downloads there is nothing to do about it yet. The CLI isn't
-    // offered here at all: it updates itself (autoUpdateHostClis).
-    const behind = updateStatus.filter((r) => r.behind > 0 && r.id !== 'cli' && !(r.kind === 'app' && r.appState === 'downloading'));
+    // offered here at all: it updates itself (autoUpdateHostClis); nor is
+    // Zeltro's own clean checkout, which updates itself too.
+    const behind = updateStatus.filter((r) => r.behind > 0 && r.id !== 'cli' && !(r.id === 'gui' && guiAutoUpdatable(r))
+        && !(r.kind === 'app' && r.appState === 'downloading'));
     if (behind.length === 0 || !autoUpdateCheckEnabled()) {
         bar.style.display = 'none';
         return;
@@ -11276,12 +11287,37 @@ function renderUpdateBanner(): void {
 
 // Checked once at startup, in the background. A network call on the critical
 // path would delay the dashboard for something nobody asked for yet.
+// Zeltro's own checkout (a source install): updated quietly when it's clean
+// and only behind, like the CLI; then the banner asks for a restart.
+let guiRestartNeeded = false;
+function guiAutoUpdatable(r: any): boolean {
+    return r.id === 'gui' && r.behind > 0 && !r.dirty && !(r.ahead > 0) && !r.error;
+}
+
+async function refreshGuiRestart(): Promise<void> {
+    const changed = await ipcRenderer.invoke('gui-code-changed').catch(() => false);
+    if (changed && !guiRestartNeeded) { guiRestartNeeded = true; renderUpdateBanner(); }
+}
+setInterval(() => { void refreshGuiRestart(); }, 60000);
+
+function restartZeltro(): void {
+    track('gui_restart', {});
+    void ipcRenderer.invoke('restart-app');
+}
+
 async function checkUpdatesInBackground(): Promise<void> {
     try {
         updateStatus = await ipcRenderer.invoke('check-updates') || [];
     } catch {
         updateStatus = [];
     }
+    const gui = updateStatus.find((r) => r.id === 'gui');
+    if (gui && guiAutoUpdatable(gui) && autoUpdateCheckEnabled()) {
+        const done = await ipcRenderer.invoke('update-repo', 'gui').catch(() => null);
+        track('gui_auto_update', { result: done?.ok ? 'ok' : 'failed' });
+        if (done?.ok) updateStatus = await ipcRenderer.invoke('check-updates').catch(() => updateStatus) || updateStatus;
+    }
+    await refreshGuiRestart();
     await refreshHostCliStatus();
     renderUpdateBanner();
     // A newer Zeltro is fetched straight away, so it is ready to go in with
@@ -11529,7 +11565,9 @@ async function runUpdate(repoId: string): Promise<void> {
 
     const result = await ipcRenderer.invoke('update-repo', repoId);
     if (result.ok) {
-        showSuccess(tr('flow.updates.restartToUse', { detail: result.detail }));
+        // Zeltro's own code: the banner offers the restart that runs it.
+        if (repoId === 'gui') { guiRestartNeeded = true; renderUpdateBanner(); }
+        else showSuccess(tr('flow.updates.restartToUse', { detail: result.detail }));
     } else {
         // A refusal or a conflict is shown as-is. Summarising git's own message
         // loses the part that says which file, which is the part that matters.

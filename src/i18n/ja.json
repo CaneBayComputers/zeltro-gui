@@ -660,7 +660,6 @@
   "panel.session.hideMessageBox": "メッセージボックスを隠す",
   "panel.session.largerText": "文字を大きく",
   "panel.session.messageAgent": "エージェントにメッセージ",
-  "panel.session.working": "作業中…",
   "panel.session.sendTitle": "送信 (Ctrl+Enter)",
   "panel.session.smallerText": "文字を小さく",
   "panel.session.terminalInput": "ターミナル入力",
@@ -1185,5 +1184,7 @@
   "panel.dock.noticesEmpty": "まだありません。AI からの知らせ（作成したログイン情報など）はここに残ります。",
   "panel.dock.noticeCopy": "コピー",
   "panel.dock.noticeCopied": "コピーしました",
-  "page.settings.general.notifyAsk": "AI がターミナルで回答を待っているときに知らせる"
+  "page.settings.general.notifyAsk": "AI がターミナルで回答を待っているときに知らせる",
+  "flow.updates.guiUpdated": "Zeltro が更新されました。新しいバージョンを使うには再起動してください。開いている AI セッションは閉じますが、プロジェクトは動き続けます。",
+  "flow.updates.restartNow": "今すぐ再起動"
 }

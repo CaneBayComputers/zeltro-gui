@@ -690,7 +690,6 @@
   "panel.session.hideMessageBox": "Ocultar el cuadro de mensaje",
   "panel.session.largerText": "Texto más grande",
   "panel.session.messageAgent": "Enviar mensaje al agente",
-  "panel.session.working": "Trabajando…",
   "panel.session.sendTitle": "Enviar (Ctrl+Enter)",
   "panel.session.smallerText": "Texto más pequeño",
   "panel.session.terminalInput": "Entrada del terminal",
@@ -1217,5 +1216,7 @@
   "panel.dock.noticesEmpty": "Nada todavía. Lo que la IA te diga (como un acceso que haya creado) se guarda aquí.",
   "panel.dock.noticeCopy": "Copiar",
   "panel.dock.noticeCopied": "Copiado",
-  "page.settings.general.notifyAsk": "Avisarme cuando la IA espera una respuesta en su terminal"
+  "page.settings.general.notifyAsk": "Avisarme cuando la IA espera una respuesta en su terminal",
+  "flow.updates.guiUpdated": "Zeltro se actualizó. Reinicia para usar la nueva versión: las sesiones de IA abiertas se cierran, los proyectos siguen funcionando.",
+  "flow.updates.restartNow": "Reiniciar ahora"
 }

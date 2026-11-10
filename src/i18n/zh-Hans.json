@@ -660,7 +660,6 @@
   "panel.session.hideMessageBox": "隐藏消息框",
   "panel.session.largerText": "放大文字",
   "panel.session.messageAgent": "给智能体发消息",
-  "panel.session.working": "工作中…",
   "panel.session.sendTitle": "发送（Ctrl+Enter）",
   "panel.session.smallerText": "缩小文字",
   "panel.session.terminalInput": "终端输入",
@@ -1185,5 +1184,7 @@
   "panel.dock.noticesEmpty": "暂时没有。AI 告诉你的事（比如它创建的登录信息）会保存在这里。",
   "panel.dock.noticeCopy": "复制",
   "panel.dock.noticeCopied": "已复制",
-  "page.settings.general.notifyAsk": "AI 在终端里等待回答时提醒我"
+  "page.settings.general.notifyAsk": "AI 在终端里等待回答时提醒我",
+  "flow.updates.guiUpdated": "Zeltro 已更新。重启以使用新版本：打开的 AI 会话会关闭，项目会继续运行。",
+  "flow.updates.restartNow": "立即重启"
 }

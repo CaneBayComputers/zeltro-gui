@@ -675,7 +675,6 @@
   "panel.session.hideMessageBox": "Nachrichtenfeld ausblenden",
   "panel.session.largerText": "Größerer Text",
   "panel.session.messageAgent": "Nachricht an den Agent",
-  "panel.session.working": "Arbeitet…",
   "panel.session.sendTitle": "Senden (Ctrl+Enter)",
   "panel.session.smallerText": "Kleinerer Text",
   "panel.session.terminalInput": "Terminal-Eingabe",
@@ -1201,5 +1200,7 @@
   "panel.dock.noticesEmpty": "Noch nichts. Was die KI Ihnen mitteilt (etwa ein eingerichtetes Login), wird hier gesammelt.",
   "panel.dock.noticeCopy": "Kopieren",
   "panel.dock.noticeCopied": "Kopiert",
-  "page.settings.general.notifyAsk": "Hinweisen, wenn die KI im Terminal auf eine Antwort wartet"
+  "page.settings.general.notifyAsk": "Hinweisen, wenn die KI im Terminal auf eine Antwort wartet",
+  "flow.updates.guiUpdated": "Zeltro wurde aktualisiert. Starten Sie neu, um die neue Version zu nutzen: Offene KI-Sitzungen schließen sich, Projekte laufen weiter.",
+  "flow.updates.restartNow": "Jetzt neu starten"
 }
