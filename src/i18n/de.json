@@ -401,7 +401,6 @@
   "page.createAi.classify": "Stack ermitteln",
   "page.createAi.database": "Datenbank",
   "page.createAi.idea.dictate": "Diktieren",
-  "page.createAi.idea.help": "Ganz normal formuliert. Zeltro ermittelt den Stack und baut es.",
   "page.createAi.idea.label": "Was möchtest du bauen?",
   "page.createAi.idea.placeholder": "z. B. festhalten, welche Gitarrenpedale ich an Freunde verliehen habe",
   "page.createAi.name": "Projektname",

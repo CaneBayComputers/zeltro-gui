@@ -414,7 +414,6 @@
   "page.createAi.classify": "Déterminer la stack",
   "page.createAi.database": "Base de données",
   "page.createAi.idea.dictate": "Dicter",
-  "page.createAi.idea.help": "En langage courant. Zeltro détermine la stack et la construit.",
   "page.createAi.idea.label": "Que voulez-vous construire ?",
   "page.createAi.idea.placeholder": "ex. : suivre les pédales de guitare que j'ai prêtées à des amis",
   "page.createAi.name": "Nom du projet",

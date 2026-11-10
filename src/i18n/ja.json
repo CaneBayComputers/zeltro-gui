@@ -388,7 +388,6 @@
   "page.createAi.classify": "スタックを決める",
   "page.createAi.database": "データベース",
   "page.createAi.idea.dictate": "音声入力",
-  "page.createAi.idea.help": "普段の言葉で書いてください。Zeltro がスタックを決めて構築します。",
   "page.createAi.idea.label": "何を作りたいですか？",
   "page.createAi.idea.placeholder": "例: 友達に貸しているギターエフェクターを管理したい",
   "page.createAi.name": "プロジェクト名",

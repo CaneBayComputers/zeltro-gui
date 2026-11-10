@@ -388,7 +388,6 @@
   "page.createAi.classify": "确定技术栈",
   "page.createAi.database": "数据库",
   "page.createAi.idea.dictate": "听写",
-  "page.createAi.idea.help": "用自然语言描述即可。Zeltro 会确定技术栈并完成构建。",
   "page.createAi.idea.label": "你想构建什么？",
   "page.createAi.idea.placeholder": "例如：记录我借给朋友的吉他效果器",
   "page.createAi.name": "项目名称",
