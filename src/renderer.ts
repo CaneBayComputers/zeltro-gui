@@ -37,6 +37,9 @@ const i18nState: I18nState = (() => {
     }
 })();
 i18n.setLanguage(i18nState.language);
+// A first run: the language hasn't been chosen yet. Its AI setup screens always
+// show; an update from before them carries a signed-in AI over without asking.
+const firstLaunch = !i18nState.chosen;
 
 function tr(key: string, vars?: Record<string, unknown>): string {
     return i18n.t(key, vars);
@@ -235,6 +238,7 @@ document.addEventListener('DOMContentLoaded', (): void => {
     // Once, on the container: rows are rebuilt on every poll.
     document.getElementById('projects-grid')?.addEventListener('click', onProjectListClick);
     watchWorkspaceSize();
+    applyDockPlace();
     renderWorkspace();
 
     // Show initial loading screen
@@ -279,6 +283,10 @@ document.addEventListener('DOMContentLoaded', (): void => {
         // launch only — ask which language to use.
         setTimeout(() => {
             hideInitialLoading();
+            // A first run is a run of windows, one after another: one dark
+            // backdrop under all of them, so the app doesn't flash through
+            // between two, or while the next one is getting ready.
+            if (firstLaunch) { setSetupCurtain(true); firstRunActive = true; }
             maybeAskLanguage();
             if (i18nState.chosen) void maybeAskTerms();
         }, 1000);
@@ -296,15 +304,6 @@ function setupEventListeners(): void {
     const githubCheckbox: HTMLInputElement | null = document.getElementById('create-github-repo') as HTMLInputElement;
     if (githubCheckbox) {
         githubCheckbox.addEventListener('change', toggleGithubOptions);
-    }
-
-    // Clone Project form handler
-    const cloneProjectForm = document.getElementById('clone-project-form');
-    if (cloneProjectForm) {
-        cloneProjectForm.addEventListener('submit', (e) => {
-            e.preventDefault();
-            submitCloneProject();
-        });
     }
 
     // F5 key listener for manual refresh
@@ -854,7 +853,7 @@ function applyComposeLayout(): void {
     const root = document.documentElement;
     root.style.setProperty('--compose-height', `${composeLayout.height}px`);
     root.classList.toggle('compose-collapsed', composeLayout.collapsed);
-    document.querySelectorAll<HTMLElement>('.compose-toggle').forEach((b) => {
+    inAllWindows<HTMLElement>('.compose-toggle').forEach((b) => {
         const label = composeLayout.collapsed ? tr('dash.compose.show') : tr('dash.compose.hide');
         b.setAttribute('aria-label', label);
         b.title = label;
@@ -917,76 +916,596 @@ function wireComposeResize(bar: HTMLElement): void {
     });
 }
 
-// The app preview and the terminal are tabs of a session (Shawn, Oct 2026),
-// with the message box under both. Every session opens on the terminal, so
-// the agent starting up (a first-run setup, a question) is in plain sight;
-// on the App tab it looked as if nothing was happening (Shawn, Oct 2026,
-// reversing "open on the app" from the day before). A project with no app has
-// only the terminal. Each session then keeps whichever tab it was switched to.
-type SessionTab = 'preview' | 'terminal';
+// --- Project tabs and the dock ------------------------------------------------
+//
+// Home is the grid of projects; each project opened from it gets a tab (Shawn,
+// Nov 2026). A tab is the project's app, with a dock beside it holding the
+// project's details and controls, the AI's terminal and the message box. The
+// dock sits on the right, along the bottom, or in a window of its own, like
+// Chrome's developer tools; where is one setting for every tab.
+//
+// The tab's view outlives its AI session: closing the session leaves the app
+// and the controls, with a button to start the AI again. A session lives in
+// its project's tab, and `session.view` is that tab's view, so everything that
+// looks things up in a session's view finds the preview and the message box
+// alike. With the dock in its own window, the dock isn't inside the view any
+// more: sq() looks in both.
+interface ProjectTab { key: string; hostId: string; project: string; view: HTMLElement; dock: HTMLElement; }
+const projectTabs = new Map<string, ProjectTab>();
+/** The tab showing: '' is Home. */
+let activeTabKey = '';
 
-function sessionTab(session: TerminalSession): SessionTab {
-    // A project with no web side (a folder) has only the terminal.
-    return session.view.classList.contains('no-preview') ? 'terminal' : (session.view.dataset.tab as SessionTab) || 'terminal';
+type DockPlace = 'right' | 'bottom' | 'popout';
+let dockPlace: DockPlace = 'right';
+try {
+    const saved = localStorage.getItem('zeltro-dock-place');
+    if (saved === 'right' || saved === 'bottom' || saved === 'popout') dockPlace = saved;
+} catch { /* storage unavailable */ }
+// A dock in its own window doesn't come back as one at launch: the window is
+// opened when it's asked for (setDockPlace), so a launch starts docked.
+const startupDock: DockPlace = dockPlace === 'popout' ? 'right' : dockPlace;
+dockPlace = startupDock;
+
+/** Something with a view to look things up in: a session or a tab. */
+interface ViewHost { view: HTMLElement; hostId: string; project: string; }
+
+function dockOfView(view: HTMLElement): HTMLElement | null {
+    return (view as any).__dock || null;
 }
 
-function setSessionTab(session: TerminalSession, tab: SessionTab): void {
-    session.view.dataset.tab = tab;
-    session.view.querySelectorAll<HTMLElement>('.session-tab').forEach((b) => {
-        const on = b.dataset.tab === tab;
-        b.classList.toggle('active', on);
-        b.setAttribute('aria-selected', String(on));
-        if (on) b.classList.remove('attention');
+/** querySelector across a tab's view and its dock, wherever the dock is. */
+function sq<T extends Element = HTMLElement>(host: { view: HTMLElement }, selector: string): T | null {
+    return (host.view.querySelector(selector) || dockOfView(host.view)?.querySelector(selector) || null) as T | null;
+}
+
+function sqa<T extends Element = HTMLElement>(host: { view: HTMLElement }, selector: string): T[] {
+    const dock = dockOfView(host.view);
+    const inView = [...host.view.querySelectorAll(selector)] as T[];
+    return dock && !host.view.contains(dock) ? inView.concat([...dock.querySelectorAll(selector)] as T[]) : inView;
+}
+
+function tabFor(hostId: string, project: string): ProjectTab | undefined {
+    return projectTabs.get(projectKey(hostId, project));
+}
+
+function tabForName(project: string): ProjectTab | undefined {
+    return tabFor(hostOf(project), project);
+}
+
+function findProject(hostId: string, name: string): Project | undefined {
+    return projects.find((p) => ((p as any).hostId || 'local') === hostId && p.name === name);
+}
+
+// The project's tab, made on first use.
+function ensureProjectTab(hostId: string, project: string): ProjectTab {
+    const key = projectKey(hostId, project);
+    const have = projectTabs.get(key);
+    if (have) return have;
+    const tab: ProjectTab = { key, hostId, project, view: document.createElement('div'), dock: document.createElement('div') };
+    buildProjectTabView(tab);
+    projectTabs.set(key, tab);
+    document.getElementById('workspace')?.appendChild(tab.view);
+    return tab;
+}
+
+function buildProjectTabView(tab: ProjectTab): void {
+    const project = escapeHtml(tab.project);
+    const view = tab.view;
+    view.className = 'session-view';
+    view.dataset.key = tab.key;
+    view.dataset.testid = `project-view-${tab.project}`;
+    view.innerHTML = `
+        <div class="tab-body">
+            <div class="session-preview">
+                <div class="preview-bar">
+                    <button class="icon-btn preview-back" disabled data-testid="preview-back-${project}" onclick="previewBack('${project}')"
+                            title="${tr('panel.preview.back')}" data-i18n-title="panel.preview.back" aria-label="${tr('panel.preview.back')}" data-i18n-aria-label="panel.preview.back">${icon('back')}</button>
+                    <button class="icon-btn preview-forward" disabled data-testid="preview-forward-${project}" onclick="previewForward('${project}')"
+                            title="${tr('panel.preview.forward')}" data-i18n-title="panel.preview.forward" aria-label="${tr('panel.preview.forward')}" data-i18n-aria-label="panel.preview.forward">${icon('forward')}</button>
+                    <button class="icon-btn preview-reload" data-testid="preview-reload-${project}" onclick="previewReload('${project}')"
+                            title="${tr('panel.preview.reload')}" data-i18n-title="panel.preview.reload" aria-label="${tr('panel.preview.reload')}" data-i18n-aria-label="panel.preview.reload">${icon('reload')}</button>
+                    <button class="btn btn-secondary btn-small preview-pick" aria-pressed="false" data-testid="preview-pick-${project}" onclick="previewPick('${project}')"
+                            title="${tr('panel.preview.pickTitle')}" data-i18n-title="panel.preview.pickTitle">${icon('pick')}<span data-i18n="panel.preview.pick">${tr('panel.preview.pick')}</span></button>
+                    <input class="preview-address" type="text" spellcheck="false" data-testid="preview-address-${project}"
+                           aria-label="${tr('panel.preview.address')}" data-i18n-aria-label="panel.preview.address">
+                    <button class="icon-btn preview-external" data-testid="preview-external-${project}" onclick="previewOpenExternal('${project}')"
+                            title="${tr('panel.preview.openExternal')}" data-i18n-title="panel.preview.openExternal" aria-label="${tr('panel.preview.openExternal')}" data-i18n-aria-label="panel.preview.openExternal">${icon('external')}</button>
+                </div>
+                <div class="preview-body">
+                    <div class="preview-message" data-testid="preview-message-${project}"></div>
+                </div>
+            </div>
+            <div class="dock-splitter" role="separator" aria-orientation="vertical"></div>
+            <div class="popout-note" data-testid="popout-note-${project}">
+                <p data-i18n="panel.dock.inWindow">${tr('panel.dock.inWindow')}</p>
+                <button class="btn btn-secondary btn-small" onclick="setDockPlace('right')" data-i18n="panel.dock.bringBack">${tr('panel.dock.bringBack')}</button>
+            </div>
+        </div>`;
+    const address = view.querySelector('.preview-address') as HTMLInputElement;
+    address.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        previewGo(tab.project, address.value);
     });
-    if (tab === 'terminal') requestAnimationFrame(() => { fitTerminal(session); session.term.focus(); });
-    else syncSessionPreview(session);
+
+    const dock = tab.dock;
+    dock.className = 'tab-dock';
+    dock.dataset.testid = `dock-${tab.project}`;
+    dock.innerHTML = `
+        <div class="dock-head">
+            <div class="dock-info"></div>
+            <div class="dock-place" role="group" aria-label="${tr('panel.dock.place')}" data-i18n-aria-label="panel.dock.place">
+                ${(['right', 'bottom', 'popout'] as DockPlace[]).map((p) => `
+                <button class="icon-btn dock-place-${p}" data-place="${p}" data-testid="dock-${p}-${project}"
+                        title="${tr(`panel.dock.${p}`)}" data-i18n-title="panel.dock.${p}" aria-label="${tr(`panel.dock.${p}`)}" data-i18n-aria-label="panel.dock.${p}"
+                        onclick="setDockPlace('${p}')">${icon(`dock-${p}`)}</button>`).join('')}
+            </div>
+        </div>
+        <div class="dock-controls"></div>
+        <div class="dock-tabs" role="tablist">
+            <button type="button" class="dock-tab active" role="tab" data-pane="terminal" data-testid="dock-tab-terminal-${project}"
+                    onclick="setDockPane(this.closest('.tab-dock'), 'terminal')">${icon('terminal')}<span data-i18n="panel.dock.terminal">${tr('panel.dock.terminal')}</span></button>
+            <button type="button" class="dock-tab" role="tab" data-pane="notices" data-testid="dock-tab-notices-${project}"
+                    onclick="setDockPane(this.closest('.tab-dock'), 'notices')"><span data-i18n="panel.dock.notices">${tr('panel.dock.notices')}</span><span class="dock-tab-count"></span></button>
+        </div>
+        <div class="dock-session"></div>
+        <div class="dock-notices" data-testid="notices-${project}" style="display: none;">
+            <div class="notices-head">
+                <button type="button" class="btn btn-secondary btn-small" data-testid="notices-clear-${project}"
+                        onclick="clearProjectNotices('${escapeHtml(tab.key)}')" data-i18n="panel.dock.noticesClear">${tr('panel.dock.noticesClear')}</button>
+            </div>
+            <ol class="notices-list"></ol>
+        </div>`;
+    dock.dataset.key = tab.key;
+    (view as any).__dock = dock;
+    view.querySelector('.tab-body')!.insertBefore(dock, view.querySelector('.popout-note'));
+    wireDockSplitter(view.querySelector('.dock-splitter') as HTMLElement);
+    renderDockIdle(tab);
+    renderProjectNotices(tab.key);
+    applyI18n(view);
 }
 
-// The panel beside the message box: what the agent is on and what it last
-// said, since the terminal is behind its tab now (Shawn, Oct 2026).
-function renderAgentSummary(session: TerminalSession): void {
-    const panel = session.view.querySelector('.agent-summary');
-    if (!panel) return;
-    const title = panel.querySelector('.agent-summary-title') as HTMLElement;
-    const text = panel.querySelector('.agent-summary-text') as HTMLElement;
-    const empty = panel.querySelector('.agent-summary-empty') as HTMLElement;
-    title.textContent = session.activityTitle || '';
-    text.innerHTML = summaryHtml(session.summary?.text || '');
-    title.style.display = session.activityTitle ? '' : 'none';
-    text.style.display = session.summary?.text ? '' : 'none';
-    empty.style.display = session.activityTitle || session.summary?.text ? 'none' : '';
+// The dock without a session: what starting one takes.
+function renderDockIdle(tab: ProjectTab): void {
+    const slot = tab.dock.querySelector('.dock-session') as HTMLElement | null;
+    if (!slot || slot.querySelector('.dock-live')) return;
+    const parsed = findProject(tab.hostId, tab.project);
+    const disabled = parsed ? isDisabled(parsed) : false;
+    const noAi = aiProfiles.length === 0;
+    const name = escapeHtml(tab.project);
+    slot.innerHTML = `
+        <div class="dock-idle" data-testid="dock-idle-${name}">
+            ${disabled ? `<p>${tr('panel.workspace.disabledHint')}</p>`
+                : noAi ? `<p>${tr('panel.dock.noAi')}</p>
+                    <button class="btn btn-primary" data-testid="dock-setup-ai-${name}" onclick="openAiSetup(false)">${tr('panel.dock.setUpAi')}</button>`
+                : `<p>${tr('panel.dock.noSession')}</p>
+                    <button class="btn btn-create" data-testid="workspace-modify"
+                            onclick="modifyWithAI('${name}')">${tr('panel.workspace.openAiSession')}</button>`}
+        </div>`;
 }
 
-// Agents write their summaries in Markdown. The few pieces they use (bold,
-// code, bullets) are shown as such; everything else stays plain text, and all
-// of it is escaped first.
-function summaryHtml(text: string): string {
-    const inline = (s: string) => escapeHtml(s)
-        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-        .replace(/`([^`]+)`/g, '<code>$1</code>');
-    const out: string[] = [];
-    let list = false;
-    for (const line of text.split('\n')) {
-        const item = line.match(/^\s*[-*]\s+(.*)$/);
-        if (item) {
-            if (!list) { out.push('<ul>'); list = true; }
-            out.push(`<li>${inline(item[1]!)}</li>`);
-            continue;
-        }
-        if (list) { out.push('</ul>'); list = false; }
-        if (line.trim()) out.push(`<p>${inline(line.replace(/^#+\s*/, ''))}</p>`);
+// The project's details and controls at the top of the dock, redrawn with
+// every status refresh (nothing live in them).
+function renderDockHead(tab: ProjectTab): void {
+    const info = tab.dock.querySelector('.dock-info') as HTMLElement | null;
+    const controls = tab.dock.querySelector('.dock-controls') as HTMLElement | null;
+    const parsed = findProject(tab.hostId, tab.project);
+    if (!info || !controls) return;
+    if (!parsed) {
+        info.innerHTML = `<span class="dock-name">${escapeHtml(tab.project)}</span>`;
+        controls.innerHTML = '';
+        return;
     }
-    if (list) out.push('</ul>');
-    return out.join('');
+    const project = withMetadata(parsed);
+    const state = projectState(parsed);
+    info.innerHTML = `
+        <span class="project-status-dot ${state.cls}" title="${state.label}"></span>
+        <span class="dock-emoji">${projectEmoji(parsed)}</span>
+        <span class="dock-name" title="${escapeHtml(project.display_name || project.name)}">${escapeHtml(project.display_name || project.name)}</span>
+        <span class="dock-state">${state.label}</span>`;
+    const pkey = keyOf(parsed);
+    const unattended = projectUnattended(tab.hostId, tab.project);
+    const agent = aiProfiles.find((p) => p.id === projectProfileId(tab.hostId, tab.project))?.agent || '';
+    // Antigravity and Hermes have no "ask this time" switch: off, their own setting decides.
+    const noAsk = !unattended && (agent === 'agy' || agent === 'hermes');
+    controls.innerHTML = `
+        <div class="project-actions">${projectActions(parsed)}</div>
+        ${isDisabled(parsed) ? '' : `<label class="dock-toggle" title="${escapeHtml(tr('panel.dock.unattendedHelp'))}">
+            <input type="checkbox" data-testid="unattended-${escapeHtml(project.name)}" ${unattended ? 'checked' : ''}
+                   onchange="setProjectUnattended('${escapeHtml(pkey)}', this.checked)">
+            <span>${tr('panel.dock.unattended')}</span>
+        </label>`}
+        ${noAsk ? `<p class="dock-description">${escapeHtml(tr('panel.dock.unattendedNoAsk', { agent: AI_AGENT_NAMES[agent] || agent }))}</p>` : ''}
+        <div class="project-urls">${projectUrls(parsed)}</div>
+        ${project.description ? `<p class="dock-description">${escapeHtml(project.description)}</p>` : ''}
+        <div class="row-notice-host" data-notice-host="${escapeHtml(project.name)}"></div>`;
 }
 
-function setAgentSummary(session: TerminalSession | undefined, text: string): void {
-    if (!session) return;
-    const clean = String(text || '').replace(/\s+\n/g, '\n').trim().slice(0, 2000);
-    if (!clean) return;
-    session.summary = { text: clean, at: Date.now() };
-    renderAgentSummary(session);
+function projectState(parsed: Project): { cls: string; label: string } {
+    const folder = isFolder(parsed);
+    const disabled = isDisabled(parsed);
+    return {
+        cls: folder ? (parsed.missing ? 'folder missing' : 'folder')
+            : disabled ? 'disabled' : parsed.status === 'running' ? 'running' : 'stopped',
+        label: folder ? tr(parsed.missing ? 'dash.projects.statusFolderMissing' : 'dash.projects.statusFolder')
+            : disabled ? tr('dash.projects.statusDisabled')
+            : parsed.status === 'running' ? tr('common.running') : tr('common.stopped')
+    };
 }
+
+// Every control a project has: in its tab's dock (Home's buttons only open).
+// Each an icon with its name in title and aria-label, which is also what the
+// suite and screen readers go by.
+function projectActions(parsed: Project): string {
+    const project = withMetadata(parsed);
+    const name = escapeHtml(project.name);
+    const key = escapeHtml(keyOf(parsed));
+    const pHost = (parsed as any).hostId || 'local';
+    const act = (iconName: string, label: string, handler: string, cls: string, testid = '') =>
+        `<button class="icon-btn ${cls}" title="${label}" aria-label="${label}"
+                 ${testid ? `data-testid="${testid}"` : ''} onclick="${handler}">${icon(iconName)}</button>`;
+    // A folder project: no start/stop and no parking (nothing runs), but its
+    // AI session, its details, its folder and removal. A folder that was moved
+    // or deleted can only be forgotten.
+    if (isFolder(parsed)) {
+        return parsed.missing
+            ? act('trash', tr('dash.projects.forgetFolder'), `removeFolderProject('${name}')`, 'icon-danger', `trash-${name}`)
+            : act('sparkles', tr('dash.projects.actModify'), `modifyWithAI('${name}')`, 'icon-ai', `modify-${name}`)
+              + act('edit', tr('common.edit'), `editProject('${name}')`, '', `edit-${name}`)
+              + (pHost === 'local'
+                  ? act('folder', tr('dash.projects.openFolder'), `openProjectFolder('${key}')`, '', `open-folder-${name}`) : '')
+              + act('trash', parsed.origin === 'added' ? tr('dash.projects.forgetFolder') : tr('common.trash'),
+                    `removeFolderProject('${name}')`, 'icon-danger', `trash-${name}`);
+    }
+    // Parked. Start, Modify with AI and Edit are gone rather than greyed: the
+    // CLI refuses startup on a disabled project outright. Trash stays: parking
+    // is often the step before deleting.
+    if (isDisabled(parsed)) {
+        return act('unarchive', tr('dash.projects.actEnable'), `enableProject('${name}')`, 'icon-ok', `enable-${name}`)
+            + act('trash', tr('common.trash'), `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`);
+    }
+    return (project.status !== 'stopped'
+            ? act('stop', tr('common.stop'), `stopProject('${name}')`, 'icon-warn', `stop-${name}`)
+            : act('play', tr('common.start'), `startProject('${name}')`, 'icon-ok', `start-${name}`))
+        + act('sparkles', tr('dash.projects.actModify'), `modifyWithAI('${name}')`, 'icon-ai', `modify-${name}`)
+        + act('edit', tr('common.edit'), `editProject('${name}')`, '', `edit-${name}`)
+        + act('archive', tr('dash.projects.actDisable'), `disableProject('${name}')`, '', `disable-${name}`)
+        + act('trash', tr('common.trash'), `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`);
+}
+
+// The strip: Home, then each open project with its state and small controls.
+function renderTabStrip(): void {
+    const strip = document.getElementById('app-tabs');
+    if (!strip) return;
+    const tabs = [...projectTabs.values()];
+    strip.innerHTML = `
+        <button class="app-tab app-tab-home${activeTabKey === '' ? ' active' : ''}" role="tab" aria-selected="${activeTabKey === ''}"
+                data-testid="tab-home" onclick="selectProject('')">${icon('home')}<span>${tr('panel.tabs.home')}</span></button>
+        ${tabs.map((tab) => {
+            const parsed = findProject(tab.hostId, tab.project);
+            const name = escapeHtml(tab.project);
+            const state = parsed ? projectState(parsed) : { cls: 'stopped', label: '' };
+            const display = parsed ? withMetadata(parsed).display_name || tab.project : tab.project;
+            const session = sessionForProject(tab.hostId, tab.project);
+            const runnable = parsed && !isFolder(parsed) && !isDisabled(parsed);
+            const toggle = !runnable ? '' : parsed!.status !== 'stopped'
+                ? `<span class="tab-ctl icon-warn" role="button" tabindex="-1" data-testid="tab-stop-${name}" title="${tr('common.stop')}" aria-label="${tr('common.stop')}"
+                         onclick="event.stopPropagation(); stopProject('${name}')">${icon('stop')}</span>`
+                : `<span class="tab-ctl icon-ok" role="button" tabindex="-1" data-testid="tab-start-${name}" title="${tr('common.start')}" aria-label="${tr('common.start')}"
+                         onclick="event.stopPropagation(); startProject('${name}')">${icon('play')}</span>`;
+            return `
+            <button class="app-tab${activeTabKey === tab.key ? ' active' : ''}${session && !session.exited && session.view.classList.contains('agent-busy') ? ' busy' : ''}"
+                    role="tab" aria-selected="${activeTabKey === tab.key}" data-key="${escapeHtml(tab.key)}" data-testid="tab-${name}"
+                    onclick="selectProject(this.dataset.key)" title="${escapeHtml(display)} · ${state.label}">
+                <span class="project-status-dot ${state.cls}"></span>
+                <span class="tab-emoji">${parsed ? projectEmoji(parsed) : ''}</span>
+                <span class="tab-name">${escapeHtml(display)}</span>
+                ${session && !session.exited ? `<span class="tab-ai" title="${tr('dash.projects.sessionOpen')}">${icon('terminal')}</span>` : ''}
+                ${attentionBadge(tab.key)}
+                ${toggle}
+                <span class="tab-ctl tab-close" role="button" tabindex="-1" data-testid="tab-close-${name}" title="${tr('panel.tabs.close')}" aria-label="${tr('panel.tabs.close')}"
+                      onclick="event.stopPropagation(); closeProjectTab(this.closest('.app-tab').dataset.key)">${icon('close')}</span>
+            </button>`;
+        }).join('')}`;
+}
+
+// Opening a project from Home: its tab, the project started if it's stopped,
+// and its AI, when one is set up and works as it is. A problem with the AI
+// (signed out, nothing set up) is left to the dock to offer, rather than
+// asked in a window over the app that was just opened.
+async function openProject(key: string): Promise<void> {
+    const { hostId, name } = splitProjectKey(key);
+    const parsed = findProject(hostId, name);
+    if (!parsed) return;
+    selectProject(key);
+    track('project_opened', { running: parsed.status === 'running' });
+    if (!isFolder(parsed) && !isDisabled(parsed) && parsed.status === 'stopped') void startProject(name);
+    const live = sessionForProject(hostId, name);
+    if (isDisabled(parsed) || (live && !live.exited)) return;
+    await loadAiProfiles();
+    const profileId = projectProfileId(hostId, name);
+    if (!profileId) { const tab = tabFor(hostId, name); if (tab) renderDockIdle(tab); return; }
+    const problem = await profileProblem(profileId, hostId).catch(() => ({ message: 'x' }));
+    if (problem.message) return;
+    await startResumeSession(name, hostId, profileId);
+}
+
+function closeProjectTab(key: string): void {
+    const tab = projectTabs.get(key);
+    if (!tab) return;
+    const session = sessionForProject(tab.hostId, tab.project);
+    if (session) killTerminal(session.id);
+    if (popoutTabKey === key) emptyPopout();
+    tab.view.querySelector('webview')?.remove();
+    tab.view.remove();
+    tab.dock.remove();
+    const order = [...projectTabs.keys()];
+    const at = order.indexOf(key);
+    projectTabs.delete(key);
+    track('project_tab_closed', {});
+    if (activeTabKey === key) {
+        const next = order[at + 1] || order[at - 1] || '';
+        selectProject(next === key ? '' : next);
+    } else {
+        renderTabStrip();
+    }
+}
+
+// --- Notices: what the agent told the person, kept per project ------------------
+//
+// Shawn, Nov 2026: `zeltro gui notify` (info, success, warning, danger) shows
+// as a pop-up and goes into the project's Notices list in its panel, a
+// running log like Chrome's developer tools, so a default login the agent
+// set up can be found again. Newest first; kept while Zeltro runs.
+interface ProjectNotice { level: GuiLevel; title: string; message: string; at: number; }
+const projectNotices = new Map<string, ProjectNotice[]>();
+const noticesUnread = new Map<string, number>();
+
+function addProjectNotice(key: string, level: GuiLevel, title: string, message: string): void {
+    const list = projectNotices.get(key) || [];
+    list.unshift({ level, title, message, at: Date.now() });
+    projectNotices.set(key, list.slice(0, 200));
+    const tab = projectTabs.get(key);
+    const seen = tab && activeTabKey === key && tab.dock.dataset.pane === 'notices';
+    if (!seen) noticesUnread.set(key, (noticesUnread.get(key) || 0) + 1);
+    renderProjectNotices(key);
+}
+
+function clearProjectNotices(key: string): void {
+    projectNotices.delete(key);
+    noticesUnread.delete(key);
+    renderProjectNotices(key);
+}
+
+const NOTICE_ICONS: Record<GuiLevel, string> = { info: 'ℹ', success: '✓', warning: '⚠', danger: '✕' };
+
+function renderProjectNotices(key: string): void {
+    const tab = projectTabs.get(key);
+    if (!tab) return;
+    const list = projectNotices.get(key) || [];
+    const ol = tab.dock.querySelector('.notices-list') as HTMLElement | null;
+    if (ol) {
+        ol.innerHTML = list.length ? list.map((n, i) => `
+            <li class="notice notice-${n.level}" data-testid="notice-${n.level}">
+                <span class="notice-icon" aria-hidden="true">${NOTICE_ICONS[n.level]}</span>
+                <div class="notice-body">
+                    <strong>${escapeHtml(n.title)}</strong>
+                    ${n.message ? `<pre class="notice-message">${escapeHtml(n.message)}</pre>` : ''}
+                    <time>${new Date(n.at).toLocaleTimeString(i18n.intlLocale(), { hour: 'numeric', minute: '2-digit' })}</time>
+                </div>
+                ${n.message ? `<button type="button" class="icon-btn notice-copy" title="${escapeHtml(tr('panel.dock.noticeCopy'))}"
+                        aria-label="${escapeHtml(tr('panel.dock.noticeCopy'))}" onclick="copyProjectNotice('${escapeHtml(key)}', ${i})">⧉</button>` : ''}
+            </li>`).join('') : `<li class="notices-empty">${tr('panel.dock.noticesEmpty')}</li>`;
+    }
+    const count = tab.dock.querySelector('.dock-tab-count') as HTMLElement | null;
+    const unread = noticesUnread.get(key) || 0;
+    if (count) { count.textContent = unread ? String(unread) : ''; count.style.display = unread ? '' : 'none'; }
+}
+
+function copyProjectNotice(key: string, i: number): void {
+    const n = projectNotices.get(key)?.[i];
+    if (!n) return;
+    void navigator.clipboard.writeText(n.message ? `${n.title}\n${n.message}` : n.title);
+    showSuccess(tr('panel.dock.noticeCopied'));
+}
+
+// The dock's Terminal / Notices tabs.
+function setDockPane(dock: HTMLElement | null, pane: 'terminal' | 'notices'): void {
+    if (!dock) return;
+    dock.dataset.pane = pane;
+    dock.querySelectorAll<HTMLElement>('.dock-tab').forEach((b) => b.classList.toggle('active', b.dataset.pane === pane));
+    (dock.querySelector('.dock-session') as HTMLElement).style.display = pane === 'terminal' ? '' : 'none';
+    (dock.querySelector('.dock-notices') as HTMLElement).style.display = pane === 'notices' ? '' : 'none';
+    const key = dock.dataset.key || '';
+    if (pane === 'notices' && key) { noticesUnread.delete(key); renderProjectNotices(key); }
+    if (pane === 'terminal') refitActive();
+}
+
+// --- Where the dock goes -------------------------------------------------------
+
+function applyDockPlace(): void {
+    document.documentElement.dataset.dock = dockPlace;
+    const size = dockSizes();
+    document.documentElement.style.setProperty('--dock-w', `${size.right}px`);
+    document.documentElement.style.setProperty('--dock-h', `${size.bottom}px`);
+    document.querySelectorAll<HTMLElement>('.dock-place .icon-btn').forEach((b) => b.classList.toggle('active', b.dataset.place === dockPlace));
+    popout?.document.querySelectorAll<HTMLElement>('.dock-place .icon-btn').forEach((b) => b.classList.toggle('active', b.dataset.place === dockPlace));
+}
+
+function dockSizes(): { right: number; bottom: number } {
+    let saved: any = {};
+    try { saved = JSON.parse(localStorage.getItem('zeltro-dock-size') || '{}'); } catch { /* none */ }
+    return { right: Number(saved.right) || 560, bottom: Number(saved.bottom) || 360 };
+}
+
+function setDockPlace(place: DockPlace): void {
+    if (place === dockPlace) { if (place === 'popout') popout?.focus(); return; }
+    const was = dockPlace;
+    dockPlace = place;
+    try { localStorage.setItem('zeltro-dock-place', place); } catch { /* storage unavailable */ }
+    if (was === 'popout') closePopout();
+    applyDockPlace();
+    if (place === 'popout' && !openPopout()) { dockPlace = was === 'popout' ? 'right' : was; applyDockPlace(); return; }
+    track('dock_place', { place });
+    refitActive();
+}
+
+function refitActive(): void {
+    requestAnimationFrame(() => {
+        const active = terminalSessions.get(activeTerminalId);
+        if (active) fitTerminal(active);
+    });
+}
+
+// The edge between the app and the dock: drag to size the dock. One size for
+// the right and one for the bottom, kept between runs.
+function wireDockSplitter(splitter: HTMLElement): void {
+    splitter.addEventListener('pointerdown', (e: PointerEvent) => {
+        if (dockPlace === 'popout') return;
+        e.preventDefault();
+        const body = splitter.parentElement as HTMLElement;
+        const box = body.getBoundingClientRect();
+        splitter.setPointerCapture(e.pointerId);
+        document.documentElement.classList.add('dock-resizing');
+        const move = (ev: PointerEvent) => {
+            const sizes = dockSizes();
+            if (dockPlace === 'right') sizes.right = Math.round(Math.min(box.width - 240, Math.max(320, box.right - ev.clientX)));
+            else sizes.bottom = Math.round(Math.min(box.height - 120, Math.max(160, box.bottom - ev.clientY)));
+            try { localStorage.setItem('zeltro-dock-size', JSON.stringify(sizes)); } catch { /* storage unavailable */ }
+            applyDockPlace();
+        };
+        const up = () => {
+            splitter.removeEventListener('pointermove', move);
+            splitter.removeEventListener('pointerup', up);
+            document.documentElement.classList.remove('dock-resizing');
+            refitActive();
+        };
+        splitter.addEventListener('pointermove', move);
+        splitter.addEventListener('pointerup', up);
+    });
+}
+
+// --- The dock in its own window ------------------------------------------------
+//
+// A window opened from this page (same process, same origin), into which the
+// showing tab's dock is moved; switching tabs swaps the dock in it. The
+// terminal is told it moved (xterm takes a second open() as that). The window
+// gets this page's styles and theme, and its functions: the dock's buttons
+// call them by name, and inline handlers look in their own window.
+let popout: Window | null = null;
+/** The tab whose dock is in the window. */
+let popoutTabKey = '';
+let closingPopout = false;
+
+function openPopout(): boolean {
+    const size = dockSizes();
+    const w = window.open('', 'zeltro-dock', `width=${Math.max(480, size.right)},height=900`);
+    if (!w) return false;
+    popout = w;
+    const doc = w.document;
+    doc.open();
+    doc.write('<!doctype html><html><head><meta charset="utf-8"><title>Zeltro</title></head><body class="popout-body"><div id="popout-root"></div><div id="popout-empty" class="popout-empty"></div></body></html>');
+    doc.close();
+    for (const el of document.querySelectorAll('link[rel="stylesheet"], style')) {
+        const copy = doc.importNode(el, true) as HTMLElement;
+        if (copy instanceof HTMLLinkElement) copy.href = (el as HTMLLinkElement).href;
+        doc.head.appendChild(copy);
+    }
+    mirrorTheme();
+    for (const k of Object.keys(window)) {
+        const v = (window as any)[k];
+        if (typeof v === 'function' && !(k in w)) { try { (w as any)[k] = v; } catch { /* read-only */ } }
+    }
+    try { require('electron').webFrame && w.document.documentElement.style.setProperty('zoom', String(uiZoom)); } catch { /* zoom stays */ }
+    w.addEventListener('pagehide', () => {
+        if (closingPopout) return;
+        // Closed by its own ×: the dock comes back to where it was before.
+        popoutBack();
+        popout = null;
+        dockPlace = 'right';
+        try { localStorage.setItem('zeltro-dock-place', 'right'); } catch { /* storage unavailable */ }
+        applyDockPlace();
+        refitActive();
+    });
+    w.addEventListener('resize', () => refitActive());
+    popoutShow(activeTabKey);
+    return true;
+}
+
+function closePopout(): void {
+    popoutBack();
+    if (popout) { closingPopout = true; try { popout.close(); } catch { /* gone */ } closingPopout = false; }
+    popout = null;
+}
+
+// The dock in the window goes back into its tab.
+function popoutBack(): void {
+    const tab = projectTabs.get(popoutTabKey);
+    popoutTabKey = '';
+    if (!tab) return;
+    tab.view.querySelector('.tab-body')!.insertBefore(tab.dock, tab.view.querySelector('.popout-note'));
+    reopenTerminalIn(tab);
+}
+
+function emptyPopout(): void {
+    popoutBack();
+    paintPopoutEmpty();
+}
+
+function paintPopoutEmpty(): void {
+    const empty = popout?.document.getElementById('popout-empty');
+    if (empty) {
+        empty.textContent = popoutTabKey ? '' : tr('panel.dock.popoutEmpty');
+        empty.style.display = popoutTabKey ? 'none' : '';
+    }
+}
+
+// The window shows the given tab's dock (Home: a line saying to open one).
+function popoutShow(key: string): void {
+    if (!popout) return;
+    if (popoutTabKey === key) return;
+    popoutBack();
+    const tab = projectTabs.get(key);
+    if (tab) {
+        popout.document.getElementById('popout-root')!.appendChild(tab.dock);
+        popoutTabKey = key;
+        popout.document.title = `${withMetadata(findProject(tab.hostId, tab.project) || { name: tab.project } as Project).display_name || tab.project} · Zeltro`;
+        reopenTerminalIn(tab);
+    } else {
+        popout.document.title = 'Zeltro';
+    }
+    paintPopoutEmpty();
+    applyDockPlace();
+}
+
+// xterm stays bound to the window it was opened in until open() is called
+// again after a move, which it takes as "you moved".
+function reopenTerminalIn(tab: ProjectTab): void {
+    const session = sessionForProject(tab.hostId, tab.project);
+    if (!session) return;
+    try { session.term.open(session.pane); } catch { /* disposed */ }
+    refitActive();
+}
+
+// The theme lives on <html> and <body> here; the window follows it.
+function mirrorTheme(): void {
+    if (!popout) return;
+    const src = document.documentElement, dst = popout.document.documentElement;
+    for (const a of [...dst.attributes]) if (a.name !== 'lang') dst.removeAttribute(a.name);
+    for (const a of [...src.attributes]) dst.setAttribute(a.name, a.value);
+    popout.document.body.className = `${document.body.className} popout-body`;
+}
+
+new MutationObserver(() => mirrorTheme()).observe(document.documentElement, { attributes: true });
+document.addEventListener('DOMContentLoaded', () =>
+    new MutationObserver(() => mirrorTheme()).observe(document.body, { attributes: true, attributeFilter: ['class'] }));
+
+/** Every match in this window and in the dock's own window. */
+function inAllWindows<T extends Element = Element>(selector: string): T[] {
+    const here = [...document.querySelectorAll<T>(selector)];
+    return popout ? here.concat([...popout.document.querySelectorAll<T>(selector)]) : here;
+}
+window.addEventListener('beforeunload', () => { if (popout) { closingPopout = true; popout.close(); } });
 
 // "Working": the agent's screen is changing. Agents redraw while they think
 // (Claude Code's spinner) and go still when they wait for the person, so
@@ -995,56 +1514,15 @@ const WORKING_QUIET_MS = 2500;
 setInterval(() => {
     for (const session of terminalSessions.values()) {
         const working = !session.exited && !!session.lastOutputAt && Date.now() - session.lastOutputAt < WORKING_QUIET_MS;
+        const was = session.view.classList.contains('agent-busy');
         session.view.classList.toggle('agent-busy', working);
+        // The dock may be in its own window, outside the view.
+        dockOfView(session.view)?.classList.toggle('agent-busy', working);
+        if (was !== working) document.querySelector(`.app-tab[data-key="${CSS.escape(projectKey(session.hostId, session.project))}"]`)
+            ?.classList.toggle('busy', working);
     }
 }, 500);
 
-// A question in the terminal must not wait unseen behind the App tab: the
-// first session in a project stops at Claude Code's "trust this folder?",
-// typed messages then went nowhere, and nothing said why (Oct 2026). When the
-// bottom of the terminal is asking something, the session turns to its
-// terminal, and back to the app once it is answered. A question the person
-// has already turned away from is left alone.
-const TERMINAL_QUESTION = /Enter to confirm|trust this folder|Do you want to (proceed|make this edit|create|run|allow)|Press Enter to continue|\((y\/n|Y\/n|y\/N)\)|\[(y\/n|Y\/n|y\/N)\]|Allow (once|always)\b/;
-const questionChecks = new Map<string, ReturnType<typeof setTimeout>>();
-
-function terminalQuestion(session: TerminalSession): string {
-    const buf = session.term.buffer.active;
-    for (let i = buf.length - 1, seen = 0; i >= 0 && seen < 18; i--) {
-        const line = buf.getLine(i)?.translateToString(true) || '';
-        if (!line.trim()) continue;
-        seen++;
-        const m = line.match(TERMINAL_QUESTION);
-        if (m) return line.trim();
-    }
-    return '';
-}
-
-function checkTerminalQuestion(session: TerminalSession): void {
-    clearTimeout(questionChecks.get(session.id));
-    questionChecks.set(session.id, setTimeout(() => {
-        if (session.exited || session.view.classList.contains('no-preview')) return;
-        const question = terminalQuestion(session);
-        if (question && question !== session.promptShown) {
-            session.promptShown = question;
-            if (sessionTab(session) === 'preview') {
-                session.promptSwitched = true;
-                setSessionTab(session, 'terminal');
-            }
-        } else if (!question && session.promptShown) {
-            session.promptShown = '';
-            if (session.promptSwitched && sessionTab(session) === 'terminal') setSessionTab(session, 'preview');
-            session.promptSwitched = false;
-        }
-    }, 400));
-}
-
-// Something happened on the tab not showing: the agent printed, or the app
-// was reloaded after a change. A dot says so until the tab is opened.
-function flagSessionTab(session: TerminalSession, tab: SessionTab): void {
-    if (sessionTab(session) === tab) return;
-    session.view.querySelector(`.session-tab[data-tab="${tab}"]`)?.classList.add('attention');
-}
 
 // Where a session's preview points: the address the project's own link opens.
 // null: the project has no web side at all (a folder project), so no preview.
@@ -1060,7 +1538,7 @@ function previewUrlFor(hostId: string, name: string): string | null {
     return profile && project.port ? `http://${profile.host}:${project.port}` : '';
 }
 
-function previewMessage(session: TerminalSession, text: string): void {
+function previewMessage(session: ViewHost, text: string): void {
     const message = session.view.querySelector('.preview-message') as HTMLElement | null;
     if (!message) return;
     message.textContent = text;
@@ -1071,7 +1549,7 @@ function previewMessage(session: TerminalSession, text: string): void {
 // preview is hidden: each page is a whole Chromium renderer, so a hidden one
 // would be memory spent on nothing. A page already up is left to navigate on
 // its own, so a status poll never reloads what someone is looking at.
-function syncSessionPreview(session: TerminalSession): void {
+function syncSessionPreview(session: ViewHost): void {
     const url = previewUrlFor(session.hostId, session.project);
     session.view.classList.toggle('no-preview', url === null);
     const page = session.view.querySelector('webview');
@@ -1088,7 +1566,7 @@ function syncSessionPreview(session: TerminalSession): void {
     showPreviewPage(session, url);
 }
 
-function showPreviewPage(session: TerminalSession, url: string): void {
+function showPreviewPage(session: ViewHost, url: string): void {
     const body = session.view.querySelector('.preview-body');
     const address = session.view.querySelector('.preview-address') as HTMLInputElement | null;
     if (!body || !address) return;
@@ -1149,7 +1627,7 @@ function showPreviewPage(session: TerminalSession, url: string): void {
 }
 
 function previewPage(project: string): any {
-    return sessionForProject(hostOf(project), project)?.view.querySelector('webview') || null;
+    return tabForName(project)?.view.querySelector('webview') || null;
 }
 
 function previewBack(project: string): void { previewPage(project)?.goBack(); }
@@ -1161,8 +1639,8 @@ function previewForward(project: string): void { previewPage(project)?.goForward
 // where it is (so a page deep in the app stays put); with none, the project's
 // own address is loaded, now that it may be running. `path` goes to a page of
 // the app instead, as `zeltro gui preview --path /admin` asks.
-function refreshSessionPreview(session: TerminalSession | undefined, path = ''): void {
-    if (!session || session.exited) return;
+function refreshSessionPreview(session: ViewHost | undefined, path = ''): void {
+    if (!session) return;
     const page = session.view.querySelector('webview') as any;
     const base = previewUrlFor(session.hostId, session.project);
     if (path && base) {
@@ -1173,7 +1651,6 @@ function refreshSessionPreview(session: TerminalSession | undefined, path = ''):
     } else {
         syncSessionPreview(session);
     }
-    flagSessionTab(session, 'preview');
 }
 
 // Through main, which knows a page that answered a form POST: Electron won't
@@ -1183,7 +1660,7 @@ function reloadPreviewPage(page: any): void {
 }
 
 function previewReload(project: string): void {
-    const session = sessionForProject(hostOf(project), project);
+    const session = tabForName(project);
     if (!session) return;
     const page = session.view.querySelector('webview') as any;
     if (page) {
@@ -1197,7 +1674,7 @@ function previewReload(project: string): void {
 
 // Typed into the address box: http(s) only, and a bare host:port is taken as http.
 function previewGo(project: string, typed: string): void {
-    const session = sessionForProject(hostOf(project), project);
+    const session = tabForName(project);
     let url = typed.trim();
     if (!session || !url) return;
     if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) url = `http://${url}`;
@@ -1216,7 +1693,7 @@ function previewGo(project: string, typed: string): void {
 // button cancels. See element-picker.ts for what a click can land on: content,
 // cards and named sections, never the layout divs around them.
 async function previewPick(project: string): Promise<void> {
-    const session = sessionForProject(hostOf(project), project);
+    const session = tabForName(project);
     const page = session?.view.querySelector('webview') as any;
     const button = session?.view.querySelector('.preview-pick') as HTMLButtonElement | null;
     if (!session || !page || !button) return;
@@ -1248,7 +1725,9 @@ async function previewPick(project: string): Promise<void> {
         try { require('fs').unlinkSync(file); } catch { /* temp file */ }
     }
 
-    const box = session.view.querySelector('.tile-compose-input') as HTMLTextAreaElement | null;
+    // The note goes in the message box, which needs the AI's session.
+    if (!sessionForProject(session.hostId, session.project)) await modifyWithAI(session.project);
+    const box = sq<HTMLTextAreaElement>(session, '.tile-compose-input');
     if (!box) return;
     if (composeLayout.collapsed) setComposeCollapsed(false);
     const lead = box.value.trim() ? `${box.value.replace(/\s*$/, '')}\n\n` : '';
@@ -1302,8 +1781,6 @@ async function screenshotForAgent(session: TerminalSession | undefined, path: st
         session.view.style.setProperty('--capture-w', `${box?.width || 1200}px`);
         session.view.style.setProperty('--capture-h', `${box?.height || 800}px`);
         session.view.classList.add('capturing');
-    } else if (sessionTab(session) !== 'preview') {
-        setSessionTab(session, 'preview');
     }
     try {
         let page = session.view.querySelector('webview') as any;
@@ -1338,7 +1815,7 @@ async function screenshotForAgent(session: TerminalSession | undefined, path: st
 }
 
 function previewOpenExternal(project: string): void {
-    const session = sessionForProject(hostOf(project), project);
+    const session = tabForName(project);
     const page = session?.view.querySelector('webview') as any;
     const url = page?.getURL() || (session?.view.querySelector('.preview-address') as HTMLInputElement | null)?.value || '';
     if (/^https?:\/\//i.test(url)) openUrl(url);
@@ -1389,7 +1866,7 @@ function nudgeTerminalFontSize(delta: number): void {
 }
 
 function renderFontSizeControls(): void {
-    document.querySelectorAll('.font-size-readout').forEach((el) => {
+    inAllWindows('.font-size-readout').forEach((el) => {
         el.textContent = `${terminalFontSize}px`;
     });
     const slider = document.getElementById('terminal-font-size') as HTMLInputElement | null;
@@ -1431,7 +1908,13 @@ const ICON_PATHS: Record<string, string> = {
     forward: '<path d="M9 18l6-6-6-6"/>',
     reload: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
     pick: '<path d="M5 3.5l6.5 16 2.3-6.7 6.7-2.3z"/><path d="M14 14l5 5"/>',
-    external: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'
+    external: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+    home: '<path d="M3.5 11 12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/>',
+    // Where the dock goes, drawn as Chrome's developer tools draw it: a
+    // window with the docked part filled in.
+    'dock-right': '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M14.5 4v16" /><path d="M16.5 7.5h2.5M16.5 10.5h2.5" />',
+    'dock-bottom': '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 13.5h18" /><path d="M6 16.5h6" />',
+    'dock-popout': '<rect x="3" y="7" width="13" height="13" rx="1.5"/><path d="M9 4h11v11" /><path d="M20 4l-7 7" />'
 };
 
 function icon(name: string): string {
@@ -1668,7 +2151,7 @@ function projectSearchKey(e: KeyboardEvent): void {
         setProjectSearch('');
     } else if (e.key === 'Enter') {
         const first = visibleProjects()[0];
-        if (first) { e.preventDefault(); selectProject(keyOf(first)); }
+        if (first) { e.preventDefault(); void openProject(keyOf(first)); }
     }
 }
 
@@ -1805,6 +2288,16 @@ async function openProjectUrl(url: string, hostId: string): Promise<void> {
         : tr('dash.projects.urlUnreachable', { url, host: label }));
 }
 
+// Home's Add Project, always there at the top left (Shawn, Nov 2026): with no
+// projects it's the only thing on Home, and it stays once there are some.
+function homeAddProject(): string {
+    return `
+        <div class="project-card placeholder empty-add">
+            <button class="btn btn-add-project btn-add-project-lg" data-testid="home-add-project"
+                    onclick="createNewProject()">${tr('page.header.addProject')}</button>
+        </div>`;
+}
+
 function renderProjects(): void {
     const grid: HTMLElement | null = document.getElementById('projects-grid');
     if (!grid) return;
@@ -1827,17 +2320,12 @@ function renderProjects(): void {
                 <h3>${tr('dash.projects.noHostsTitle')}</h3>
                 <p>${platformCaps?.wslSupported ? tr('wsl.empty.body') : tr('dash.projects.noHostsBody')}</p>
                 ${platformCaps?.wslSupported
-                    ? `<button class="btn btn-primary" data-testid="wsl-setup-empty" onclick="showWslSetup()">${tr('wsl.card.setUp')}</button>`
+                    ? `<button class="btn btn-primary" data-testid="wsl-setup-empty" onclick="showWslSetup('empty')">${tr('wsl.card.setUp')}</button>`
                     : ''}
                 <button class="btn ${platformCaps?.wslSupported ? 'btn-secondary' : 'btn-primary'}" onclick="showSettings('hosts')">${tr('dash.projects.addHost')}</button>
             </div>`
             : `
-            <div class="project-card placeholder">
-                <div class="project-icon">🚀</div>
-                <h3>${tr('dash.projects.firstTitle')}</h3>
-                <p>${tr('dash.projects.firstBody')}</p>
-                <button class="btn btn-primary" onclick="showCreateProject()">${tr('dash.projects.createProject')}</button>
-            </div>`;
+            ${homeAddProject()}`;
         renderWorkspace();
         return;
     }
@@ -1856,7 +2344,7 @@ function renderProjects(): void {
     if (shown.length === 0) {
         // Distinguish "no projects" from "your filter hid them all" — otherwise
         // a filter looks like data loss.
-        grid.innerHTML = `
+        grid.innerHTML = `${homeAddProject()}
             <div class="project-card placeholder" data-testid="no-matches">
                 <div class="project-icon">🔍</div>
                 <h3>${tr('dash.projects.noneMatch')}</h3>
@@ -1868,7 +2356,7 @@ function renderProjects(): void {
         return;
     }
 
-    grid.innerHTML = hostBanner + shown.map((parsed: Project) => {
+    grid.innerHTML = homeAddProject() + hostBanner + shown.map((parsed: Project) => {
         // Apply cached display metadata here rather than trusting the parsed
         // object — display fields arrive on it directly from status now.
         const project = withMetadata(parsed);
@@ -1876,20 +2364,12 @@ function renderProjects(): void {
         const displayName = project.display_name || project.name;
         const name = escapeHtml(project.name);
         const key = escapeHtml(keyOf(parsed));
-
-        // Disabled is its own state, not a third kind of stopped: its container
-        // does not exist, so docker cannot tell it from stopped and the dot has
-        // to come from the metadata.
         const disabled = isDisabled(parsed);
         const folder = isFolder(parsed);
-        const statusClass = folder ? (parsed.missing ? 'folder missing' : 'folder')
-            : disabled ? 'disabled' : project.status === 'running' ? 'running' : 'stopped';
-        const statusLabel = folder ? tr(parsed.missing ? 'dash.projects.statusFolderMissing' : 'dash.projects.statusFolder')
-            : disabled ? tr('dash.projects.statusDisabled')
-            : project.status === 'running' ? tr('common.running') : tr('common.stopped');
+        const state = projectState(parsed);
 
         // Which machine, shown only when there is more than one. On a
-        // single-host dashboard the badge would be on every row and mean
+        // single-host dashboard the badge would be on every card and mean
         // nothing; with several it is the difference between two projects that
         // share a name.
         const pHost = (parsed as any).hostId || 'local';
@@ -1899,61 +2379,42 @@ function renderProjects(): void {
             : '';
 
         const session = sessionForProject(pHost, project.name);
-        const selected = selectedProjectKey === keyOf(parsed);
+        const open = projectTabs.has(keyOf(parsed));
         const sessionBadge = session
             ? `<span class="row-session ${session.exited ? 'exited' : 'live'}" data-testid="row-session-${name}"
                      title="${session.exited ? tr('dash.projects.sessionFinished') : tr('dash.projects.sessionOpen')}">${icon('terminal')}</span>`
             : '';
 
-        // Every action is an icon with its name in title and aria-label, which
-        // is also what the suite and screen readers go by.
-        const act = (iconName: string, label: string, handler: string, cls: string, testid = '') =>
-            `<button class="icon-btn ${cls}" title="${label}" aria-label="${label}"
-                     ${testid ? `data-testid="${testid}"` : ''} onclick="${handler}">${icon(iconName)}</button>`;
-
-        // A folder project: no start/stop and no parking (nothing runs), but
-        // its AI session, its details, its folder and removal. A folder that
-        // was moved or deleted can only be forgotten.
-        const folderActions = parsed.missing
-            ? act('trash', tr('dash.projects.forgetFolder'), `removeFolderProject('${name}')`, 'icon-danger', `trash-${name}`)
-            : act('sparkles', tr('dash.projects.actModify'), `modifyWithAI('${name}')`, 'icon-ai', `modify-${name}`)
-              + act('edit', tr('common.edit'), `editProject('${name}')`, '', `edit-${name}`)
-              + (pHost === 'local'
-                  ? act('folder', tr('dash.projects.openFolder'), `openProjectFolder('${key}')`, '', `open-folder-${name}`) : '')
-              + act('trash', parsed.origin === 'added' ? tr('dash.projects.forgetFolder') : tr('common.trash'),
-                    `removeFolderProject('${name}')`, 'icon-danger', `trash-${name}`);
-
-        const actions = folder ? folderActions : disabled
-            // Parked. Start, Modify with AI and Edit are gone rather than
-            // greyed: the CLI refuses startup on a disabled project outright,
-            // so offering the button would only produce an error. Trash stays —
-            // parking is often the step before deleting.
-            ? act('unarchive', tr('dash.projects.actEnable'), `enableProject('${name}')`, 'icon-ok', `enable-${name}`)
-              + act('trash', tr('common.trash'), `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`)
-            : (project.status !== 'stopped'
-                ? act('stop', tr('common.stop'), `stopProject('${name}')`, 'icon-warn', `stop-${name}`)
-                : act('play', tr('common.start'), `startProject('${name}')`, 'icon-ok', `start-${name}`))
-              + act('sparkles', tr('dash.projects.actModify'), `modifyWithAI('${name}')`, 'icon-ai', `modify-${name}`)
-              + act('edit', tr('common.edit'), `editProject('${name}')`, '', `edit-${name}`)
-              + act('archive', tr('dash.projects.actDisable'),
-                    `disableProject('${name}')`, '', `disable-${name}`)
-              + act('trash', tr('common.trash'), `showRemoveProjectModal('${name}')`, 'icon-danger', `trash-${name}`);
+        // One labeled button, and it only opens (Shawn, Nov 2026): Start for a
+        // stopped project (which opens its tab too), Open for one that's
+        // running or has nothing to run. The controls are in the tab. A
+        // parked project is enabled first; a folder that's gone can only be
+        // forgotten.
+        const button = folder && parsed.missing
+            ? `<button class="btn btn-secondary btn-small card-open" data-testid="open-${name}" onclick="removeFolderProject('${name}')">${tr('dash.projects.forgetFolder')}</button>`
+            : disabled
+            ? `<button class="btn btn-secondary btn-small card-open" data-testid="enable-${name}" onclick="enableProject('${name}')">${icon('unarchive')}<span>${tr('dash.projects.actEnable')}</span></button>`
+            : !folder && project.status === 'stopped'
+            ? `<button class="btn btn-success btn-small card-open" data-testid="open-${name}" onclick="openProject('${key}')">${icon('play')}<span>${tr('common.start')}</span></button>`
+            : `<button class="btn btn-primary btn-small card-open" data-testid="open-${name}" onclick="openProject('${key}')">${icon('external')}<span>${tr(open ? 'panel.tabs.show' : 'panel.tabs.open')}</span></button>`;
 
         return `
-            <div class="project-card project-row ${getEmojiClass(projectIcon)}${disabled ? ' project-disabled' : ''}${selected ? ' selected' : ''}${session ? ' has-session' : ''}"
+            <div class="project-card project-row ${getEmojiClass(projectIcon)}${disabled ? ' project-disabled' : ''}${open ? ' selected' : ''}${session ? ' has-session' : ''}"
                  data-project="${name}" data-key="${key}"
                  data-testid="${disabled ? 'disabled-card' : `project-row-${name}`}">
                 <div class="row-top">
-                    <span class="project-status-dot ${statusClass}" title="${statusLabel}"></span>
+                    <span class="project-status-dot ${state.cls}" title="${state.label}"></span>
                     <span class="row-emoji">${projectIcon}</span>
                     <h3 class="row-name" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</h3>
                     ${sessionBadge}
-                    ${attentionBadge(key)}
+                    ${attentionBadge(keyOf(parsed))}
                 </div>
                 ${hostBadge ? `<div class="row-host">${hostBadge}</div>` : ''}
-                ${project.description ? `<p class="project-description">${escapeHtml(project.description)}</p>` : ''}
-                <div class="project-urls">${projectUrls(parsed)}</div>
-                <div class="project-actions">${actions}</div>
+                <p class="project-description">${escapeHtml(project.description || '')}</p>
+                <div class="card-foot">
+                    <span class="card-state">${state.label}</span>
+                    ${button}
+                </div>
                 <!-- A notice about this project lands here, e.g. "no agent is
                      configured" after pressing Modify. -->
                 <div class="row-notice-host" data-notice-host="${name}"></div>
@@ -1966,6 +2427,7 @@ function renderProjects(): void {
     paintTileNotices();
     paintTileBusy();
     renderWorkspace();
+    renderTabStrip();
 }
 
 // Clicking a row selects it — which shows its session, or what can be done
@@ -1977,7 +2439,8 @@ function onProjectListClick(event: MouseEvent): void {
     // well would yank the workspace away from whatever was open.
     if (target.closest('button, a, select, input, textarea')) return;
     const row = target.closest<HTMLElement>('.project-row');
-    if (row?.dataset.key) selectProject(row.dataset.key);
+    // A parked project, or a folder that's gone, has only its button.
+    if (row?.dataset.key && !row.classList.contains('project-disabled')) void openProject(row.dataset.key);
 }
 
 async function loadServices(): Promise<void> {
@@ -2875,7 +3338,7 @@ async function showProjectHostStep(): Promise<void> {
             </p>
             ${caps.wslSupported
                 ? `<button class="btn btn-primary" data-testid="no-hosts-wsl"
-                           onclick="closeModal(); showWslSetup()">${tr('wsl.card.setUp')}</button>`
+                           onclick="closeModal(); showWslSetup('create')">${tr('wsl.card.setUp')}</button>`
                 : ''}
             <button class="btn ${caps.wslSupported ? 'btn-secondary' : 'btn-primary'}" data-testid="no-hosts-settings"
                     onclick="closeModal(); showSettings('hosts')">${tr('dash.newProject.openHostSettings')}</button>`;
@@ -2909,9 +3372,12 @@ function chooseProjectHost(hostId: string): void {
 
 // From the kind choice to Create with AI, for someone who doesn't know which
 // kind of project they want (Shawn, Oct 2026).
+// Add Project's "Describe what you want": on to Create with AI, where the
+// idea is written and the AI chosen.
 async function describeInstead(): Promise<void> {
     closeModal();
     await showCreateWithAI();
+    (document.getElementById('create-idea') as HTMLTextAreaElement | null)?.focus();
 }
 
 function showProjectKindStep(): void {
@@ -2921,11 +3387,18 @@ function showProjectKindStep(): void {
     const hostEl = document.getElementById('new-project-host');
 
     if (hostEl) hostEl.style.display = 'none';
-    if (choice) choice.style.display = 'grid';
+    if (choice) choice.style.display = '';
     if (form) form.style.display = 'none';
-    for (const id of ['new-folder-form', 'add-folder-form']) {
+    for (const id of ['new-folder-form', 'add-folder-form', 'import-form']) {
         const el = document.getElementById(id);
         if (el) el.style.display = 'none';
+    }
+    // Asked for one kind directly (Import from the empty Home): straight to it.
+    if (pendingKind) {
+        const kind = pendingKind;
+        pendingKind = null;
+        void chooseProjectKind(kind);
+        return;
     }
     // Folder projects only where that host's CLI has them.
     const folderKinds = ['kind-folder', 'kind-existing']
@@ -2939,15 +3412,19 @@ function showProjectKindStep(): void {
     if (footer) footer.style.display = 'none';
 }
 
-async function chooseProjectKind(kind: 'framework' | 'app' | 'folder' | 'existing'): Promise<void> {
-    await Promise.all(['folder-ai-profile', 'add-folder-ai-profile', 'project-ai-profile'].map((id) => fillProfileSelect(id)));
+type ProjectKind = 'framework' | 'app' | 'folder' | 'existing' | 'import';
+let pendingKind: ProjectKind | null = null;
+
+async function chooseProjectKind(kind: ProjectKind): Promise<void> {
+    await Promise.all(['folder-ai-profile', 'add-folder-ai-profile', 'project-ai-profile', 'import-ai-profile'].map((id) => fillProfileSelect(id)));
+    if (kind === 'import') { showImportForm(); return; }
     if (kind === 'folder' || kind === 'existing') {
         // Small forms of their own: no framework, database or GitHub options.
         clearFieldErrors();
         const choice = document.getElementById('new-project-choice');
         if (choice) choice.style.display = 'none';
         const formId = kind === 'folder' ? 'new-folder-form' : 'add-folder-form';
-        for (const id of ['new-folder-form', 'add-folder-form']) {
+        for (const id of ['new-folder-form', 'add-folder-form', 'import-form']) {
             const el = document.getElementById(id);
             if (el) el.style.display = id === formId ? '' : 'none';
         }
@@ -3007,9 +3484,25 @@ let modalZ = 1000;
 function showModal(modalId: string): void {
     const modal: HTMLElement | null = document.getElementById(modalId);
     if (modal) {
+        // Above the full-screen "creating your project" overlay when it's up:
+        // the license window its reminder opens went under it, unseen.
+        const overlay = document.getElementById('loading-overlay');
+        if (overlay && overlay.style.display !== 'none' && modalZ < 2001) modalZ = 2001;
         modal.style.zIndex = String(++modalZ);
         modal.classList.add('show');
     }
+}
+
+// A window doing setup work can't be closed until it's done (Shawn, Nov
+// 2026): no ×, no Close, and closeModal / closeAllModals pass it by. Closing
+// only hid the progress while the work went on. The license window its
+// reminder opens goes on top of it instead.
+function setModalBusy(modalId: string, busy: boolean): void {
+    document.getElementById(modalId)?.classList.toggle('busy-lock', busy);
+}
+
+function modalLocked(m: Element): boolean {
+    return m.classList.contains('busy-lock') || (m.id === 'wsl-setup-modal' && wslPhase === 'running');
 }
 
 // Make showModal available globally immediately
@@ -4198,7 +4691,7 @@ const AI_AGENT_RULES: Record<string, {
     prereqKey?: string;
 }> = {
     claude: { modelRequired: false, keyRequired: false, apiBase: true, apiBaseAdvanced: true,
-              apiBaseNoteKey: 'panel.aiEditor.noteAnthropicCompatible' },
+              apiBaseNoteKey: 'panel.aiEditor.noteAnthropicCompatible', endpoints: ['openrouter-anthropic', 'ollama-anthropic'] },
     codex:  { modelRequired: false, keyRequired: false, apiBase: true,
               apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible', endpoints: ['ollama', 'lmstudio', 'openrouter'] },
     gemini: { modelRequired: false, keyRequired: false, apiBase: false,
@@ -4224,7 +4717,8 @@ const AI_AGENT_RULES: Record<string, {
 
 function modelNeeded(agent: string, apiBase: string): boolean {
     const rules = AI_AGENT_RULES[agent];
-    return Boolean(rules?.modelRequired || (rules?.modelRequiredWithBase && apiBase.trim()));
+    // A local server (Ollama, LM Studio) has no default model: name one.
+    return Boolean(rules?.modelRequired || (rules?.modelRequiredWithBase && apiBase.trim()) || isLocalEndpoint(apiBase));
 }
 
 // The parts of the model field that depend on the endpoint as well as the
@@ -4233,6 +4727,9 @@ function refreshModelRequirement(): void {
     const agent = (document.getElementById('ai-agent') as HTMLSelectElement)?.value || '';
     const apiBase = (document.getElementById('ai-api-base') as HTMLInputElement)?.value || '';
     const rules = AI_AGENT_RULES[agent];
+    // OpenRouter as the endpoint: its own sign-in can fill the key.
+    const orSignIn = document.getElementById('ai-openrouter-signin');
+    if (orSignIn) orSignIn.style.display = editingAuth === 'endpoint' && /(^|\/\/)openrouter\.ai\//i.test(apiBase.trim()) ? '' : 'none';
     const modelReq = document.getElementById('ai-model-req');
     if (modelReq) modelReq.textContent = modelNeeded(agent, apiBase) ? tr('common.required') : tr('common.optional');
     const format = document.getElementById('ai-model-format');
@@ -4251,7 +4748,11 @@ function refreshModelRequirement(): void {
 const AI_ENDPOINTS: Record<string, { label: string; url: string; key?: string }> = {
     ollama:     { label: 'Ollama',     url: 'http://localhost:11434/v1', key: 'ollama' },
     lmstudio:   { label: 'LM Studio',  url: 'http://localhost:1234/v1',  key: 'local' },
-    openrouter: { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1' }
+    openrouter: { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1' },
+    // Claude Code speaks Anthropic's format, which OpenRouter serves at /api,
+    // and Ollama 0.14 and later at its root (zeltro-cli docs/guide/cheap-models.md).
+    'openrouter-anthropic': { label: 'OpenRouter', url: 'https://openrouter.ai/api' },
+    'ollama-anthropic': { label: 'Ollama', url: 'http://localhost:11434', key: 'ollama' }
 };
 
 function isLocalEndpoint(url: string): boolean {
@@ -4284,6 +4785,29 @@ async function applyEndpoint(key: string): Promise<void> {
     if (preset.key && keyInput && !keyInput.value) keyInput.value = preset.key;
 
     await onAiAgentChange();
+}
+
+// "Sign in with OpenRouter": the browser signs in on openrouter.ai and main
+// hands back a key on the person's own account, which fills the key field.
+// Saving the form then sets it up like any pasted key.
+async function signInOpenRouter(): Promise<void> {
+    const note = document.getElementById('ai-openrouter-note');
+    const btn = document.querySelector('[data-testid="ai-openrouter-signin-btn"]') as HTMLButtonElement | null;
+    if (note) note.textContent = tr('panel.aiEditor.openrouterWaiting');
+    if (btn) btn.disabled = true;
+    let result: { ok: boolean; key?: string; reason?: string } = { ok: false, reason: 'ipc' };
+    try { result = await ipcRenderer.invoke('openrouter-sign-in'); } catch { /* reported below */ }
+    if (btn) btn.disabled = false;
+    if (result.reason === 'replaced') return;
+    track('openrouter_sign_in', result.ok ? { result: 'ok' } : { result: 'failed', reason: result.reason || 'unknown' });
+    if (result.ok && result.key) {
+        const keyInput = document.getElementById('ai-api-key') as HTMLInputElement | null;
+        if (keyInput) keyInput.value = result.key;
+        if (note) note.textContent = tr('panel.aiEditor.openrouterDone');
+        void refreshModelOptions((document.getElementById('ai-api-base') as HTMLInputElement)?.value || '');
+    } else if (note) {
+        note.textContent = tr(result.reason === 'declined' ? 'panel.aiEditor.openrouterDeclined' : 'panel.aiEditor.openrouterFailed');
+    }
 }
 
 function debugAiState(state: any): void {
@@ -4547,6 +5071,8 @@ interface WslStatus {
     afterFirmware?: boolean;
     /** The firmware is UEFI, so Windows can restart into its settings. */
     uefi?: boolean;
+    /** The installer did the admin-only part: setup needs no admin permission. */
+    prepared?: boolean;
 }
 
 // The host id main.ts gives Zeltro in WSL (wsl.ts WSL_HOST_ID).
@@ -4569,89 +5095,23 @@ let wslMessage = '';
 let wslFailReason = '';
 /** Said under the BIOS help when restarting into the firmware didn't happen. */
 let wslBiosNote = '';
+/** The screen is waiting on a choice (start, remote host, close), for the usage counts. */
+let wslChoicePending = false;
+/** The BIOS help has been counted as shown for this run. */
+let wslBiosCounted = false;
+/** This run started on its own after a restart into the firmware settings. */
+let wslAfterBios = false;
 
 async function loadWslStatus(): Promise<WslStatus> {
     wslStatus = await ipcRenderer.invoke('wsl-status');
     return wslStatus!;
 }
 
-// --- Autonomy per host: "let AI agents act without asking" -------------------
-
-const hostAutonomy = new Map<string, { supported: boolean; on: boolean; agents: Array<{ agent: string; unattended: string; error: string }> }>();
-
-// The placeholder a host card carries; filled by loadHostAutonomy.
-function autonomyBlock(hostId: string): string {
-    return `<div class="form-group danger-group host-autonomy" data-autonomy-host="${escapeHtml(hostId)}"
-                 data-testid="autonomy-${escapeHtml(hostId)}" style="display: none;"></div>`;
-}
-
-async function loadHostAutonomy(hostId: string): Promise<void> {
-    const state = await ipcRenderer.invoke('host-autonomy', hostId).catch(() => null);
-    if (!state?.reachable) { hostAutonomy.delete(hostId); renderHostAutonomy(hostId); return; }
-    const agents = state.agents || [];
-    hostAutonomy.set(hostId, {
-        supported: state.supported,
-        // On only when every installed agent says so: this is the setting where
-        // guessing in the permissive direction is the mistake that matters.
-        on: agents.length > 0 && agents.every((a: any) => a.unattended === 'true'),
-        agents
-    });
-    renderHostAutonomy(hostId);
-}
-
-function renderHostAutonomy(hostId: string): void {
-    const state = hostAutonomy.get(hostId);
-    document.querySelectorAll<HTMLElement>(`[data-autonomy-host="${CSS.escape(hostId)}"]`).forEach((el) => {
-        if (!state?.supported) { el.style.display = 'none'; return; }
-        el.style.display = '';
-        const names = state.agents.map((a) => AI_AGENT_NAMES[a.agent] || a.agent).join(', ');
-        const some = state.agents.filter((a) => a.unattended === 'true');
-        const help = !state.agents.length ? tr('panel.autonomy.noAgents')
-            : !state.on && some.length ? tr('panel.autonomy.some', { agents: some.map((a) => AI_AGENT_NAMES[a.agent] || a.agent).join(', ') })
-            : tr('panel.autonomy.help', { agents: names });
-        el.innerHTML = `
-            <label>
-                <input type="checkbox" data-testid="autonomy-toggle-${escapeHtml(hostId)}" ${state.on ? 'checked' : ''}
-                       ${state.agents.length ? '' : 'disabled'}
-                       onchange="setHostAutonomy('${escapeHtml(hostId)}', this.checked)">
-                <span>${tr('page.settings.ai.unattended')}</span>
-            </label>
-            <span class="form-help">${escapeHtml(help)}</span>
-            ${state.on ? `<div class="agent-warning">${tr('page.settings.ai.unattendedWarning')}</div>` : ''}`;
-    });
-}
-
-async function setHostAutonomy(hostId: string, on: boolean): Promise<void> {
-    if (on && !confirm(tr('panel.aiEditor.unattendedConfirm'))) { renderHostAutonomy(hostId); return; }
-    const state = await ipcRenderer.invoke('host-autonomy', hostId, on).catch(() => null);
-    const failed = (state?.agents || []).filter((a: any) => a.error);
-    if (failed.length) showError(tr('panel.autonomy.failed', { error: failed.map((a: any) => `${AI_AGENT_NAMES[a.agent] || a.agent}: ${a.error}`).join('; ') }));
-    await loadHostAutonomy(hostId);
-}
-
-// A newly installed agent on a host whose agents all act without asking gets
-// the same setting, so the switch keeps meaning "every agent here".
-async function extendAutonomyTo(hostId: string, agent: string): Promise<void> {
-    const state = await ipcRenderer.invoke('host-autonomy', hostId).catch(() => null);
-    const others = (state?.agents || []).filter((a: any) => a.agent !== agent);
-    if (state?.supported && others.length && others.every((a: any) => a.unattended === 'true')) {
-        await ipcRenderer.invoke('agent-autonomy', hostId, agent, true).catch(() => null);
-    }
-    hostAutonomy.delete(hostId);
-}
-
-// Linux and macOS: this computer is a host too, and its switches live here.
+// This computer's card in Remotes held only its autonomy switch, which is
+// per project now (the project's panel), so there's no card.
 function renderLocalHostCard(): void {
     const el = document.getElementById('local-host-card');
-    if (!el) return;
-    const local = dashboardHosts.some((h) => h.id === 'local');
-    el.style.display = local ? '' : 'none';
-    el.innerHTML = local ? `
-        <div class="ssh-profile" data-testid="local-host-card">
-            <h4>${tr('common.thisComputer')}</h4>
-            ${autonomyBlock('local')}
-        </div>` : '';
-    if (local) void loadHostAutonomy('local');
+    if (el) { el.style.display = 'none'; el.innerHTML = ''; }
 }
 
 async function renderWslCard(): Promise<void> {
@@ -4666,7 +5126,6 @@ async function renderWslCard(): Promise<void> {
     if (s.host) {
         body = `<p class="ssh-status ok" data-testid="wsl-ready">${tr('wsl.card.ready', {
             distro: escapeHtml(s.host.distro), user: escapeHtml(s.host.user) })}</p>`;
-        body += autonomyBlock(WSL_HOST);
         actions = `<button class="btn btn-danger btn-small" data-testid="wsl-forget"
                            onclick="forgetWsl()">${tr('wsl.card.forget')}</button>`;
     } else if (s.pendingReboot && !s.rebooted) {
@@ -4685,7 +5144,6 @@ async function renderWslCard(): Promise<void> {
             ${body}
             <div class="ssh-actions">${actions}</div>
         </div>`;
-    if (s.host) void loadHostAutonomy(WSL_HOST);
 }
 
 function wslStepIcon(status: string): string {
@@ -4695,6 +5153,7 @@ function wslStepIcon(status: string): string {
 function renderWslSetup(): void {
     const list = document.getElementById('wsl-setup-steps');
     const distro = wslStatus?.distro || 'Ubuntu';
+    const prepared = !!wslStatus?.prepared;
     if (list) {
         list.innerHTML = WSL_STEPS.map((id) => {
             const s = wslSteps[id] || { status: 'pending', detail: '' };
@@ -4719,10 +5178,17 @@ function renderWslSetup(): void {
     // a prompt nobody expected is easy to say No to.
     const intro = document.getElementById('wsl-setup-intro');
     if (intro) intro.style.display = wslPhase === 'idle' || (wslPhase === 'failed' && wslFailReason === 'uac_declined') ? '' : 'none';
+    // Only when this PC will see a prompt: not after the installer did that part.
+    const admin = document.getElementById('wsl-setup-admin');
+    if (admin) admin.style.display = prepared ? 'none' : '';
     // Virtualization off in the firmware: the top reason real Windows users
     // stopped (Oct 2026). Windows can't change it, but can restart into it.
     const bios = document.getElementById('wsl-bios-help');
     const vtOff = wslPhase === 'failed' && wslFailReason === 'wsl.check.vtDisabled';
+    if (vtOff && !wslBiosCounted) {
+        wslBiosCounted = true;
+        track('wsl_bios_shown', { uefi: wslStatus?.uefi !== false, after_bios: wslAfterBios });
+    }
     if (bios) {
         bios.style.display = vtOff ? '' : 'none';
         bios.innerHTML = vtOff ? `
@@ -4737,6 +5203,12 @@ function renderWslSetup(): void {
     }
     const remote = document.getElementById('wsl-remote-instead');
     if (remote) remote.style.display = wslPhase === 'idle' || wslPhase === 'failed' ? '' : 'none';
+    // No way out while it runs: no Close, no ×, and Escape or a click outside
+    // does nothing (closeModal). Back once it's done or has failed.
+    for (const id of ['wsl-setup-close', 'wsl-setup-x']) {
+        const el = document.getElementById(id);
+        if (el) el.style.display = wslPhase === 'running' ? 'none' : '';
+    }
     const message = document.getElementById('wsl-setup-message');
     if (message) {
         message.style.display = wslMessage ? '' : 'none';
@@ -4758,11 +5230,39 @@ function renderWslSetup(): void {
     if (first) first.style.display = wslPhase === 'done' ? '' : 'none';
 }
 
-async function showWslSetup(): Promise<void> {
+// `source` says where it was opened from, for the usage counts: a real
+// question was whether new Windows users ever saw this screen (Nov 2026).
+async function showWslSetup(source = 'card'): Promise<void> {
     const s = await loadWslStatus();
     if (s.running) wslPhase = 'running';
     renderWslSetup();
     showModal('wsl-setup-modal');
+    wslChoicePending = wslPhase === 'idle' || wslPhase === 'failed';
+    track('wsl_setup_shown', { source, phase: wslPhase, prepared: !!s.prepared });
+}
+
+// What someone did with the screen: start (or retry), a remote host instead,
+// or close it. Once per showing, and again after a failed run.
+function wslChoice(choice: string): void {
+    if (!wslChoicePending) return;
+    wslChoicePending = false;
+    track('wsl_setup_choice', { choice, prepared: !!wslStatus?.prepared, ...(wslFailReason ? { after: wslFailReason } : {}) });
+}
+
+function closeWslSetup(): void {
+    wslChoice('close');
+    closeModal();
+}
+
+function wslRemoteInstead(): void {
+    wslChoice('remote');
+    closeModal();
+    showSettings('hosts');
+}
+
+// Closed some other way than its own buttons (Escape, a click outside).
+function wslSetupClosed(): void {
+    if (wslChoicePending && !document.getElementById('wsl-setup-modal')?.classList.contains('show')) wslChoice('close');
 }
 
 function wslElapsed(step: string): string {
@@ -4801,8 +5301,10 @@ function appendWslLog(text: string): void {
     if (last) last.textContent = wslLastLine;
 }
 
-async function startWslSetup(): Promise<void> {
+async function startWslSetup(auto = false): Promise<void> {
     if (wslPhase === 'running') return;
+    wslChoice(auto ? 'auto' : wslPhase === 'failed' ? 'retry' : 'start');
+    wslBiosCounted = false;
     wslPhase = 'running';
     wslSteps = {};
     wslMessage = '';
@@ -4836,13 +5338,19 @@ async function startWslSetup(): Promise<void> {
         wslPhase = 'done';
         wslMessage = tr('wsl.setup.done');
         await loadProjects();
+        // GitHub waited for this computer to be ready; then, on a first run,
+        // Add Project.
+        void afterSetupSteps();
     } else if (result.reboot) {
         wslPhase = 'reboot';
-        wslMessage = tr('wsl.setup.rebootBody');
+        // Said now, so the prompt after the restart isn't a surprise.
+        wslMessage = tr(result.adminAfterRestart ? 'wsl.setup.rebootBodyAdmin' : 'wsl.setup.rebootBody');
     } else {
         wslPhase = 'failed';
         wslMessage = tr('wsl.setup.failed', { detail: result.error || '' });
+        wslChoicePending = true;
     }
+    wslAfterBios = false;
     renderWslSetup();
     void renderWslCard();
 }
@@ -4878,19 +5386,68 @@ async function forgetWsl(): Promise<void> {
 // straight away, since that is the one thing to do there. Which is every
 // first run on Windows.
 async function maybeResumeWslSetup(): Promise<void> {
+    try { await resumeWslSetup(); } finally { setSetupCurtain(false); }
+    void afterSetupSteps();
+}
+
+// The end of the setup chain: GitHub if it waited for this computer to be
+// ready (Windows), then, closing a first run, Add Project (Shawn, Nov 2026),
+// so a new person goes straight on to making something. Only with no
+// projects yet: an install walked through the first run again by a release
+// (FIRST_RUN_VERSION) already has some. Once, and one run at a time: the
+// end of Windows setup and the end of the chain can both arrive here.
+let firstRunActive = false;
+let afterSetupRunning = false;
+async function afterSetupSteps(): Promise<void> {
+    if (afterSetupRunning) return;
+    afterSetupRunning = true;
+    try {
+        while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 300));
+        // Its own finish comes back here, through maybeResumeWslSetup.
+        if (await maybeOfferGithub().catch(() => false)) return;
+        void checkStarterAtLaunch();
+        if (!firstRunActive) return;
+        firstRunActive = false;
+        if (!dashboardHosts.length || projects.length) return;
+        track('first_run_add_project', {});
+        await createNewProject();
+    } finally {
+        afterSetupRunning = false;
+    }
+}
+
+async function resumeWslSetup(): Promise<void> {
     const s = await loadWslStatus();
     if (!s.supported || s.host || s.running) return;
     // Back from the firmware settings: see whether virtualization is on now.
     if (s.afterFirmware) {
-        await showWslSetup();
-        await startWslSetup();
+        wslAfterBios = true;
+        await showWslSetup('after_bios');
+        await startWslSetup(true);
         return;
     }
     if (s.pendingReboot && s.rebooted) {
-        await showWslSetup();
-        await startWslSetup();
-    } else if (!s.pendingReboot && dashboardHosts.length === 0) {
-        await showWslSetup();
+        await showWslSetup('after_restart');
+        await startWslSetup(true);
+    } else if (s.pendingReboot) {
+        // Turned on, and waiting on the restart (the installer's, or setup's
+        // own): say so, rather than show nothing.
+        if (dashboardHosts.length === 0) {
+            wslPhase = 'reboot';
+            wslMessage = tr('wsl.setup.rebootBody');
+            await showWslSetup('restart_pending');
+        }
+    } else if (dashboardHosts.length === 0) {
+        // The installer already did the part that needs admin, so there is
+        // nothing to ask: carry on with it, once. Closed or failed, later
+        // launches show the screen with its Start button as before.
+        if (s.prepared && localStorage.getItem('zeltro-wsl-autostart') !== 'done') {
+            localStorage.setItem('zeltro-wsl-autostart', 'done');
+            await showWslSetup('installer');
+            await startWslSetup(true);
+        } else {
+            await showWslSetup('launch');
+        }
     }
 }
 
@@ -4899,6 +5456,11 @@ ipcRenderer.on('wsl-setup-event', (_event: any, ev: { type: string; step?: strin
         wslSteps[ev.step] = { status: ev.status || 'running', detail: ev.detail || '' };
         if ((ev.status || 'running') === 'running') { wslStepStarted[ev.step] = Date.now(); wslLastLine = ''; }
         if (ev.status === 'failed') wslFailReason = ev.reason || 'unknown';
+        // Whether the trip into the BIOS settings worked.
+        if (wslAfterBios && ev.step === 'check' && ev.status !== 'running') {
+            track('wsl_bios_after', { result: ev.status === 'failed'
+                ? (ev.reason === 'wsl.check.vtDisabled' ? 'still_off' : 'failed') : 'on' });
+        }
         if (ev.status === 'done' || ev.status === 'failed' || ev.status === 'skipped') {
             // A failure says why, as a code (the step alone told us nothing).
             track('wsl_setup', ev.status === 'failed'
@@ -4970,7 +5532,6 @@ function renderSshProfiles(): void {
                        oninput="updateSshProfile(${i}, 'zeltroPath', this.value)"
                        placeholder="${tr('panel.ssh.zeltroPathPlaceholder')}">
             </div>
-            ${p.host ? autonomyBlock(p.id) : ''}
             <div class="ssh-actions">
                 <button class="btn btn-secondary btn-small" data-testid="ssh-test-${i}"
                         onclick="testSshProfile(${i})">${tr('panel.ssh.testConnection')}</button>
@@ -4990,8 +5551,6 @@ function renderSshProfiles(): void {
                  style="${sshInstallLogs[p.id] ? '' : 'display: none;'}">${escapeHtml(sshInstallLogs[p.id] || '')}</pre>
         </div>`;
     }).join('');
-    // A redraw on every edit: put the autonomy switches back from what is loaded.
-    for (const p of sshProfiles) renderHostAutonomy(p.id);
 }
 
 function addSshProfile(): void {
@@ -5152,7 +5711,6 @@ async function showSettings(tab: 'general' | 'appearance' | 'services' | 'hosts'
     renderSshProfiles();
     await renderWslCard();
     renderLocalHostCard();
-    for (const p of sshProfiles) if (p.host) void loadHostAutonomy(p.id);
 
     // Reflect the stored preference rather than the markup's default.
     const autoBox = document.getElementById('auto-update-check') as HTMLInputElement | null;
@@ -5265,6 +5823,7 @@ async function renderAiProfileList(): Promise<void> {
                            onchange="setDefaultAiProfile('${id}')">
                     ${tr('common.default')}
                 </label>
+                ${aiLogo(p.agent, true)}
                 <div class="ai-profile-main">
                     <strong>${escapeHtml(aiProfileLabel(p))}</strong>
                     <span class="form-help">${escapeHtml(aiProfileDetail(p))}</span>
@@ -5420,34 +5979,707 @@ function cancelAiEditor(): void {
 // already ran an agent through its host's own setting gets that as its default
 // profile instead, with nothing asked: "Host default" is gone, and its users
 // must not lose their AI on the update.
-async function maybeSetUpAi(): Promise<void> {
-    if (await ipcRenderer.invoke('ai-setup-asked').catch(() => false)) return;
+async function maybeSetUpAi(): Promise<boolean> {
+    if (await ipcRenderer.invoke('ai-setup-asked').catch(() => false)) return false;
     await loadAiProfiles();
-    if (aiProfiles.length) { markAiSetupAsked(); return; }
+    // A first run this release brought back (FIRST_RUN_VERSION) shows the AI
+    // screens even to an install that has profiles already.
+    const forced = await ipcRenderer.invoke('first-run-forced').catch(() => false);
+    if (aiProfiles.length && !forced) { markAiSetupAsked(); return false; }
 
-    const host = dashboardHosts[0]?.id || 'local';
-    const caps = await aiCapsFor(host).catch(() => null);
-    const agent = caps?.reachable !== false ? caps?.agent || '' : '';
     // Only an agent someone actually uses is carried over without asking: one
     // signed in to its subscription. `zeltro configure` sets claude as every
     // fresh host's agent, so the host's setting alone skipped this step for
-    // every new Linux and Mac install (Joe's laptop, Oct 2026).
+    // every new Linux and Mac install (Joe's laptop, Oct 2026). Never on a
+    // first launch, which always shows the screens: so it doesn't ask the
+    // host either (two zeltro runs, seconds under WSL, before the screen).
+    const host = dashboardHosts[0]?.id || 'local';
+    const caps = !firstLaunch ? await aiCapsFor(host).catch(() => null) : null;
+    const agent = caps?.reachable !== false ? caps?.agent || '' : '';
     const status = agent ? await ipcRenderer.invoke('agent-status', host, agent).catch(() => null) : null;
     if (agent && AI_AGENT_AUTH[agent]?.subscription && status?.signed_in === true && status?.auth === 'subscription') {
         await ipcRenderer.invoke('save-ai-profile', { name: AI_AGENT_NAMES[agent] || agent, agent, auth: 'subscription', makeDefault: true });
         await loadAiProfiles();
         markAiSetupAsked();
+        return false;
+    }
+
+    // After whatever else is still on screen, then the AI setup screens.
+    while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 100));
+    await openAiSetup(true);
+    return true;
+}
+
+// The first run's order (Shawn, Nov 2026): language, terms, license, then the
+// AI, then (Windows) setting up WSL. The AI comes before WSL: choosing one
+// needs nothing installed, and its sign-in waits for the first project.
+async function afterLicenseStep(): Promise<void> {
+    const opened = await maybeSetUpAi().catch(() => false);
+    // Otherwise finishAiSetup carries on to them.
+    if (!opened) void afterAiStep();
+}
+
+// The first run's backdrop (Shawn, Nov 2026: the black faded out and in
+// between its windows, showing the app). Up from the first window to the
+// last, which is maybeResumeWslSetup deciding whether there's one more; the
+// windows' own backdrops go clear meanwhile. While no window is up yet, it
+// shows that something is happening. Taken down by itself if nothing has
+// been on it for a while, so a missed path can't leave the app behind it.
+let setupCurtainIdle = 0;
+function setSetupCurtain(on: boolean): void {
+    let el = document.getElementById('setup-curtain');
+    if (on && !el) {
+        el = document.createElement('div');
+        el.id = 'setup-curtain';
+        el.dataset.testid = 'setup-curtain';
+        el.innerHTML = '<img src="../assets/head-96.png" alt="" width="56" height="56" class="setup-curtain-mark">';
+        document.body.appendChild(el);
+    }
+    document.documentElement.classList.toggle('setup-curtain', on);
+    setupCurtainIdle = 0;
+}
+setInterval(() => {
+    if (!document.documentElement.classList.contains('setup-curtain')) return;
+    setupCurtainIdle = document.querySelector('.modal.show') ? 0 : setupCurtainIdle + 1;
+    if (setupCurtainIdle >= 20) setSetupCurtain(false);
+}, 1000);
+
+// After the AI: connecting GitHub, then (Windows) setting up the computer.
+async function afterAiStep(): Promise<void> {
+    if (!(await maybeOfferGithub().catch(() => false))) void maybeResumeWslSetup();
+}
+
+// Closed by Escape or a click outside: the same as Skip.
+function aiSetupClosed(): void {
+    if (aiSetup && !document.getElementById('ai-setup-modal')?.classList.contains('show')) closeAiSetup();
+}
+
+// --- AI setup screens (first run, and Settings → AI → Add) --------------------
+//
+// One question per screen (Shawn, Nov 2026):
+//   gift     first, while this computer's free credit is there: "use our key
+//            to try it out", your first project on us, which sets up Claude
+//            with no more questions. Not called a gift ("free until…", Shawn)
+//            and the amount isn't shown. "No thanks" goes on to:
+//   pick     which AI, as stacked cards with each one's logo, Claude on top and
+//            recommended. Never called a "CLI": people didn't know a CLI from a
+//            subscription from a key.
+//   how      a subscription sign-in (where the AI has one) or a key.
+//   key      the key, with the provider picked from a list that fills in the
+//            address (Anthropic, OpenRouter, OpenAI, Ollama…), or your own.
+//   github   (first run) connecting GitHub, once an AI is set up or skipped.
+// A subscription is saved and signed in right away when this computer already
+// runs Zeltro; otherwise the sign-in comes with the first project.
+// The editor in Settings stays for changing a profile.
+
+interface AiPickCard { agent: string; logo: string; bg: string; }
+const AI_PICK_CARDS: AiPickCard[] = [
+    { agent: 'claude', logo: 'claude.svg', bg: '#D97757' },
+    { agent: 'codex', logo: 'openai.svg', bg: '#000000' },
+    { agent: 'opencode', logo: 'opencode.svg', bg: '#1f1f1f' },
+    { agent: 'qwen', logo: 'qwen.svg', bg: '#6950EF' },
+    { agent: 'agy', logo: 'google.svg', bg: '#4285F4' },
+    { agent: 'hermes', logo: 'hermes.png', bg: 'transparent' },
+    { agent: 'aider', logo: 'aider.png', bg: 'transparent' }
+];
+
+// Where a key goes. `auth` maps onto the profile: a provider's own key, or an
+// endpoint (address + key). A local server takes a placeholder key.
+interface AiProvider { id: string; label: string; auth: AiAuth; base?: string; key?: string; }
+const AI_PROVIDERS: Record<string, AiProvider> = {
+    anthropic:          { id: 'anthropic', label: 'Anthropic', auth: 'api_key' },
+    'openai-own':       { id: 'openai-own', label: 'OpenAI', auth: 'api_key' },
+    google:             { id: 'google', label: 'Google AI Studio', auth: 'api_key' },
+    // Claude Code speaks Anthropic's format, which OpenRouter serves at /api
+    // (no /v1); everything else takes its OpenAI-style /api/v1.
+    'openrouter-claude': { id: 'openrouter-claude', label: 'OpenRouter', auth: 'endpoint', base: 'https://openrouter.ai/api' },
+    openrouter:         { id: 'openrouter', label: 'OpenRouter', auth: 'endpoint', base: 'https://openrouter.ai/api/v1' },
+    // Ollama 0.14+ speaks Anthropic's format too, at its root, for Claude Code.
+    'ollama-claude':    { id: 'ollama-claude', label: 'Ollama', auth: 'endpoint', base: 'http://localhost:11434', key: 'ollama' },
+    openai:             { id: 'openai', label: 'OpenAI', auth: 'endpoint', base: 'https://api.openai.com/v1' },
+    ollama:             { id: 'ollama', label: 'Ollama', auth: 'endpoint', base: 'http://localhost:11434/v1', key: 'ollama' },
+    lmstudio:           { id: 'lmstudio', label: 'LM Studio', auth: 'endpoint', base: 'http://localhost:1234/v1', key: 'local' },
+    custom:             { id: 'custom', label: '', auth: 'endpoint', base: '' }
+};
+const AI_AGENT_PROVIDERS: Record<string, string[]> = {
+    claude: ['anthropic', 'openrouter-claude', 'ollama-claude', 'custom'],
+    codex: ['openai-own', 'custom'],
+    agy: ['google'],
+    gemini: ['google'],
+    opencode: ['openrouter', 'openai', 'ollama', 'lmstudio', 'custom'],
+    qwen: ['openrouter', 'openai', 'ollama', 'lmstudio', 'custom'],
+    aider: ['openrouter', 'openai', 'ollama', 'lmstudio', 'custom'],
+    hermes: ['openrouter', 'openai', 'ollama', 'lmstudio', 'custom']
+};
+/** The AIs the free credit can run: those that take an OpenAI- or Anthropic-style address. */
+function starterFormat(agent: string): '' | 'openai' | 'anthropic' {
+    const e = AI_AGENT_AUTH[agent]?.endpoint;
+    return e === 'openai' || e === 'anthropic' ? e : '';
+}
+
+// The names these screens use: never "CLI" (Antigravity's own name has it).
+function setupName(agent: string): string {
+    return agent === 'agy' ? 'Google Antigravity' : agentName(agent);
+}
+
+type AiSetupStep = 'gift' | 'pick' | 'how' | 'key' | 'subscription' | 'github';
+let aiSetup: { firstRun: boolean; step: AiSetupStep; agent: string; provider: string; history: AiSetupStep[];
+    /** The account the picked AI is already signed in to on this computer, if any. */
+    signedInAs: string;
+    /** What's selected on a choice screen: clicking a card selects, Continue goes on. */
+    choice: string;
+    /** Opened because Zeltro's key ran out: the new AI takes its place. */
+    replaceStarter?: boolean } | null = null;
+
+// What the free credit runs: Claude Code, on Claude through Zeltro's proxy.
+const GIFT_AGENT = 'claude';
+
+async function openAiSetup(firstRun: boolean, replaceStarter = false): Promise<void> {
+    // Only the free credit's state decides the first screen, and it's known
+    // here without asking anything. Which AIs this computer's Zeltro can run
+    // (a zeltro run) comes in behind it, for the list of AIs.
+    const starter = await ipcRenderer.invoke('starter-status').catch(() => null);
+    void ipcRenderer.invoke('get-cli-capabilities').then((caps: any) => {
+        if (!caps) return;
+        cliCaps = caps;
+        if (aiSetup?.step === 'pick') renderAiSetup();
+    }).catch(() => { /* the list stays as it is */ });
+    // GitHub's state on the host, asked now so the step after the AI needn't wait.
+    if (firstRun) prefetchGithubStatus();
+    const gift = !!starter?.available;
+    aiSetup = { firstRun, step: gift ? 'gift' : 'pick', agent: '', provider: '', history: [], signedInAs: '', choice: gift ? 'yes' : 'claude', replaceStarter };
+    track('ai_setup_shown', { first_run: firstRun, gift });
+    renderAiSetup();
+    showModal('ai-setup-modal');
+}
+
+function aiSetupGo(step: AiSetupStep): void {
+    if (!aiSetup) return;
+    aiSetup.history.push(aiSetup.step);
+    aiSetup.step = step;
+    aiSetup.choice = defaultAiChoice();
+    renderAiSetup();
+}
+
+function aiSetupBack(): void {
+    if (!aiSetup?.history.length) return;
+    aiSetup.step = aiSetup.history.pop()!;
+    // Back on the AI list, the AI picked before stays selected.
+    aiSetup.choice = aiSetup.step === 'pick' ? aiSetup.agent || 'claude' : defaultAiChoice();
+    renderAiSetup();
+}
+
+// What each choice screen starts with selected: the recommended answer.
+function defaultAiChoice(): string {
+    const s = aiSetup;
+    if (!s) return '';
+    if (s.step === 'gift') return 'yes';
+    if (s.step === 'how') return AI_AGENT_AUTH[s.agent]?.subscription ? 'subscription' : 'key';
+    return '';
+}
+
+function selectAiSetupChoice(choice: string): void {
+    if (!aiSetup) return;
+    aiSetup.choice = choice;
+    document.querySelectorAll<HTMLElement>('#ai-setup-step .ai-pick').forEach((el) => {
+        const on = el.dataset.choice === choice;
+        el.classList.toggle('selected', on);
+        el.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+    const go = document.getElementById('ai-setup-save') as HTMLButtonElement | null;
+    if (go) go.disabled = !choice;
+}
+
+// The footer's Continue (Save on the key screen, Done at the end).
+// A click that waits on something (the free credit's claim, GitHub, a
+// sign-in) shows it's working, and can't be clicked twice.
+async function aiSetupContinue(): Promise<void> {
+    const go = document.getElementById('ai-setup-save') as HTMLButtonElement | null;
+    if (go?.classList.contains('busy')) return;
+    go?.classList.add('busy');
+    try { await aiSetupStep(); } finally { document.getElementById('ai-setup-save')?.classList.remove('busy'); }
+}
+
+async function aiSetupStep(): Promise<void> {
+    const s = aiSetup;
+    if (!s) return;
+    const c = s.choice;
+    if (s.step === 'gift') { await chooseAiStarter(); return; }
+    if (s.step === 'github') { await githubSetupContinue(); return; }
+    if (s.step === 'pick') { if (c) await pickAiSetupAgent(c); return; }
+    if (s.step === 'how') { if (c === 'subscription') await chooseAiSubscription(); else aiSetupGo('key'); return; }
+    if (s.step === 'key') { await saveAiSetupKey(); return; }
+    finishAiSetup();
+}
+
+// A card: selected by a click, chosen by a double-click or Enter.
+function aiChoiceCard(choice: string, inner: string, extraClass = ''): string {
+    const on = aiSetup?.choice === choice;
+    return `<button type="button" role="radio" aria-checked="${on}" class="ai-pick${extraClass}${on ? ' selected' : ''}"
+                data-choice="${choice}" data-testid="ai-choice-${choice}"
+                onclick="selectAiSetupChoice('${choice}')" ondblclick="selectAiSetupChoice('${choice}'); aiSetupContinue()">${inner}</button>`;
+}
+
+// Each agent's logo on its colour; Gemini CLI (retired, but older profiles
+// still run it) isn't offered in setup, so it isn't among the cards.
+function aiLogo(agent: string, small = false): string {
+    const card = AI_PICK_CARDS.find((c) => c.agent === agent)
+        || (agent === 'gemini' ? { agent, logo: 'googlegemini.svg', bg: '#1A73E8' } : null);
+    if (!card) return `<span class="ai-logo ai-logo-emoji${small ? ' ai-logo-sm' : ''}">🤖</span>`;
+    return `<span class="ai-logo${small ? ' ai-logo-sm' : ''}" style="background:${card.bg}"><img src="../assets/ai/${card.logo}" alt=""></span>`;
+}
+
+function renderAiSetup(): void {
+    const s = aiSetup;
+    if (!s) return;
+    const set = (id: string, text: string) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    const show = (id: string, on: boolean) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+    const body = document.getElementById('ai-setup-step');
+    set('ai-setup-error', '');
+    show('ai-setup-back', s.history.length > 0);
+    // The gift has its own "no thanks"; GitHub, once connected, has nothing to skip.
+    show('ai-setup-skip', s.step === 'pick' || (s.step === 'github' && githubConnect.phase !== 'done'));
+    set('ai-setup-skip', tr(s.firstRun ? 'aiSetup.skip' : 'common.cancel'));
+    const go = document.getElementById('ai-setup-save') as HTMLButtonElement | null;
+    if (go) {
+        go.textContent = tr(s.step === 'key' ? 'aiSetup.save' : s.step === 'subscription' ? 'aiSetup.done'
+            : s.step === 'gift' ? 'aiSetup.gift.accept' : s.step === 'github' ? githubSetupButton() : 'aiSetup.continue');
+        go.disabled = ((s.step === 'pick' || s.step === 'how') && !s.choice)
+            || (s.step === 'github' && (githubConnect.phase === 'starting' || githubConnect.phase === 'waiting'));
+    }
+    const name = setupName(s.agent);
+    if (!body) return;
+
+    if (s.step === 'gift') {
+        set('ai-setup-title', tr('aiSetup.gift.title'));
+        set('ai-setup-intro', '');
+        body.innerHTML = `
+            <div class="ai-gift" data-testid="ai-gift">
+                <div class="ai-gift-art" aria-hidden="true">🚀</div>
+                <h4>${escapeHtml(tr('aiSetup.gift.headline'))}</h4>
+                <p>${escapeHtml(tr('aiSetup.gift.body'))}</p>
+                <button type="button" class="btn-link ai-gift-decline" data-testid="ai-gift-decline"
+                        onclick="declineGift()">${escapeHtml(tr('aiSetup.gift.decline'))}</button>
+            </div>`;
         return;
     }
 
-    // After whatever else startup shows (the license reminder, Windows' WSL setup).
-    while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 1000));
-    aiFirstRun = true;
-    await showSettings('ai');
-    await editAiProfile('');
-    const cancel = document.getElementById('ai-editor-cancel');
-    if (cancel) cancel.textContent = tr('panel.aiEditor.skip');
+    if (s.step === 'github') {
+        renderGithubSetup(body);
+        return;
+    }
+
+    if (s.step === 'pick') {
+        set('ai-setup-title', tr('aiSetup.pick.title'));
+        set('ai-setup-intro', '');
+        // What this computer's Zeltro can run; Gemini CLI is retired.
+        const offered = AI_PICK_CARDS.filter((c) =>
+            (c.agent !== 'qwen' || cliCaps.qwen) && (c.agent !== 'opencode' || cliCaps.opencode) && (c.agent !== 'hermes' || cliCaps.hermes));
+        if (!offered.some((c) => c.agent === s.choice)) s.choice = '';
+        body.innerHTML = `<div class="ai-pick-list" role="radiogroup">${offered.map((c) => aiChoiceCard(c.agent, `
+                ${aiLogo(c.agent)}
+                <span class="ai-pick-text">
+                    <span class="ai-pick-name">${escapeHtml(setupName(c.agent))}${c.agent === 'claude'
+                        ? ` <span class="ai-badge">${escapeHtml(tr('aiSetup.recommended'))}</span>` : ''}</span>
+                    <span class="ai-pick-desc">${escapeHtml(tr(`aiSetup.desc.${c.agent}`))}</span>
+                </span>`)).join('')}</div>`;
+        return;
+    }
+
+    if (s.step === 'how') {
+        set('ai-setup-title', tr('aiSetup.how.title', { agent: name }));
+        set('ai-setup-intro', '');
+        const account = AI_AGENT_AUTH[s.agent]?.subscription || '';
+        body.innerHTML = `<div class="ai-pick-list" role="radiogroup">
+            ${account ? aiChoiceCard('subscription', `<span class="ai-logo ai-logo-emoji">👤</span>
+                <span class="ai-pick-text"><span class="ai-pick-name">${escapeHtml(tr('aiSetup.how.subscription', { account }))}</span>
+                <span class="ai-pick-desc">${escapeHtml(s.signedInAs
+                    ? tr('aiSetup.how.signedInAs', { account: s.signedInAs === '-' ? account : s.signedInAs })
+                    : tr('aiSetup.how.subscriptionDesc', { account }))}</span></span>`) : ''}
+            ${aiChoiceCard('key', `<span class="ai-logo ai-logo-emoji">🔑</span>
+                <span class="ai-pick-text"><span class="ai-pick-name">${escapeHtml(tr('aiSetup.how.key'))}</span>
+                <span class="ai-pick-desc">${escapeHtml(tr('aiSetup.how.keyDesc', {
+                    providers: (AI_AGENT_PROVIDERS[s.agent] || []).map((p) => AI_PROVIDERS[p]?.label).filter(Boolean).join(', ') }))}</span></span>`)}</div>`;
+        return;
+    }
+
+    if (s.step === 'subscription') {
+        set('ai-setup-title', tr('aiSetup.sub.title', { agent: name }));
+        set('ai-setup-intro', tr('aiSetup.sub.later', { agent: name, account: AI_AGENT_AUTH[s.agent]?.subscription || '' }));
+        body.innerHTML = '';
+        return;
+    }
+
+    // key
+    set('ai-setup-title', tr('aiSetup.key.title', { agent: name }));
+    set('ai-setup-intro', '');
+    const providers = AI_AGENT_PROVIDERS[s.agent] || ['custom'];
+    if (!providers.includes(s.provider)) s.provider = providers[0]!;
+    const p = AI_PROVIDERS[s.provider]!;
+    const needsModel = p.auth === 'endpoint' && modelNeeded(s.agent, p.base || 'custom');
+    body.innerHTML = `
+        <div class="form-group">
+            <label for="ai-setup-provider">${escapeHtml(tr('aiSetup.key.provider'))}</label>
+            <select id="ai-setup-provider" data-testid="ai-setup-provider" onchange="setAiSetupProvider(this.value)">
+                ${providers.map((id) => `<option value="${id}"${id === s.provider ? ' selected' : ''}>${escapeHtml(
+                    AI_PROVIDERS[id]!.label || tr('aiSetup.key.custom'))}</option>`).join('')}
+            </select>
+        </div>
+        <div class="form-group" style="${p.id === 'custom' ? '' : 'display:none'}">
+            <label for="ai-setup-base">${escapeHtml(tr('aiSetup.key.address'))}</label>
+            <input type="text" id="ai-setup-base" data-testid="ai-setup-base" placeholder="https://…/v1" value="${escapeHtml(p.base || '')}">
+            <span class="form-help">${escapeHtml(tr(AI_AGENT_AUTH[s.agent]?.endpoint === 'anthropic' ? 'panel.aiEditor.authEndpointAnthropic'
+                : AI_AGENT_AUTH[s.agent]?.endpoint === 'openai-responses' ? 'panel.aiEditor.authEndpointResponses' : 'panel.aiEditor.authEndpointOpenAi'))}</span>
+        </div>
+        <div class="form-group" style="${p.key ? 'display:none' : ''}">
+            <label for="ai-setup-key">${escapeHtml(tr('aiSetup.key.key'))}</label>
+            <input type="password" id="ai-setup-key" data-testid="ai-setup-key" autocomplete="off" spellcheck="false">
+            ${p.base?.includes('openrouter.ai') ? `<div class="ai-openrouter-signin">
+                <button type="button" class="btn btn-secondary btn-small" data-testid="ai-setup-openrouter"
+                        onclick="aiSetupOpenRouterSignIn()">${escapeHtml(tr('panel.aiEditor.openrouterSignIn'))}</button>
+                <span class="form-help" id="ai-setup-openrouter-note"></span></div>` : ''}
+        </div>
+        <div class="form-group" style="${p.auth === 'endpoint' ? '' : 'display:none'}">
+            <label for="ai-setup-model">${escapeHtml(tr('aiSetup.key.model'))} <span class="form-help">${escapeHtml(tr(needsModel ? 'common.required' : 'common.optional'))}</span></label>
+            <input type="text" id="ai-setup-model" data-testid="ai-setup-model" list="ai-setup-models" autocomplete="off" spellcheck="false">
+            <datalist id="ai-setup-models"></datalist>
+        </div>`;
+    // OpenRouter's Anthropic-style address has no model list of its own; its
+    // OpenAI-style one lists the same models (Qwen Coder runs fine under Claude
+    // Code there, tested Nov 2026).
+    if (p.auth === 'endpoint' && p.base) void fillAiSetupModels(p.id === 'openrouter-claude' ? `${p.base}/v1` : p.base);
 }
+
+async function fillAiSetupModels(base: string): Promise<void> {
+    const result = await ipcRenderer.invoke('list-models', base, '').catch(() => null);
+    const list = document.getElementById('ai-setup-models');
+    if (list) list.innerHTML = ((result?.models || []) as string[]).slice(0, 200).map((m) => `<option value="${escapeHtml(m)}"></option>`).join('');
+}
+
+async function pickAiSetupAgent(agent: string): Promise<void> {
+    if (!aiSetup) return;
+    aiSetup.agent = agent;
+    track('ai_setup_pick', { agent, first_run: aiSetup.firstRun });
+    // Already signed in to its subscription here (Claude Code from the terminal,
+    // say): the sign-in option says so, and choosing it asks nothing more.
+    // Asked behind the next screen (a zeltro run, seconds under WSL), which
+    // fills it in when it comes.
+    aiSetup.signedInAs = '';
+    aiSetupGo('how');
+    const host = dashboardHosts[0]?.id;
+    if (host && AI_AGENT_AUTH[agent]?.subscription) {
+        const st = await ipcRenderer.invoke('agent-status', host, agent).catch(() => null);
+        if (aiSetup?.agent !== agent || st?.signed_in !== true || st?.auth !== 'subscription') return;
+        aiSetup.signedInAs = String(st.account || '-');
+        if (aiSetup.step === 'how') renderAiSetup();
+    }
+}
+
+// "No thanks" to Zeltro's key: on to choosing an AI, with your own plan or key.
+function declineGift(): void {
+    if (!aiSetup) return;
+    track('ai_setup_gift', { result: 'declined' });
+    aiSetupGo('pick');
+    aiSetup.choice = 'claude';
+    renderAiSetup();
+}
+
+function setAiSetupProvider(id: string): void {
+    if (!aiSetup) return;
+    aiSetup.provider = id;
+    renderAiSetup();
+}
+
+async function aiSetupOpenRouterSignIn(): Promise<void> {
+    const note = document.getElementById('ai-setup-openrouter-note');
+    if (note) note.textContent = tr('panel.aiEditor.openrouterWaiting');
+    const result = await ipcRenderer.invoke('openrouter-sign-in').catch(() => ({ ok: false, reason: 'ipc' }));
+    if (result.reason === 'replaced') return;
+    track('openrouter_sign_in', result.ok ? { result: 'ok' } : { result: 'failed', reason: result.reason || 'unknown' });
+    if (result.ok && result.key) {
+        const key = document.getElementById('ai-setup-key') as HTMLInputElement | null;
+        if (key) key.value = result.key;
+        if (note) note.textContent = tr('aiSetup.key.openrouterDone');
+    } else if (note) {
+        note.textContent = tr(result.reason === 'declined' ? 'panel.aiEditor.openrouterDeclined' : 'panel.aiEditor.openrouterFailed');
+    }
+}
+
+// A name no other profile has: "Claude Code", then "Claude Code · OpenRouter",
+// then a number.
+function freshProfileName(base: string): string {
+    const taken = new Set(aiProfiles.map((p) => p.name.toLowerCase()));
+    if (!taken.has(base.toLowerCase())) return base;
+    for (let i = 2; ; i++) if (!taken.has(`${base} (${i})`.toLowerCase())) return `${base} (${i})`;
+}
+
+async function saveAiSetupProfile(input: { auth: AiAuth; apiKey?: string; apiBase?: string; model?: string; suffix?: string }): Promise<string> {
+    const s = aiSetup!;
+    await loadAiProfiles();
+    const result = await ipcRenderer.invoke('save-ai-profile', {
+        name: freshProfileName(`${setupName(s.agent)}${input.suffix ? ` · ${input.suffix}` : ''}`),
+        agent: s.agent, auth: input.auth, model: input.model || '', apiBase: input.apiBase || '', apiKey: input.apiKey || '',
+        // The first one is the default; adding more later doesn't change it,
+        // except to take the place of Zeltro's used-up key.
+        makeDefault: s.firstRun || aiProfiles.length === 0 || !!s.replaceStarter
+    });
+    if (!result?.ok) throw new Error(result?.error || tr('panel.aiEditor.saveFailed'));
+    await loadAiProfiles();
+    if (s.replaceStarter) void replaceStarterProfiles(result.id);
+    return result.id;
+}
+
+async function saveAiSetupKey(): Promise<void> {
+    const s = aiSetup;
+    if (!s || s.step !== 'key') return;
+    const p = AI_PROVIDERS[s.provider]!;
+    const err = document.getElementById('ai-setup-error');
+    const val = (id: string) => (document.getElementById(id) as HTMLInputElement | null)?.value.trim() || '';
+    const key = p.key || val('ai-setup-key');
+    const base = p.id === 'custom' ? val('ai-setup-base') : p.base || '';
+    const model = val('ai-setup-model');
+    const fail = (msg: string) => { if (err) err.textContent = msg; };
+    if (p.id === 'custom' && !base) return fail(tr('panel.aiEditor.endpointRequired'));
+    if (p.auth === 'api_key' && !key) return fail(tr('panel.aiEditor.keyRequired'));
+    if (p.auth === 'endpoint' && modelNeeded(s.agent, base) && !model) return fail(tr('panel.aiEditor.modelRequired', { agent: setupName(s.agent) }));
+    try {
+        await saveAiSetupProfile({ auth: p.auth, apiKey: key, apiBase: p.auth === 'endpoint' ? base : '', model,
+            suffix: p.auth === 'endpoint' ? (p.label || tr('aiSetup.key.custom')) : '' });
+    } catch (e) { return fail((e as Error).message); }
+    track('ai_setup_done', { agent: s.agent, how: 'key', provider: p.id, first_run: s.firstRun });
+    finishAiSetup();
+}
+
+async function chooseAiSubscription(): Promise<void> {
+    const s = aiSetup;
+    if (!s) return;
+    let id = '';
+    try { id = await saveAiSetupProfile({ auth: 'subscription' }); } catch (e) {
+        const err = document.getElementById('ai-setup-error');
+        if (err) err.textContent = (e as Error).message;
+        return;
+    }
+    track('ai_setup_done', { agent: s.agent, how: 'subscription', first_run: s.firstRun });
+    // Signed in now where this computer already runs Zeltro, with the AI's own
+    // sign-in (the app opens the browser and takes the code back). On a fresh
+    // computer (Windows before its setup) that waits for the first project.
+    const host = dashboardHosts[0]?.id;
+    const status = host ? await ipcRenderer.invoke('agent-status', host, s.agent).catch(() => null) : null;
+    if (host && status?.supported) {
+        // The sign-in has screens of its own; GitHub comes after it.
+        const firstRun = s.firstRun;
+        if (firstRun) markAiSetupAsked();
+        aiSetup = null;
+        hideModal('ai-setup-modal');
+        void renderAiProfileList();
+        await ensureAgentReady(host, id);
+        if (firstRun) await afterAiStep();
+        return;
+    }
+    aiSetupGo('subscription');
+}
+
+async function chooseAiStarter(): Promise<void> {
+    const s = aiSetup;
+    if (!s) return;
+    s.agent = GIFT_AGENT;
+    const err = document.getElementById('ai-setup-error');
+    const go = document.getElementById('ai-setup-save') as HTMLButtonElement | null;
+    if (go) go.disabled = true;
+    const claim = await ipcRenderer.invoke('starter-claim', starterFormat(s.agent)).catch(() => null);
+    if (go) go.disabled = false;
+    if (!claim?.ok) {
+        track('ai_setup_starter', { agent: s.agent, result: 'failed', reason: claim?.reason || 'unknown' });
+        // Gone or not available after all: on to choosing an AI of their own.
+        // Too many tries from one network is temporary; anything else means
+        // it isn't there for this computer (main.ts decides what's final).
+        aiSetupGo('pick');
+        s.choice = 'claude';
+        renderAiSetup();
+        const after = document.getElementById('ai-setup-error');
+        // Used here already, or all given out: for good. Switched off, a
+        // network problem or anything unexpected: right now.
+        const reason = claim?.reason || '';
+        if (after) after.textContent = tr(reason === 'rate_limited' ? 'aiSetup.starter.rateLimited'
+            : ['used_up', 'claimed', 'pool_exhausted'].includes(reason) ? 'aiSetup.starter.unavailable' : 'aiSetup.starter.notNow');
+        return;
+    }
+    try {
+        await saveAiSetupProfile({ auth: 'endpoint', apiBase: claim.base, apiKey: claim.token, model: claim.model,
+            suffix: tr('aiSetup.starter.profile') });
+    } catch (e) { if (err) err.textContent = (e as Error).message; return; }
+    track('ai_setup_done', { agent: s.agent, how: 'starter', first_run: s.firstRun });
+    finishAiSetup();
+}
+
+async function finishAiSetup(): Promise<void> {
+    const firstRun = !!aiSetup?.firstRun;
+    if (firstRun) markAiSetupAsked();
+    void renderAiProfileList();
+    // On the first run, GitHub next, in the same window.
+    if (firstRun && await maybeOfferGithub().catch(() => false)) return;
+    aiSetup = null;
+    hideModal('ai-setup-modal');
+    if (firstRun) void maybeResumeWslSetup();
+}
+
+// The × and Skip: nothing saved. On the first run that still counts as asked,
+// and setup carries on to what's next.
+function closeAiSetup(): void {
+    if (aiSetup?.step === 'github') { void finishGithubSetup(); return; }
+    if (aiSetup) track('ai_setup_closed', { step: aiSetup.step, agent: aiSetup.agent, first_run: aiSetup.firstRun });
+    void finishAiSetup();
+}
+
+// --- First run: connecting GitHub -------------------------------------------
+//
+// After the AI (Shawn, Nov 2026): skippable, but recommended, since it's how a
+// project made on Lovable, Bolt, v0 or anywhere else comes over. One button:
+// gh's own browser sign-in on the host, with the code copied and GitHub's page
+// opened here (main.ts, github-web-login-start). Shown once; not at all where
+// GitHub is already connected. With no host yet (Windows before its setup) it
+// waits for the host and comes after that setup.
+type GithubConnectPhase = 'idle' | 'starting' | 'waiting' | 'done' | 'error' | 'missing';
+const githubConnect: { phase: GithubConnectPhase; host: string; code: string; login: string; message: string; where: GithubConnectWhere } =
+    { phase: 'idle', host: '', code: '', login: '', message: '', where: 'setup' };
+type GithubConnectWhere = 'setup' | 'settings' | 'import';
+
+let githubStatusPrefetch: { host: string; result: Promise<any> } | null = null;
+function prefetchGithubStatus(): void {
+    const host = dashboardHosts[0]?.id;
+    if (!host) return;
+    githubStatusPrefetch = { host, result: ipcRenderer.invoke('get-github-status', host).catch(() => null) };
+}
+
+async function maybeOfferGithub(): Promise<boolean> {
+    if (await ipcRenderer.invoke('github-setup-asked').catch(() => true)) return false;
+    const host = dashboardHosts[0]?.id;
+    if (!host) return false;
+    const pre = githubStatusPrefetch?.host === host ? githubStatusPrefetch.result : null;
+    githubStatusPrefetch = null;
+    const st = await (pre || ipcRenderer.invoke('get-github-status', host).catch(() => null));
+    // Not answering (or no gh there): asked again on a later launch.
+    if (!st?.installed) return false;
+    if (st.loggedIn) { void ipcRenderer.invoke('github-setup-asked', true); return false; }
+    Object.assign(githubConnect, { phase: 'idle', host, code: '', login: '', message: '', where: 'setup' });
+    if (!aiSetup) aiSetup = { firstRun: true, step: 'github', agent: '', provider: '', history: [], signedInAs: '', choice: '' };
+    aiSetup.step = 'github';
+    aiSetup.history = [];
+    track('github_setup_shown', {});
+    renderAiSetup();
+    showModal('ai-setup-modal');
+    return true;
+}
+
+function githubSetupButton(): string {
+    const p = githubConnect.phase;
+    return p === 'done' ? 'aiSetup.continue' : p === 'waiting' || p === 'starting' ? 'aiSetup.github.waiting'
+        : p === 'error' ? 'aiSetup.github.retry' : 'aiSetup.github.connect';
+}
+
+const GITHUB_MARK = '<svg viewBox="0 0 16 16" width="56" height="56" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>';
+
+// The first run's GitHub step (Shawn, Nov 2026: "super blah"): the GitHub
+// mark, a green Recommended, and what it's for, then the code while GitHub
+// waits, then who's connected.
+function renderGithubSetup(body: HTMLElement): void {
+    const set = (id: string, text: string) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    const g = githubConnect;
+    set('ai-setup-title', tr(g.phase === 'done' ? 'aiSetup.github.doneTitle' : 'aiSetup.github.title'));
+    set('ai-setup-intro', '');
+    body.innerHTML = `
+        <div class="github-hero${g.phase === 'done' ? ' done' : ''}" data-testid="github-hero">
+            <div class="github-hero-mark">${GITHUB_MARK}</div>
+            ${g.phase === 'done' ? '' : `
+            <span class="badge-recommended">${escapeHtml(tr('aiSetup.recommended'))}</span>
+            <p class="github-hero-intro">${escapeHtml(tr('aiSetup.github.intro'))}</p>`}
+            ${githubConnectHtml()}
+        </div>`;
+}
+
+// The connect panel's body, for the setup screens, Import and Settings alike.
+function githubConnectHtml(): string {
+    const g = githubConnect;
+    if (g.phase === 'done') {
+        return `<p class="github-connected" data-testid="github-connected">${tr('aiSetup.github.connectedAs_html',
+            { login: escapeHtml(g.login || 'GitHub') })}</p>`;
+    }
+    if (g.phase === 'waiting') {
+        return `
+            <div class="github-code" data-testid="github-code-panel">
+                <p>${escapeHtml(tr('aiSetup.github.codeHelp'))}</p>
+                <div class="github-code-value" data-testid="github-code" data-no-i18n>${escapeHtml(g.code)}</div>
+                <div class="github-actions">
+                    <button type="button" class="btn btn-secondary btn-small" data-testid="github-copy-code"
+                            onclick="copyGithubCode()">${escapeHtml(tr('aiSetup.github.copy'))}</button>
+                    <button type="button" class="btn btn-secondary btn-small" data-testid="github-open-again"
+                            onclick="openUrl('https://github.com/login/device')">${escapeHtml(tr('aiSetup.github.openAgain'))}</button>
+                </div>
+            </div>`;
+    }
+    if (g.phase === 'starting') return `<p class="ssh-status testing">${escapeHtml(tr('aiSetup.github.starting'))}</p>`;
+    return `
+        ${g.where === 'setup' ? `<ul class="github-why">
+            <li>${escapeHtml(tr('aiSetup.github.why1'))}</li>
+            <li>${escapeHtml(tr('aiSetup.github.why2'))}</li>
+            <li>${escapeHtml(tr('aiSetup.github.why3'))}</li>
+        </ul>` : ''}
+        ${g.phase === 'error' ? `<p class="ssh-status bad" data-testid="github-connect-error">${escapeHtml(g.message)}</p>` : ''}`;
+}
+
+function copyGithubCode(): void {
+    if (githubConnect.code) void navigator.clipboard.writeText(githubConnect.code);
+    showSuccess(tr('aiSetup.github.copied'));
+}
+
+async function startGithubConnect(where: GithubConnectWhere, host: string): Promise<void> {
+    Object.assign(githubConnect, { phase: 'starting', host, code: '', message: '', where });
+    paintGithubConnect();
+    const r = await ipcRenderer.invoke('github-web-login-start', host).catch((e: Error) => ({ ok: false, error: e.message }));
+    if (!r?.ok) {
+        Object.assign(githubConnect, { phase: 'error', message: r?.error || '' });
+        paintGithubConnect();
+    }
+}
+
+async function githubSetupContinue(): Promise<void> {
+    const g = githubConnect;
+    if (g.phase === 'done') { await finishGithubSetup(); return; }
+    if (g.phase === 'idle' || g.phase === 'error') await startGithubConnect('setup', g.host);
+}
+
+async function finishGithubSetup(): Promise<void> {
+    if (githubConnect.phase === 'waiting' || githubConnect.phase === 'starting') void ipcRenderer.invoke('github-web-login-cancel');
+    track('github_setup_closed', { result: githubConnect.phase === 'done' ? 'connected' : githubConnect.phase });
+    void ipcRenderer.invoke('github-setup-asked', true);
+    githubConnect.phase = 'idle';
+    aiSetup = null;
+    hideModal('ai-setup-modal');
+    void maybeResumeWslSetup();
+}
+
+// Wherever the connect panel is showing.
+function paintGithubConnect(): void {
+    if (githubConnect.where === 'setup') { if (aiSetup?.step === 'github') renderAiSetup(); return; }
+    if (githubConnect.where === 'import') { renderImportGithub(); return; }
+    renderGithubStatus();
+}
+
+ipcRenderer.on('github-login-event', async (_e: any, ev: { event: string; code?: string; message?: string }) => {
+    const g = githubConnect;
+    if (ev.event === 'code') {
+        Object.assign(g, { phase: 'waiting', code: ev.code || '' });
+    } else if (ev.event === 'done') {
+        const st = await ipcRenderer.invoke('get-github-status', g.host).catch(() => null);
+        Object.assign(g, { phase: 'done', login: st?.login || '' });
+        track('github_connected', { where: g.where });
+        if (g.where === 'settings') { g.phase = 'idle'; showSuccess(tr('sys.github.signedIn')); void loadGithubStatus(); return; }
+        if (g.where === 'import') { g.phase = 'idle'; void loadImportRepos(); return; }
+    } else if (ev.event === 'error') {
+        Object.assign(g, { phase: 'error', message: ev.message || '' });
+    }
+    paintGithubConnect();
+});
 
 function markAiSetupAsked(): void {
     void ipcRenderer.invoke('ai-setup-asked', true);
@@ -5939,15 +7171,9 @@ function renderCreatePickers(): void {
     // One host needs no choosing.
     if (hostGroup) hostGroup.style.display = dashboardHosts.length > 1 ? '' : 'none';
 
-    const profileSel = document.getElementById('create-profile') as HTMLSelectElement | null;
-    if (profileSel) {
-        profileSel.innerHTML = aiProfiles.map((p) =>
-            `<option value="${escapeHtml(p.id)}"${p.id === createProfileId ? ' selected' : ''}>${
-                p.id === defaultAiProfileId
-                    ? tr('panel.createAi.defaultProfileOption', { name: escapeHtml(aiProfileLabel(p)) })
-                    : escapeHtml(aiProfileLabel(p))}</option>`
-        ).join('');
-    }
+    // The AIs as cards with their logos (Shawn, Nov 2026), and a way to add one.
+    const list = document.getElementById('create-profiles');
+    if (list) list.innerHTML = profileCardsHtml(createProfileId, 'setCreateProfile(this.dataset.id)');
 }
 
 async function setCreateHost(hostId: string): Promise<void> {
@@ -5957,6 +7183,11 @@ async function setCreateHost(hostId: string): Promise<void> {
 
 async function setCreateProfile(profileId: string): Promise<void> {
     createProfileId = profileId;
+    document.querySelectorAll<HTMLElement>('#create-profiles .create-profile-card[data-id]').forEach((el) => {
+        const on = el.dataset.id === profileId;
+        el.classList.toggle('selected', on);
+        el.setAttribute('aria-checked', String(on));
+    });
     await checkCreateReady();
 }
 
@@ -5975,7 +7206,7 @@ async function checkCreateReady(): Promise<void> {
                 <div class="create-setup-actions">
                 ${platformCaps?.wslSupported
                     ? `<button class="btn btn-primary btn-small" data-testid="create-setup-wsl"
-                               onclick="closeModal(); showWslSetup()">${tr('wsl.card.setUp')}</button>` : ''}
+                               onclick="closeModal(); showWslSetup('create')">${tr('wsl.card.setUp')}</button>` : ''}
                 <button class="btn btn-secondary btn-small" data-testid="create-open-hosts"
                         onclick="closeModal(); showSettings('hosts')">${tr('dash.newProject.openHostSettings')}</button>
                 </div>`;
@@ -6007,6 +7238,7 @@ function setCreateStage(stage: 'idea' | 'thinking' | 'choose' | 'building'): voi
         if (el) el.style.display = name === stage ? (name === 'building' ? 'flex' : 'block') : 'none';
     }
     document.getElementById('create-ai-modal')?.classList.toggle('building', stage === 'building');
+    setModalBusy('create-ai-modal', stage === 'building');
 
     const classifyBtn = document.getElementById('create-classify-btn') as HTMLButtonElement;
     const confirmBtn = document.getElementById('create-confirm-btn') as HTMLButtonElement;
@@ -6033,6 +7265,7 @@ function setCreateStage(stage: 'idea' | 'thinking' | 'choose' | 'building'): voi
 function createDone(): void {
     const cancelBtn = document.getElementById('create-cancel-btn') as HTMLButtonElement | null;
     if (cancelBtn) cancelBtn.style.display = '';
+    setModalBusy('create-ai-modal', false);
 }
 
 async function handleClassifyIdea(): Promise<void> {
@@ -6320,6 +7553,9 @@ async function handleCreateFromChoice(): Promise<void> {
             const starting = document.getElementById('create-starting');
             if (createOutput) createOutput.style.display = 'none';
             if (starting) starting.style.display = '';
+            // The setup is done: the window may close now, as the session
+            // opening does.
+            setModalBusy('create-ai-modal', false);
             await openBuildTerminal(sanitized, idea, host, profileId);
         } else {
             if (title) title.textContent = tr('panel.createAi.installedTitle', { app: candidate.display, name: sanitized });
@@ -6362,13 +7598,14 @@ interface TerminalSession {
     profileLabel: string;
     /** The agent the profile runs; '' for a host default, read from the host. */
     agent: string;
+    /** The profile it was opened with ('' for none). */
+    profileId?: string;
+    /** The agent said it needs the person (needs-input), until they type in its terminal. */
+    askEvent?: boolean;
     startedAt: string;
     view: HTMLElement;
     /** When the pty last printed: the "working" sign under the App tab. */
     lastOutputAt?: number;
-    /** What the agent says it is doing: its terminal title, and its latest summary. */
-    activityTitle?: string;
-    summary?: { text: string; at: number };
     /** The terminal question the App tab was last turned away from, if any. */
     promptShown?: string;
     promptSwitched?: boolean;
@@ -6397,16 +7634,18 @@ function killTerminal(id: string): void {
 
     ipcRenderer.invoke('pty-kill', id);
     try { session.term.dispose(); } catch (error) { /* already gone */ }
-    session.view.remove();
     terminalSessions.delete(id);
+    // The tab stays, with its app and controls; the dock offers a new session.
+    sq(session, '.dock-live')?.remove();
+    session.view.classList.remove('agent-busy', 'exited');
+    dockOfView(session.view)?.classList.remove('agent-busy', 'exited');
+    const tab = tabFor(session.hostId, session.project);
+    if (tab) renderDockIdle(tab);
 
-    // The project stays selected, so the workspace falls back to that
-    // project's panel rather than jumping to some other session.
     if (activeTerminalId === id) activeTerminalId = '';
     void publishBusSessions();
-    // Redrawn now from what is already known, so the row's session badge goes
-    // the moment the session does; the status reload that follows takes
-    // seconds and would leave it showing a session that no longer exists.
+    // Redrawn now from what is already known, so the session's badge goes the
+    // moment the session does; the status reload that follows takes seconds.
     renderProjects();
     loadProjects();
 }
@@ -6422,79 +7661,57 @@ function closeProjectSession(projectName: string): void {
     if (session) killTerminal(session.id);
 }
 
+// Shows a project's tab, made if it isn't open yet ('' shows Home). Nothing
+// is started: openProject does that, for a click on Home.
 function selectProject(key: string): void {
+    if (key) {
+        const { hostId, name } = splitProjectKey(key);
+        if (!projectTabs.has(key) && !findProject(hostId, name)) key = '';
+        else ensureProjectTab(hostId, name);
+    }
+    activeTabKey = key;
     selectedProjectKey = key;
-    clearAttention(key);
+    if (key) clearAttention(key);
     const { hostId, name } = splitProjectKey(key);
-    const session = sessionForProject(hostId, name);
+    const session = key ? sessionForProject(hostId, name) : undefined;
     activeTerminalId = session ? session.id : '';
-
-    // Highlight in place. A full re-render would work but would also rebuild
-    // every row's buttons for the sake of one class.
-    document.querySelectorAll<HTMLElement>('.project-row').forEach((row) => {
-        row.classList.toggle('selected', row.dataset.key === key);
-    });
+    if (popout) popoutShow(key);
     renderWorkspace();
+    renderTabStrip();
     if (session) setTimeout(() => { fitTerminal(session); session.term.focus(); }, 30);
 }
 
-// What the workspace shows when no terminal is up: the selected project and
-// what can be done with it, or a pointer at the list when nothing is selected.
+// Home or the showing tab, each tab's app following its project's state, and
+// the docks' details and controls.
 function renderWorkspace(): void {
     const workspace = document.getElementById('workspace');
-    if (!workspace) return;
-
-    for (const session of terminalSessions.values()) {
-        session.view.classList.toggle('active', session.id === activeTerminalId);
-        // A project started, stopped or reloaded since: its preview follows.
-        syncSessionPreview(session);
-    }
-
+    const home = document.getElementById('home-view');
+    if (!workspace || !home) return;
+    home.style.display = activeTabKey ? 'none' : '';
+    workspace.style.display = activeTabKey ? '' : 'none';
     const placeholder = document.getElementById('workspace-placeholder');
-    if (!placeholder) return;
-    if (terminalSessions.has(activeTerminalId)) {
-        placeholder.style.display = 'none';
-        return;
+    if (placeholder) placeholder.style.display = 'none';
+
+    for (const tab of projectTabs.values()) {
+        tab.view.classList.toggle('active', tab.key === activeTabKey);
+        // A project started, stopped or reloaded since: its app follows.
+        syncSessionPreview(tab);
+        renderDockHead(tab);
+        if (!sessionForProject(tab.hostId, tab.project)) renderDockIdle(tab);
+        const parsed = findProject(tab.hostId, tab.project);
+        const ideaKey = tab.key;
+        if (parsed && (parsed as any).has_idea && !ideaCache.has(ideaKey)) void loadProjectIdea(tab.hostId, tab.project, ideaKey);
+        const idea = ideaCache.get(ideaKey);
+        const controls = tab.dock.querySelector('.dock-controls');
+        if (idea && controls && !controls.querySelector('.workspace-idea')) {
+            controls.insertAdjacentHTML('beforeend', `
+                <details class="workspace-idea" data-testid="workspace-idea">
+                    <summary>${tr('panel.workspace.idea')}</summary>
+                    <p class="workspace-idea-text" data-no-i18n>${escapeHtml(idea)}</p>
+                </details>`);
+        }
     }
-    placeholder.style.display = '';
-
-    const { hostId, name } = splitProjectKey(selectedProjectKey);
-    const parsed = selectedProjectKey
-        ? projects.find((p) => ((p as any).hostId || 'local') === hostId && p.name === name)
-        : undefined;
-
-    if (!parsed) {
-        placeholder.innerHTML = `
-            <div class="workspace-empty" data-testid="workspace-empty">
-                <img src="../assets/head-96.png" alt="" width="64" height="64">
-                <h2>${tr('panel.workspace.pickProject')}</h2>
-                <p>${tr('panel.workspace.pickProjectHint', { icon: icon('sparkles') })}</p>
-                <button class="btn btn-create" onclick="showCreateWithAI()">${tr('common.createWithAi')}</button>
-            </div>`;
-        return;
-    }
-
-    const project = withMetadata(parsed);
-    const disabled = isDisabled(parsed);
-    const key = selectedProjectKey;
-    const idea = ideaCache.get(key);
-    if (idea === undefined && (parsed as any).has_idea) void loadProjectIdea(hostId, name, key);
-    placeholder.innerHTML = `
-        <div class="workspace-empty" data-testid="workspace-project-${escapeHtml(project.name)}">
-            <div class="workspace-emoji">${projectEmoji(parsed)}</div>
-            <h2>${escapeHtml(project.display_name || project.name)}</h2>
-            ${project.description ? `<p>${escapeHtml(project.description)}</p>` : ''}
-            <div class="project-urls">${projectUrls(parsed)}</div>
-            ${disabled
-                ? `<p class="form-help">${tr('panel.workspace.disabledHint')}</p>`
-                : `<button class="btn btn-create" data-testid="workspace-modify"
-                           onclick="modifyWithAI('${escapeHtml(project.name)}')">${tr('panel.workspace.openAiSession')}</button>`}
-            ${idea ? `
-            <details class="workspace-idea" data-testid="workspace-idea">
-                <summary>${tr('panel.workspace.idea')}</summary>
-                <p class="workspace-idea-text" data-no-i18n>${escapeHtml(idea)}</p>
-            </details>` : ''}
-        </div>`;
+    applyDockPlace();    renderTabStrip();
 }
 
 // Each project's original idea (x-metadata, saved by Create with AI), by
@@ -6507,16 +7724,17 @@ async function loadProjectIdea(hostId: string, name: string, key: string): Promi
     let idea = '';
     try { idea = await ipcRenderer.invoke('project-idea-get', hostId, name) || ''; } catch { /* none */ }
     ideaCache.set(key, idea);
-    if (idea && selectedProjectKey === key && !terminalSessions.has(activeTerminalId)) renderWorkspace();
+    if (idea && projectTabs.has(key)) renderWorkspace();
 }
 
-// Tile terminals resize when a tile expands or the window changes, so the pty
-// has to be told the new size or its output wraps at the old width.
+// The pty has to be told the terminal's size whenever it changes, or its
+// output wraps at the old width.
 function fitTerminal(session: TerminalSession): void {
-    // A hidden view measures as zero and would resize the pty to nothing; so
-    // does the terminal while the App tab is showing. It is fitted again when
-    // its tab comes back (setSessionTab).
-    if (!session.view.classList.contains('active') || sessionTab(session) !== 'terminal') return;
+    // A hidden tab measures as zero and would resize the pty to nothing. It is
+    // fitted again when its tab comes back (selectProject).
+    if (!session.view.classList.contains('active')) return;
+    const viewport = sq(session, '.session-viewport');
+    if (!viewport || viewport.clientWidth === 0 || viewport.clientHeight === 0) return;
     try {
         session.fit.fit();
         ipcRenderer.invoke('pty-resize', session.id, session.term.cols, session.term.rows);
@@ -6525,30 +7743,33 @@ function fitTerminal(session: TerminalSession): void {
     }
 }
 
-// One observer for the whole workspace. It covers the window resizing, the
-// sidebar changing width, and a view becoming visible — every case in which the
-// terminal's column count goes stale.
+// One observer for every terminal's box. It covers the window resizing, the
+// dock being dragged or moved, and a tab becoming visible: every case in which
+// the terminal's column count goes stale.
 let workspaceObserver: ResizeObserver | null = null;
 let fitPending = false;
-function watchWorkspaceSize(): void {
-    const workspace = document.getElementById('workspace');
-    if (!workspace || workspaceObserver) return;
-    workspaceObserver = new ResizeObserver(() => {
-        if (fitPending) return;
-        fitPending = true;
-        requestAnimationFrame(() => {
-            fitPending = false;
-            const active = terminalSessions.get(activeTerminalId);
-            if (active) fitTerminal(active);
+function watchWorkspaceSize(viewport?: Element | null): void {
+    if (!workspaceObserver) {
+        workspaceObserver = new ResizeObserver(() => {
+            if (fitPending) return;
+            fitPending = true;
+            requestAnimationFrame(() => {
+                fitPending = false;
+                const active = terminalSessions.get(activeTerminalId);
+                if (active) fitTerminal(active);
+            });
         });
-    });
-    workspaceObserver.observe(workspace);
+        const workspace = document.getElementById('workspace');
+        if (workspace) workspaceObserver.observe(workspace);
+    }
+    if (viewport) workspaceObserver.observe(viewport);
 }
 
 function sessionStatus(session: TerminalSession): void {
-    const label = session.view.querySelector('.session-status');
+    const label = sq(session, '.session-status');
     if (label) label.textContent = session.status;
     session.view.classList.toggle('exited', session.exited);
+    dockOfView(session.view)?.classList.toggle('exited', session.exited);
 }
 
 // Type text into a session as if pasted, then press Enter.
@@ -6565,12 +7786,13 @@ function typeIntoSession(session: TerminalSession, text: string): void {
     setTimeout(() => ipcRenderer.invoke('pty-input', session.id, '\r'), 80);
 }
 
-// The chrome around a session: a bar that names it and its profile, shows its
-// status, sizes its text, and ends it; the terminal; and the compose box.
+// A session's part of its tab's dock: a bar that names it and its profile,
+// shows its status, sizes its text, and ends it; the terminal; and the
+// compose box.
 function buildSessionView(session: TerminalSession): HTMLElement {
     const project = escapeHtml(session.project);
     const view = document.createElement('div');
-    view.className = 'session-view';
+    view.className = 'dock-live';
     view.dataset.sessionId = session.id;
     view.dataset.testid = `session-${session.project}`;
 
@@ -6594,46 +7816,6 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     bar.querySelector('.font-larger')!.addEventListener('click', () => nudgeTerminalFontSize(1));
     bar.querySelector('.session-close')!.addEventListener('click', () => killTerminal(session.id));
 
-    // The app itself, above the terminal: whatever the agent just changed,
-    // without leaving Zeltro. The page goes in once the project has an address
-    // (syncSessionPreview).
-    const preview = document.createElement('div');
-    preview.className = 'session-preview';
-    preview.innerHTML = `
-        <div class="preview-bar">
-            <button class="icon-btn preview-back" disabled data-testid="preview-back-${project}" onclick="previewBack('${project}')"
-                    title="${tr('panel.preview.back')}" data-i18n-title="panel.preview.back" aria-label="${tr('panel.preview.back')}" data-i18n-aria-label="panel.preview.back">${icon('back')}</button>
-            <button class="icon-btn preview-forward" disabled data-testid="preview-forward-${project}" onclick="previewForward('${project}')"
-                    title="${tr('panel.preview.forward')}" data-i18n-title="panel.preview.forward" aria-label="${tr('panel.preview.forward')}" data-i18n-aria-label="panel.preview.forward">${icon('forward')}</button>
-            <button class="icon-btn preview-reload" data-testid="preview-reload-${project}" onclick="previewReload('${project}')"
-                    title="${tr('panel.preview.reload')}" data-i18n-title="panel.preview.reload" aria-label="${tr('panel.preview.reload')}" data-i18n-aria-label="panel.preview.reload">${icon('reload')}</button>
-            <button class="btn btn-secondary btn-small preview-pick" aria-pressed="false" data-testid="preview-pick-${project}" onclick="previewPick('${project}')"
-                    title="${tr('panel.preview.pickTitle')}" data-i18n-title="panel.preview.pickTitle">${icon('pick')}<span data-i18n="panel.preview.pick">${tr('panel.preview.pick')}</span></button>
-            <input class="preview-address" type="text" spellcheck="false" data-testid="preview-address-${project}"
-                   aria-label="${tr('panel.preview.address')}" data-i18n-aria-label="panel.preview.address">
-            <button class="icon-btn preview-external" data-testid="preview-external-${project}" onclick="previewOpenExternal('${project}')"
-                    title="${tr('panel.preview.openExternal')}" data-i18n-title="panel.preview.openExternal" aria-label="${tr('panel.preview.openExternal')}" data-i18n-aria-label="panel.preview.openExternal">${icon('external')}</button>
-        </div>
-        <div class="preview-body">
-            <div class="preview-message" data-testid="preview-message-${project}"></div>
-        </div>`;
-    const address = preview.querySelector('.preview-address') as HTMLInputElement;
-    address.addEventListener('keydown', (e: KeyboardEvent) => {
-        if (e.key !== 'Enter') return;
-        e.preventDefault();
-        previewGo(session.project, address.value);
-    });
-
-    // App and Terminal, one showing at a time, under the session's bar.
-    const tabs = document.createElement('div');
-    tabs.className = 'session-tabs';
-    tabs.setAttribute('role', 'tablist');
-    tabs.innerHTML = `
-        <button class="session-tab" role="tab" data-tab="preview" data-testid="session-tab-preview-${project}">${icon('globe')}<span data-i18n="panel.session.tabApp">${tr('panel.session.tabApp')}</span><span class="tab-dot"></span></button>
-        <button class="session-tab" role="tab" data-tab="terminal" data-testid="session-tab-terminal-${project}">${icon('terminal')}<span data-i18n="panel.session.tabTerminal">${tr('panel.session.tabTerminal')}</span><span class="tab-dot"></span></button>`;
-    tabs.querySelectorAll<HTMLElement>('.session-tab').forEach((b) =>
-        b.addEventListener('click', () => setSessionTab(session, b.dataset.tab as SessionTab)));
-
     const viewport = document.createElement('div');
     viewport.className = 'session-viewport';
     viewport.appendChild(session.pane);
@@ -6656,24 +7838,28 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     const compose = document.createElement('div');
     compose.className = 'tile-compose';
     compose.innerHTML = `
+        <div class="ask-banner" data-testid="ask-banner-${project}" role="status" aria-live="polite">
+            <span class="ask-banner-icon" aria-hidden="true">⌨</span>
+            <span class="ask-banner-text" data-i18n="panel.session.asking">${tr('panel.session.asking')}</span>
+            <button type="button" class="btn btn-primary btn-small" data-testid="ask-answer-${project}"
+                    onclick="answerInTerminal('${project}')" data-i18n="panel.session.answerInTerminal">${tr('panel.session.answerInTerminal')}</button>
+        </div>
         <div class="compose-bar" data-testid="compose-bar-${project}"
              title="${tr('panel.session.composeBarTitle')}" data-i18n-title="panel.session.composeBarTitle">
             <button class="compose-toggle" data-testid="compose-toggle-${project}"
                     aria-label="${tr('panel.session.hideMessageBox')}" title="${tr('panel.session.hideMessageBox')}">
                 <span class="compose-chevron">▾</span> <span data-i18n="panel.session.messageAgent">${tr('panel.session.messageAgent')}</span></button>
-            <span class="agent-working" data-testid="agent-working-${project}" role="status">
-                <span class="agent-working-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span data-i18n="panel.session.working">${tr('panel.session.working')}</span></span>
+
             <span class="compose-grip" aria-hidden="true"></span>
         </div>
         <div class="compose-body">
+        <div class="compose-input-wrap">
         <textarea class="tile-compose-input" rows="3"
                   data-testid="compose-input-${project}"
                   placeholder="${tr('panel.session.composePlaceholder')}" data-i18n-placeholder="panel.session.composePlaceholder"></textarea>
-        <div class="agent-summary" data-testid="agent-summary-${project}" aria-live="polite">
-            <div class="agent-summary-title"></div>
-            <div class="agent-summary-text"></div>
-            <div class="agent-summary-empty" data-i18n="panel.session.summaryEmpty">${tr('panel.session.summaryEmpty')}</div>
+        <button type="button" class="compose-clear" data-testid="compose-clear-${project}"
+                title="${tr('panel.session.clearMessage')}" data-i18n-title="panel.session.clearMessage"
+                aria-label="${tr('panel.session.clearMessage')}" data-i18n-aria-label="panel.session.clearMessage">${icon('close')}</button>
         </div>
         <div class="tile-compose-actions">
             <button class="btn btn-secondary btn-small"
@@ -6703,6 +7889,14 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     // agent that then acts on it. Sending is the rarer, more consequential
     // action here, so it takes the deliberate chord.
     const input = compose.querySelector('.tile-compose-input') as HTMLTextAreaElement;
+    // Clear: one click empties the box (Shawn, Nov 2026). Shown only with
+    // something in it; sending, a pick or dictation changes the value too.
+    const clear = compose.querySelector('.compose-clear') as HTMLButtonElement;
+    const syncClear = () => clear.classList.toggle('shown', input.value.length > 0);
+    input.addEventListener('input', syncClear);
+    new MutationObserver(syncClear).observe(input, { attributes: true });
+    setInterval(syncClear, 700);
+    clear.addEventListener('click', () => { input.value = ''; syncClear(); input.focus(); });
     input.addEventListener('keydown', (e: KeyboardEvent) => {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
             e.preventDefault();
@@ -6711,18 +7905,8 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     });
 
     view.appendChild(bar);
-    view.appendChild(tabs);
-    view.appendChild(preview);
     view.appendChild(viewport);
     view.appendChild(compose);
-    // Built on the terminal so xterm can measure itself; openAgentTerminal
-    // turns to the app once the agent has started at that size.
-    const first: SessionTab = 'terminal';
-    view.dataset.tab = first;
-    tabs.querySelectorAll<HTMLElement>('.session-tab').forEach((b) => {
-        b.classList.toggle('active', b.dataset.tab === first);
-        b.setAttribute('aria-selected', String(b.dataset.tab === first));
-    });
     // Tagged above, so a language change relabels the parts that stay put.
     applyI18n(view);
     // A new view has to agree with the current dictation setting, not the markup.
@@ -6825,27 +8009,40 @@ function renderGithubStatus(): void {
     }
 
     if (!st.loggedIn) {
-        // A token rather than the browser flow: `gh auth login --web` wants a
-        // terminal to print a code in and a browser on the machine running it,
-        // and over SSH there is neither.
+        // One click, as in the first run (github-web-login-start); a token
+        // stays as the fallback, for an account where that's preferred.
+        const g = githubConnect;
+        const live = g.where === 'settings' && g.host === githubHost && g.phase !== 'idle';
         el.innerHTML = `
             <p class="ssh-status bad" data-testid="github-signed-out">${tr('flow.github.notSignedIn')}</p>
-            <div class="form-group">
-                <label for="github-token">${tr('flow.github.tokenLabel')}</label>
-                <input type="password" id="github-token" data-testid="github-token"
-                       placeholder="ghp_…">
-                <span class="form-help">
-                    ${tr('flow.github.tokenHelp_html')}
-                </span>
-            </div>
+            ${live ? githubConnectHtml() : ''}
             <div class="github-actions">
-                <button class="btn btn-primary btn-small" data-testid="github-signin"
-                        onclick="githubSignIn()">${tr('flow.github.signIn')}</button>
-                <button class="btn btn-secondary btn-small"
-                        onclick="openUrl('https://github.com/settings/tokens/new?scopes=repo&description=Zeltro')">
-                    ${tr('flow.github.createToken')}</button>
+                <button class="btn btn-primary btn-small" data-testid="github-connect"
+                        ${live && (g.phase === 'starting' || g.phase === 'waiting') ? 'disabled' : ''}
+                        onclick="startGithubConnect('settings', githubHost)">${tr(live && g.phase === 'error'
+                            ? 'aiSetup.github.retry' : live && g.phase !== 'error' ? 'aiSetup.github.waiting' : 'aiSetup.github.connect')}</button>
+                ${live && g.phase === 'waiting' ? `<button class="btn btn-secondary btn-small"
+                        onclick="cancelGithubConnect()">${tr('common.cancel')}</button>` : ''}
             </div>
-            <p class="settings-note">${tr('flow.github.tokenNote_html')}</p>`;
+            <details class="github-token-fallback">
+                <summary>${tr('flow.github.useToken')}</summary>
+                <div class="form-group">
+                    <label for="github-token">${tr('flow.github.tokenLabel')}</label>
+                    <input type="password" id="github-token" data-testid="github-token"
+                           placeholder="ghp_…">
+                    <span class="form-help">
+                        ${tr('flow.github.tokenHelp_html')}
+                    </span>
+                </div>
+                <div class="github-actions">
+                    <button class="btn btn-secondary btn-small" data-testid="github-signin"
+                            onclick="githubSignIn()">${tr('flow.github.signIn')}</button>
+                    <button class="btn btn-secondary btn-small"
+                            onclick="openUrl('https://github.com/settings/tokens/new?scopes=repo,workflow&description=Zeltro')">
+                        ${tr('flow.github.createToken')}</button>
+                </div>
+                <p class="settings-note">${tr('flow.github.tokenNote_html')}</p>
+            </details>`;
         return;
     }
 
@@ -6876,6 +8073,12 @@ async function githubSignIn(): Promise<void> {
     if (field) field.value = '';
     if (result.ok) showSuccess(result.detail); else showError(result.detail);
     await loadGithubStatus();
+}
+
+function cancelGithubConnect(): void {
+    void ipcRenderer.invoke('github-web-login-cancel');
+    githubConnect.phase = 'idle';
+    renderGithubStatus();
 }
 
 async function githubSignOut(): Promise<void> {
@@ -7167,7 +8370,7 @@ function renderDictationStatus(): void {
 // feature existed. A disabled control is discoverable; an absent one is not.
 function refreshMicButtons(): void {
     const ready = dictationEnabled() && Boolean(whisperPipeline);
-    document.querySelectorAll('.mic-button').forEach((b) => {
+    inAllWindows('.mic-button').forEach((b) => {
         const button = b as HTMLButtonElement;
         button.style.display = '';
         button.disabled = !ready;
@@ -7571,38 +8774,34 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
         project, hostId,
         profileLabel: profile ? profile.name : '',
         agent: profile ? profile.agent : '',
+        profileId: options.profileId || '',
         startedAt: new Date().toISOString(),
         view: document.createElement('div')
     };
-    session.view = buildSessionView(session);
-    renderAgentSummary(session);
+    // In the project's tab: its view is the session's view, and the session's
+    // bar, terminal and message box go in the tab's dock.
+    const tab = ensureProjectTab(hostId, project);
+    session.view = tab.view;
+    const live = buildSessionView(session);
+    const slot = tab.dock.querySelector('.dock-session') as HTMLElement;
+    slot.innerHTML = '';
+    slot.appendChild(live);
     terminalSessions.set(id, session);
-    workspace.appendChild(session.view);
 
-    // The view has to be visible before xterm measures it, or the first fit
+    // The tab has to be showing before xterm measures it, or the first fit
     // reports zero rows and the pty starts sized for nothing.
-    selectedProjectKey = projectKey(hostId, project);
-    activeTerminalId = id;
-    renderWorkspace();
+    selectProject(tab.key);
     term.open(pane);
     // xterm labels its hidden input for screen readers itself, in English.
     term.textarea?.setAttribute('data-i18n-aria-label', 'panel.session.terminalInput');
     term.textarea?.setAttribute('aria-label', tr('panel.session.terminalInput'));
     term.onData((data: string) => {
+        // Answered (or being answered) in the terminal: the banner goes.
+        if (session.askEvent) { session.askEvent = false; checkTerminalQuestion(session); }
         if (data.includes('\r')) noteTurnStarted(id);
         ipcRenderer.invoke('pty-input', id, data);
     });
-    // Agents name what they are on in the terminal's title (Claude Code keeps
-    // it to a few words). Shown in the summary panel, without the spinner.
-    term.onTitleChange((title: string) => {
-        const clean = String(title || '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
-        // Only a title that says what the agent is on. Where it is ("shawn:
-        // ~/zeltro-projects/app", a path) or which program ("Claude Code") says
-        // nothing the panel needs.
-        session.activityTitle = /^[^\s:]+:\s*[~/]|^[~/]|^(claude( code)?|codex|gemini|qwen|aider|opencode)$/i.test(clean) ? '' : clean;
-        renderAgentSummary(session);
-    });
-    watchWorkspaceSize();
+    watchWorkspaceSize(live.querySelector('.session-viewport'));
     renderProjects();
     fitTerminal(session);
     term.focus();
@@ -7612,7 +8811,7 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
 
     const started = await ipcRenderer.invoke('pty-start-on', hostId,
         id, options.cwd, options.command, options.args, options.profileId || '',
-        term.cols, term.rows);
+        term.cols, term.rows, projectUnattended(hostId, project));
     if (started.ok) {
         const profile = aiProfiles.find((p) => p.id === options.profileId);
         track('ai_session_opened', {
@@ -7673,12 +8872,31 @@ let aiProfiles: AiProfile[] = [];
 let defaultAiProfileId = '';
 /** "host:project" -> profile id, for projects not on the default. */
 let projectProfiles: Record<string, string> = {};
+/** "host:project" -> false for a project whose AI asks before each step. */
+let projectUnattendedOff: Record<string, boolean> = {};
 
 async function loadAiProfiles(): Promise<void> {
     const store = await ipcRenderer.invoke('get-ai-profiles');
     aiProfiles = store?.profiles || [];
     defaultAiProfileId = aiProfiles.some((p) => p.id === store?.defaultId) ? store.defaultId : (aiProfiles[0]?.id || '');
     projectProfiles = store?.projects || {};
+    projectUnattendedOff = store?.unattended || {};
+}
+
+/** Whether a project's AI works without asking before each step (on unless turned off). */
+function projectUnattended(hostId: string, project: string): boolean {
+    return projectUnattendedOff[`${hostId}:${project}`] !== false;
+}
+
+async function setProjectUnattended(key: string, on: boolean): Promise<void> {
+    const { hostId, name } = splitProjectKey(key);
+    await ipcRenderer.invoke('set-project-unattended', hostId, name, on);
+    if (on) delete projectUnattendedOff[key]; else projectUnattendedOff[key] = false;
+    track('project_unattended', { result: on ? 'on' : 'off' });
+    const live = sessionForProject(hostId, name);
+    if (live && !live.exited) showNotification(tr('panel.dock.unattendedNext'), 'info', 5000);
+    const tab = projectTabs.get(key);
+    if (tab) renderDockHead(tab);
 }
 
 /** The profile a project's AI runs as: its own, else the default, else '' (no AI). */
@@ -7689,15 +8907,89 @@ function projectProfileId(hostId: string, project: string): string {
 
 // The "AI profile" dropdown in the project forms: every profile, the given one
 // (or the default) selected. Hidden when there are none: no AI, no question.
+// Every way of adding a project asks which AI works on it (Shawn, Nov 2026),
+// as the same cards with logos as Create with AI. The select stays, hidden,
+// as what the forms read (selectedProfile). With no AI yet, the one card sets
+// one up; the project can still be made without.
+const PROFILE_CARD_SELECTS = new Set(['project-ai-profile', 'folder-ai-profile', 'add-folder-ai-profile', 'import-ai-profile', 'install-ai-profile']);
+
 async function fillProfileSelect(selectId: string, selected = ''): Promise<void> {
     await loadAiProfiles();
     const sel = document.getElementById(selectId) as HTMLSelectElement | null;
     if (!sel) return;
     const group = sel.closest('.project-ai-profile') as HTMLElement | null;
-    if (group) group.style.display = aiProfiles.length ? '' : 'none';
+    const cards = PROFILE_CARD_SELECTS.has(selectId);
+    if (group) group.style.display = aiProfiles.length || cards ? '' : 'none';
     const pick = selected || defaultAiProfileId;
     sel.innerHTML = aiProfiles.map((p) => `<option value="${escapeHtml(p.id)}"${p.id === pick ? ' selected' : ''}>${
         p.id === defaultAiProfileId ? tr('panel.createAi.defaultProfileOption', { name: escapeHtml(p.name) }) : escapeHtml(p.name)}</option>`).join('');
+    if (!cards) return;
+    sel.style.display = 'none';
+    let list = group?.querySelector('.create-profile-list') as HTMLElement | null;
+    if (!list && group) {
+        list = document.createElement('div');
+        list.className = 'create-profile-list';
+        list.setAttribute('role', 'radiogroup');
+        list.dataset.testid = `${selectId}-cards`;
+        group.appendChild(list);
+    }
+    if (list) list.innerHTML = profileCardsHtml(pick, `pickProfileCard('${selectId}', this.dataset.id)`, selectId);
+}
+
+// The AIs as cards with their logos, the picked one selected, and a card to
+// add one. `onPick` runs with `this` the card.
+function profileCardsHtml(picked: string, onPick: string, testPrefix = 'create-profile'): string {
+    return aiProfiles.map((p) => {
+        const id = escapeHtml(p.id);
+        const on = p.id === picked;
+        return `
+        <button type="button" role="radio" aria-checked="${on}" class="create-profile-card${on ? ' selected' : ''}"
+                data-id="${id}" data-testid="${testPrefix}-${id}" onclick="${onPick}">
+            ${aiLogo(p.agent)}
+            <span class="create-profile-text">
+                <span class="create-profile-name">${escapeHtml(aiProfileLabel(p))}${p.id === defaultAiProfileId
+                    ? ` <span class="rec-badge">${tr('common.default')}</span>` : ''}</span>
+                <span class="create-profile-detail">${escapeHtml(aiProfileDetail(p))}</span>
+            </span>
+        </button>`;
+    }).join('') + `
+        <button type="button" class="create-profile-card create-profile-add" data-testid="${testPrefix}-add"
+                onclick="addAiFromPicker()">
+            <span class="ai-logo ai-logo-emoji">＋</span>
+            <span class="create-profile-text">
+                <span class="create-profile-name">${tr(aiProfiles.length ? 'panel.createAi.addAi' : 'panel.dock.setUpAi')}</span>
+            </span>
+        </button>`;
+}
+
+function pickProfileCard(selectId: string, id: string): void {
+    const sel = document.getElementById(selectId) as HTMLSelectElement | null;
+    if (sel) sel.value = id;
+    const group = sel?.closest('.project-ai-profile');
+    group?.querySelectorAll<HTMLElement>('.create-profile-card[data-id]').forEach((el) => {
+        const on = el.dataset.id === id;
+        el.classList.toggle('selected', on);
+        el.setAttribute('aria-checked', String(on));
+    });
+}
+
+// Adding an AI from a picker: the AI setup screens over the window, and the
+// picker refilled when they close, the new AI picked.
+async function addAiFromPicker(): Promise<void> {
+    const before = new Set(aiProfiles.map((p) => p.id));
+    await openAiSetup(false);
+    while (document.getElementById('ai-setup-modal')?.classList.contains('show')) await new Promise((r) => setTimeout(r, 300));
+    await loadAiProfiles();
+    const added = aiProfiles.find((p) => !before.has(p.id))?.id || '';
+    for (const id of PROFILE_CARD_SELECTS) {
+        const sel = document.getElementById(id) as HTMLSelectElement | null;
+        if (sel && sel.closest('.modal.show')) await fillProfileSelect(id, added || sel.value);
+    }
+    if (document.getElementById('create-ai-modal')?.classList.contains('show')) {
+        if (added) createProfileId = added;
+        renderCreatePickers();
+        await checkCreateReady();
+    }
 }
 
 function selectedProfile(selectId: string): string {
@@ -7924,7 +9216,6 @@ async function runAgentInstall(hostId: string, agent: string): Promise<void> {
         || (await ipcRenderer.invoke('agent-status', hostId, agent).catch(() => ({})))?.installed === true;
     if (agentReady?.mode !== 'install') return;
     if (installed) {
-        await extendAutonomyTo(hostId, agent);
         showSuccess(tr('flow.agentReady.installed', { agent: agentName(agent), host: hostLabelOf(hostId) }));
         finishAgentReady(true);
         return;
@@ -8117,6 +9408,7 @@ function renderProfileChooser(): void {
             <input type="radio" name="profile-choice" value="${escapeHtml(p.id)}"
                    ${p.id === chosenProfileId ? 'checked' : ''}
                    onchange="chooseProfile('${escapeHtml(p.id)}')">
+            ${aiLogo(p.agent, true)}
             <span class="profile-choice-main">
                 <span class="profile-choice-name">
                     <strong>${escapeHtml(aiProfileLabel(p))}</strong>
@@ -8242,8 +9534,11 @@ ipcRenderer.on('pty-data', (_event: any, payload: { sessionId: string; data: str
     if (session) {
         session.term.write(payload.data);
         session.lastOutputAt = Date.now();
-        flagSessionTab(session, 'terminal');
         checkTerminalQuestion(session);
+        // The proxy's own words when Zeltro's key has run out (or its token
+        // is gone): the agent prints them.
+        if (session.profileId && /starter credit is used up|starter token is not valid/i.test(payload.data)
+            && isStarterProfileId(session.profileId)) void starterGone();
     }
     noteOutput(payload.sessionId);
 });
@@ -8582,6 +9877,7 @@ async function handleInstallApp(): Promise<void> {
     const target = projectName || app.slug;
 
     installInProgress = true;
+    setModalBusy('install-app-modal', true);
     installStreamActive = true;
     createStreamActive = false;
     streamSkip['install-output'] = 0;
@@ -8605,6 +9901,7 @@ async function handleInstallApp(): Promise<void> {
         const result = await ipcRenderer.invoke('execute-command-stream', 'zeltro', args);
 
         installInProgress = false;
+        setModalBusy('install-app-modal', false);
         stopInstallClock();
         // The result carries the complete captured output, so use it to close
         // any gap the stream left. Belt and braces with the flag change above:
@@ -8650,6 +9947,7 @@ async function handleInstallApp(): Promise<void> {
         loadServices();
     } catch (error) {
         installInProgress = false;
+        setModalBusy('install-app-modal', false);
         stopInstallClock();
         showError(tr('flow.install.error', { error: (error as Error).message }));
     }
@@ -8738,96 +10036,206 @@ function unseenStreamText(id: string, payload: { type: string; data: string }): 
     return payload.data.slice(n);
 }
 
+// --- Importing a project from GitHub (or any Git link) -------------------------
+//
+// One of Add Project's options (Shawn, Nov 2026), replacing "Clone a
+// repository": the repositories of the GitHub account signed in on the host,
+// newest first, to pick from; or any Git link pasted in. Runs `zeltro clone`
+// on that host. Not signed in, the window connects GitHub right there.
+interface GithubRepo { fullName: string; name: string; owner: string; private: boolean; description: string; url: string; updated: string; }
+let importRepos: GithubRepo[] | null = null;
+let importReposError = '';
+let importQuery = '';
+let importPicked = '';
+
+/** Add Project, straight to importing. */
 function cloneProject(): void {
-    showModal('clone-project-modal');
-    void fillProfileSelect('clone-ai-profile');
+    pendingKind = 'import';
+    void createNewProject();
 }
 
-async function submitCloneProject(): Promise<void> {
-    const form = document.getElementById('clone-project-form') as HTMLFormElement;
-    const formData = new FormData(form);
-    
-    const repoUrl = formData.get('repoUrl') as string;
-    const projectName = formData.get('projectName') as string;
-    
-    // Clear previous errors
+function showImportForm(): void {
     clearFieldErrors();
-    
-    // Validate URL
-    if (!repoUrl || !repoUrl.trim()) {
-        showFieldError('clone-repo-url', tr('flow.clone.urlRequired'));
+    const choice = document.getElementById('new-project-choice');
+    if (choice) choice.style.display = 'none';
+    for (const id of ['new-folder-form', 'add-folder-form']) {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+    }
+    const form = document.getElementById('import-form');
+    if (form) form.style.display = '';
+    for (const id of ['import-url', 'import-name']) {
+        const el = document.getElementById(id) as HTMLInputElement | null;
+        if (el) el.value = '';
+    }
+    const mode = document.getElementById('import-mode') as HTMLSelectElement | null;
+    if (mode) mode.value = 'work-directly';
+    importPicked = '';
+    importQuery = '';
+    importRepos = null;
+    importReposError = '';
+    track('import_shown', {});
+    void loadImportRepos();
+}
+
+async function loadImportRepos(): Promise<void> {
+    renderImportGithub();
+    const st = await ipcRenderer.invoke('get-github-status', newProjectHost).catch(() => null);
+    githubStatus = st;
+    if (!st?.loggedIn) { renderImportGithub(); return; }
+    const r = await ipcRenderer.invoke('github-repos', newProjectHost).catch((e: Error) => ({ ok: false, error: e.message }));
+    importRepos = r?.ok ? r.repos : [];
+    importReposError = r?.ok ? '' : String(r?.error || '');
+    renderImportGithub();
+}
+
+function renderImportGithub(): void {
+    const el = document.getElementById('import-github');
+    if (!el) return;
+    const st = githubStatus;
+    const g = githubConnect;
+    if (!st) {
+        el.innerHTML = `<p class="ssh-status testing">${tr('page.import.loading')}</p>`;
         return;
     }
-    
-    try {
-        new URL(repoUrl); // This will throw if invalid URL
-    } catch {
-        showFieldError('clone-repo-url', tr('flow.clone.invalidUrl'));
+    if (!st.loggedIn) {
+        const live = g.where === 'import' && g.phase !== 'idle';
+        el.innerHTML = `
+            <div class="import-connect" data-testid="import-connect">
+                <p>${escapeHtml(tr('page.import.connect'))}</p>
+                ${live ? githubConnectHtml() : ''}
+                <button type="button" class="btn btn-primary btn-small" data-testid="import-connect-github"
+                        ${live && (g.phase === 'starting' || g.phase === 'waiting') ? 'disabled' : ''}
+                        onclick="startGithubConnect('import', newProjectHost)">${tr(live && g.phase === 'error'
+                            ? 'aiSetup.github.retry' : live ? 'aiSetup.github.waiting' : 'aiSetup.github.connect')}</button>
+            </div>`;
         return;
     }
-    
-    // Validate project name if provided
-    if (projectName && projectName.trim()) {
-        if (!/^[a-zA-Z0-9_\s-]+$/.test(projectName.trim())) {
-            showFieldError('clone-project-name', tr('flow.validation.nameInvalidChars'));
-            return;
-        }
-        if (projectName.trim().length > 50) {
-            showFieldError('clone-project-name', tr('flow.validation.nameTooLong'));
-            return;
-        }
+    if (importRepos === null) {
+        el.innerHTML = `<p class="ssh-status testing">${tr('page.import.loading')}</p>`;
+        return;
     }
-    
+    const q = importQuery.toLowerCase();
+    const shown = importRepos.filter((r) => !q || r.fullName.toLowerCase().includes(q) || r.description.toLowerCase().includes(q));
+    el.innerHTML = `
+        <div class="import-repos-head">
+            <label for="import-search">${tr('page.import.yourRepos', { login: escapeHtml(st.login || '') })}</label>
+            <input type="search" id="import-search" data-testid="import-search" autocomplete="off" spellcheck="false"
+                   placeholder="${escapeHtml(tr('page.import.search'))}" value="${escapeHtml(importQuery)}"
+                   oninput="setImportQuery(this.value)">
+        </div>
+        <div class="import-repos" role="listbox" data-testid="import-repos">
+            ${importReposError ? `<p class="ssh-status bad">${escapeHtml(tr('page.import.failedList', { error: importReposError }))}</p>`
+            : shown.length === 0 ? `<p class="app-list-empty">${tr('page.import.none')}</p>`
+            : shown.map((r) => `
+            <button type="button" role="option" class="import-repo${r.url === importPicked ? ' selected' : ''}" aria-selected="${r.url === importPicked}"
+                    data-url="${escapeHtml(r.url)}" data-testid="import-repo-${escapeHtml(r.fullName)}"
+                    onclick="pickImportRepo(this.dataset.url)" ondblclick="pickImportRepo(this.dataset.url); submitImport()">
+                <span class="import-repo-name">${r.owner !== st.login ? `<span class="import-repo-owner">${escapeHtml(r.owner)} /</span> ` : ''}${escapeHtml(r.name)}
+                    ${r.private ? `<span class="import-repo-private">${tr('page.import.private')}</span>` : ''}</span>
+                ${r.description ? `<span class="import-repo-desc">${escapeHtml(r.description)}</span>` : ''}
+                <span class="import-repo-when">${escapeHtml(tr('page.import.updated', { date: formatRepoDate(r.updated) }))}</span>
+            </button>`).join('')}
+        </div>`;
+    if (document.activeElement?.id !== 'import-url') {
+        const search = document.getElementById('import-search') as HTMLInputElement | null;
+        if (search && importQuery) { search.focus(); search.setSelectionRange(importQuery.length, importQuery.length); }
+    }
+}
+
+function formatRepoDate(iso: string): string {
+    const d = new Date(iso);
+    return isNaN(d.getTime()) ? '' : d.toLocaleDateString(i18n.intlLocale(), { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+function setImportQuery(q: string): void {
+    importQuery = q;
+    renderImportGithub();
+}
+
+function pickImportRepo(url: string): void {
+    importPicked = url;
+    const field = document.getElementById('import-url') as HTMLInputElement | null;
+    if (field) field.value = url;
+    document.querySelectorAll<HTMLElement>('.import-repo').forEach((el) => {
+        const on = el.dataset.url === url;
+        el.classList.toggle('selected', on);
+        el.setAttribute('aria-selected', String(on));
+    });
+}
+
+// A link typed by hand unpicks whatever was picked in the list.
+function importUrlTyped(): void {
+    const v = (document.getElementById('import-url') as HTMLInputElement | null)?.value.trim() || '';
+    if (v === importPicked) return;
+    importPicked = '';
+    document.querySelectorAll<HTMLElement>('.import-repo.selected').forEach((el) => { el.classList.remove('selected'); el.setAttribute('aria-selected', 'false'); });
+}
+
+async function submitImport(): Promise<void> {
+    clearFieldErrors();
+    const url = (document.getElementById('import-url') as HTMLInputElement | null)?.value.trim() || '';
+    const name = (document.getElementById('import-name') as HTMLInputElement | null)?.value.trim() || '';
+    const mode = (document.getElementById('import-mode') as HTMLSelectElement | null)?.value || 'work-directly';
+    if (!url) { showFieldError('import-url', tr('page.import.pickOne')); return; }
+    // https, ssh (git@host:owner/repo) or a bare github.com/owner/repo.
+    const repo = /^[\w.-]+\/[\w.-]+$/.test(url) ? `https://github.com/${url}`
+        : /^github\.com\//i.test(url) ? `https://${url}` : url;
+    if (!/^(https?:\/\/|git@|ssh:\/\/)/i.test(repo)) { showFieldError('import-url', tr('flow.clone.invalidUrl')); return; }
+    if (name && !/^[a-zA-Z0-9_\s-]+$/.test(name)) { showFieldError('import-name', tr('flow.validation.nameInvalidChars')); return; }
+    const host = newProjectHost;
+    const profileId = selectedProfile('import-ai-profile');
+    const args = [mode, repo];
+    if (name) args.push(name);
+    args.push('--json-output');
+
+    closeModal();
+    showLoadingOverlay(tr('flow.clone.overlayTitle'), tr('flow.clone.overlayMessage', { repo }));
+    let result: any;
     try {
-        closeModal();
-        showLoadingOverlay(tr('flow.clone.overlayTitle'), tr('flow.clone.overlayMessage', { repo: repoUrl }));
-        
-        // Signature is `zeltro clone <mode> <repo> [name]` — the mode positional
-        // is required and the command hard-errors without it.
-        const cloneMode = (document.getElementById('clone-mode') as HTMLSelectElement)?.value || 'work-directly';
-
-        const args = [cloneMode, repoUrl];
-        if (projectName && projectName.trim()) {
-            args.push(projectName.trim());
-        }
-        args.push('--json-output');
-
-        const result = await ipcRenderer.invoke('execute-zeltro', 'clone', args);
-        
-        hideLoadingOverlay();
-        
-        if (result.code === 0) {
-            const finalProjectName = projectName?.trim() || repoUrl.split('/').pop()?.replace('.git', '') || 'cloned-project';
-            await projectCreatedWith('local', finalProjectName, selectedProfile('clone-ai-profile'));
-            showSuccess(tr('flow.clone.success', { project: finalProjectName }));
-            // Clear form
-            form.reset();
-            // Refresh project list
-            setTimeout(() => {
-                loadProjects();
-            }, 1000);
-        } else {
-            showError(tr('flow.clone.failed', { error: result.stderr || result.stdout }));
-        }
+        result = await ipcRenderer.invoke('execute-zeltro-on', host, 'clone', args);
     } catch (error) {
         hideLoadingOverlay();
         showError(tr('flow.clone.error', { error: (error as Error).message }));
+        return;
     }
+    hideLoadingOverlay();
+    const out = parseJsonOut(result);
+    if (result.code !== 0 || out?.status === 'error') {
+        track('project_imported', { result: 'failed', from_list: !!importPicked });
+        showError(tr('flow.clone.failed', { error: out?.message || out?.error || result.stderr || result.stdout }));
+        return;
+    }
+    const project = String(out?.project_name || name || repo.replace(/\.git$/, '').split(/[/:]/).pop() || '');
+    track('project_imported', { result: 'ok', from_list: !!importPicked, mode });
+    await projectCreatedWith(host, project, profileId);
+    showSuccess(tr('flow.clone.success', { project }));
+    await loadProjects();
+    if (findProject(host, project)) void openProject(projectKey(host, project));
 }
 
 // Closes the TOP modal only. Closing all of them meant the stats window's own
 // Close button also shut the Settings window it was opened from.
 function closeModal(): void {
-    const open = [...document.querySelectorAll<HTMLElement>('.modal.show')].filter((m) => m.id !== 'terms-modal');
+    const open = [...document.querySelectorAll<HTMLElement>('.modal.show')].filter((m) => m.id !== 'terms-modal'
+        // Setup work in progress can't be closed (setModalBusy).
+        && !modalLocked(m));
     if (open.length === 0) return;
     const z = (el: HTMLElement) => Number(el.style.zIndex) || 1000;
     open.reduce((top, el) => (z(el) >= z(top) ? el : top)).classList.remove('show');
     agentReadyClosed();
+    wslSetupClosed();
+    aiSetupClosed();
 }
 
 function closeAllModals(): void {
-    document.querySelectorAll('.modal.show').forEach((m) => { if (m.id !== 'terms-modal') m.classList.remove('show'); });
+    document.querySelectorAll('.modal.show').forEach((m) => {
+        if (m.id === 'terms-modal' || modalLocked(m)) return;
+        m.classList.remove('show');
+    });
     agentReadyClosed();
+    wslSetupClosed();
+    aiSetupClosed();
 }
 
 // Closed some other way than its own buttons (Escape, a click outside): the
@@ -9396,7 +10804,10 @@ async function renameProject(oldName: string, newName: string, github: boolean):
     // Everything here that is keyed on the old name follows it.
     const oldKey = projectKey(hostId, oldName);
     const newKey = projectKey(hostId, renamed);
-    if (selectedProjectKey === oldKey) selectedProjectKey = newKey;
+    // Its tab is made again under the new name: the name is in its buttons.
+    const hadTab = projectTabs.has(oldKey);
+    const wasShowing = activeTabKey === oldKey;
+    if (hadTab) closeProjectTab(oldKey);
     const idea = ideaCache.get(oldKey);
     if (idea !== undefined) { ideaCache.delete(oldKey); ideaCache.set(newKey, idea); }
     tileNotices.delete(oldName);
@@ -9404,6 +10815,7 @@ async function renameProject(oldName: string, newName: string, github: boolean):
     clearAttention(oldKey);
     const listed = projects.find((p) => p.name === oldName && ((p as any).hostId || 'local') === hostId);
     if (listed) listed.name = renamed;
+    if (hadTab) { ensureProjectTab(hostId, renamed); if (wasShowing) selectProject(newKey); else renderTabStrip(); }
 
     track('project_renamed', { method: out.kind === 'folder' ? 'folder' : 'docker' });
     if (out.start_error) showError(tr('flow.rename.notRestarted', { name: renamed }));
@@ -9554,7 +10966,6 @@ async function submitEditProject(): Promise<void> {
 (window as any).chooseProfile = chooseProfile;
 (window as any).confirmProfileChoice = confirmProfileChoice;
 (window as any).cancelAgentReady = cancelAgentReady;
-(window as any).setHostAutonomy = setHostAutonomy;
 (window as any).retryAgentReady = retryAgentReady;
 (window as any).submitAgentSignInCode = submitAgentSignInCode;
 (window as any).openAgentSignInPage = openAgentSignInPage;
@@ -9610,6 +11021,20 @@ async function submitEditProject(): Promise<void> {
 (window as any).openProjectFolder = openProjectFolder;
 (window as any).__sshProfiles = () => sshProfiles;
 (window as any).applyEndpoint = applyEndpoint;
+(window as any).signInOpenRouter = signInOpenRouter;
+(window as any).openAiSetup = openAiSetup;
+(window as any).aiSetupBack = aiSetupBack;
+(window as any).aiSetupGo = aiSetupGo;
+(window as any).closeAiSetup = closeAiSetup;
+(window as any).pickAiSetupAgent = pickAiSetupAgent;
+(window as any).setAiSetupProvider = setAiSetupProvider;
+(window as any).aiSetupOpenRouterSignIn = aiSetupOpenRouterSignIn;
+(window as any).saveAiSetupKey = saveAiSetupKey;
+(window as any).chooseAiSubscription = chooseAiSubscription;
+(window as any).chooseAiStarter = chooseAiStarter;
+(window as any).finishAiSetup = finishAiSetup;
+(window as any).selectAiSetupChoice = selectAiSetupChoice;
+(window as any).aiSetupContinue = aiSetupContinue;
 (window as any).revealApiBase = revealApiBase;
 (window as any).saveAiSettings = saveAiSettings;
 (window as any).showCreateWithAI = showCreateWithAI;
@@ -9715,6 +11140,8 @@ async function submitEditProject(): Promise<void> {
 (window as any).stopAutoRefresh = stopAutoRefresh;
 (window as any).showCreateProject = showCreateProject;
 (window as any).restartIntoFirmware = restartIntoFirmware;
+(window as any).closeWslSetup = closeWslSetup;
+(window as any).wslRemoteInstead = wslRemoteInstead;
 (window as any).onFrameworkChange = onFrameworkChange;
 (window as any).onRuntimeChange = onRuntimeChange;
 (window as any).sendCompose = sendCompose;
@@ -9829,8 +11256,22 @@ function renderUpdateBanner(): void {
                     onclick="dismissUpdateBanner()">${tr('flow.updates.later')}</button>`;
         return;
     }
-    // While it downloads there is nothing to do about it yet.
-    const behind = updateStatus.filter((r) => r.behind > 0 && !(r.kind === 'app' && r.appState === 'downloading'));
+    // Zeltro's own code changed on disk: only a restart runs it.
+    if (guiRestartNeeded && autoUpdateCheckEnabled()) {
+        bar.style.display = '';
+        bar.innerHTML = `
+            <span data-testid="gui-restart-text">${escapeHtml(tr('flow.updates.guiUpdated'))}</span>
+            <button class="btn btn-primary btn-small" data-testid="gui-restart"
+                    onclick="restartZeltro()">${tr('flow.updates.restartNow')}</button>
+            <button class="btn btn-secondary btn-small" data-testid="update-banner-dismiss"
+                    onclick="dismissUpdateBanner()">${tr('flow.updates.later')}</button>`;
+        return;
+    }
+    // While it downloads there is nothing to do about it yet. The CLI isn't
+    // offered here at all: it updates itself (autoUpdateHostClis); nor is
+    // Zeltro's own clean checkout, which updates itself too.
+    const behind = updateStatus.filter((r) => r.behind > 0 && r.id !== 'cli' && !(r.id === 'gui' && guiAutoUpdatable(r))
+        && !(r.kind === 'app' && r.appState === 'downloading'));
     if (behind.length === 0 || !autoUpdateCheckEnabled()) {
         bar.style.display = 'none';
         return;
@@ -9846,20 +11287,45 @@ function renderUpdateBanner(): void {
 
 // Checked once at startup, in the background. A network call on the critical
 // path would delay the dashboard for something nobody asked for yet.
+// Zeltro's own checkout (a source install): updated quietly when it's clean
+// and only behind, like the CLI; then the banner asks for a restart.
+let guiRestartNeeded = false;
+function guiAutoUpdatable(r: any): boolean {
+    return r.id === 'gui' && r.behind > 0 && !r.dirty && !(r.ahead > 0) && !r.error;
+}
+
+async function refreshGuiRestart(): Promise<void> {
+    const changed = await ipcRenderer.invoke('gui-code-changed').catch(() => false);
+    if (changed && !guiRestartNeeded) { guiRestartNeeded = true; renderUpdateBanner(); }
+}
+setInterval(() => { void refreshGuiRestart(); }, 60000);
+
+function restartZeltro(): void {
+    track('gui_restart', {});
+    void ipcRenderer.invoke('restart-app');
+}
+
 async function checkUpdatesInBackground(): Promise<void> {
     try {
         updateStatus = await ipcRenderer.invoke('check-updates') || [];
     } catch {
         updateStatus = [];
     }
+    const gui = updateStatus.find((r) => r.id === 'gui');
+    if (gui && guiAutoUpdatable(gui) && autoUpdateCheckEnabled()) {
+        const done = await ipcRenderer.invoke('update-repo', 'gui').catch(() => null);
+        track('gui_auto_update', { result: done?.ok ? 'ok' : 'failed' });
+        if (done?.ok) updateStatus = await ipcRenderer.invoke('check-updates').catch(() => updateStatus) || updateStatus;
+    }
+    await refreshGuiRestart();
     await refreshHostCliStatus();
     renderUpdateBanner();
     // A newer Zeltro is fetched straight away, so it is ready to go in with
     // one restart (Shawn, Oct 2026: it should update itself).
     const appRow = updateStatus.find((r) => r.kind === 'app');
     if (appRow?.appState === 'available' && autoUpdateCheckEnabled()) void downloadAppUpdate(true);
-    const behind = [...updateStatus.filter((r) => r.behind > 0),
-        ...Object.values(hostCliStatus).filter((h) => h.kind === 'git' && h.behind > 0)];
+    // The CLI updates itself, so it's no reason for a badge.
+    const behind = updateStatus.filter((r) => r.behind > 0 && r.id !== 'cli');
     const badge = document.getElementById('update-badge');
     if (badge) {
         // Only shown when there is something to do. A permanent badge is
@@ -9914,6 +11380,8 @@ function renderUpdates(): void {
 interface HostCliStatus {
     hostId: string; kind: 'git' | 'package' | 'unknown';
     local: string; remote: string; behind: number; behindUnknown?: boolean; dirty: boolean; error?: string;
+    /** Commits of its own, not upstream: someone works in it. */
+    ahead?: number;
     updating?: boolean;
 }
 
@@ -9971,7 +11439,9 @@ async function runHostCliUpdate(hostId: string, quiet = false): Promise<boolean>
     renderUpdates();
     const result = await ipcRenderer.invoke('cli-host-update', hostId);
     const label = dashboardHosts.find((d) => d.id === hostId)?.label || hostId;
-    if (!quiet || !result.ok) {
+    // A background update says nothing either way: a failure shows in the
+    // Updates panel and is tried again at the next launch.
+    if (!quiet) {
         if (result.ok) showSuccess(tr('flow.updates.cliUpdated', { host: label }));
         else showError(tr('flow.updates.cliUpdateFailed', { host: label, detail: result.output || '' }));
     }
@@ -9988,10 +11458,17 @@ async function autoUpdateLocalCli(): Promise<void> {
     const setting = await ipcRenderer.invoke('local-cli-auto').catch(() => ({ on: false }));
     if (!setting?.on) return;
     const status: HostCliStatus | null = await ipcRenderer.invoke('cli-host-status', 'local').catch(() => null);
-    if (!status || status.kind !== 'git' || status.behind <= 0 || status.dirty || status.error) return;
-    const result = await ipcRenderer.invoke('cli-host-update', 'local');
-    if (result?.ok) showSuccess(tr('flow.updates.cliAutoUpdated', { hosts: tr('common.thisComputer') }));
-    else showError(tr('flow.updates.cliUpdateFailed', { host: tr('common.thisComputer'), detail: result?.output || '' }));
+    if (!status || !cliAutoUpdatable(status)) return;
+    // Quietly (Shawn, Nov 2026: no prompt, no message). A failure shows in
+    // the Updates panel, and is tried again at the next launch.
+    const result = await ipcRenderer.invoke('cli-host-update', 'local').catch(() => null);
+    track('cli_auto_update', { host_kind: 'local', result: result?.ok ? 'ok' : 'failed' });
+}
+
+// A CLI that updates itself: a clean checkout only behind its upstream. With
+// edits or commits of its own, someone works in it, and it's left alone.
+function cliAutoUpdatable(h: HostCliStatus): boolean {
+    return h.kind === 'git' && h.behind > 0 && !h.dirty && !h.error && !(h.ahead && h.ahead > 0);
 }
 
 // Startup: every remote host whose CLI is a clean checkout behind its upstream
@@ -10001,12 +11478,11 @@ async function autoUpdateHostClis(): Promise<void> {
     await autoUpdateLocalCli();
     if (!autoCliUpdates()) return;
     await refreshHostCliStatus();
-    const due = Object.values(hostCliStatus).filter((h) => h.kind === 'git' && h.behind > 0 && !h.dirty && !h.error);
-    const updated: string[] = [];
+    const due = Object.values(hostCliStatus).filter(cliAutoUpdatable);
     for (const h of due) {
-        if (await runHostCliUpdate(h.hostId, true)) updated.push(dashboardHosts.find((d) => d.id === h.hostId)?.label || h.hostId);
+        const ok = await runHostCliUpdate(h.hostId, true);
+        track('cli_auto_update', { host_kind: h.hostId === WSL_HOST ? 'wsl' : 'ssh', result: ok ? 'ok' : 'failed' });
     }
-    if (updated.length) showSuccess(tr('flow.updates.cliAutoUpdated', { hosts: updated.join(', ') }));
 }
 
 // An installed copy (the Windows installer) updates from GitHub Releases, not
@@ -10089,7 +11565,9 @@ async function runUpdate(repoId: string): Promise<void> {
 
     const result = await ipcRenderer.invoke('update-repo', repoId);
     if (result.ok) {
-        showSuccess(tr('flow.updates.restartToUse', { detail: result.detail }));
+        // Zeltro's own code: the banner offers the restart that runs it.
+        if (repoId === 'gui') { guiRestartNeeded = true; renderUpdateBanner(); }
+        else showSuccess(tr('flow.updates.restartToUse', { detail: result.detail }));
     } else {
         // A refusal or a conflict is shown as-is. Summarising git's own message
         // loses the part that says which file, which is the part that matters.
@@ -10171,7 +11649,6 @@ document.addEventListener('click', function(event: Event) {
 (window as any).showFieldError = showFieldError;
 (window as any).clearFieldErrors = clearFieldErrors;
 (window as any).submitNewProject = submitNewProject;
-(window as any).submitCloneProject = submitCloneProject;
 (window as any).handleCreateProject = handleCreateProject;
 (window as any).toggleDropdown = toggleDropdown;
 (window as any).showAboutModal = showAboutModal;
@@ -10208,7 +11685,9 @@ const NOTIFY_KEYS = {
     turn: 'zeltro-gui-notify-turn',
     input: 'zeltro-gui-notify-input',
     build: 'zeltro-gui-notify-build',
-    os: 'zeltro-gui-notify-os'
+    os: 'zeltro-gui-notify-os',
+    // The "the AI is asking you something" banner over the message box.
+    ask: 'zeltro-gui-notify-ask'
 } as const;
 type NotifyPref = keyof typeof NOTIFY_KEYS;
 
@@ -10354,7 +11833,7 @@ function guiDialog(spec: GuiDialogSpec, requestId = ''): Promise<{ value: string
 
 // --- Notifications ----------------------------------------------------------
 
-type GuiLevel = 'info' | 'warning' | 'danger';
+type GuiLevel = 'info' | 'success' | 'warning' | 'danger';
 
 function agentToast(level: GuiLevel, title: string, message: string, key: string): void {
     const host = document.getElementById('agent-toasts');
@@ -10427,10 +11906,18 @@ function handleGuiEvent(src: { session?: TerminalSession | undefined; project: s
     // A finished turn has usually changed the app, so the preview shows it
     // without anyone pressing reload (Shawn, Oct 2026). On screen or not.
     if (event === 'turn-done' || event === 'build-done') refreshSessionPreview(src.session);
+    // What a person would see in the preview, checked once the page has
+    // reloaded; problems go to the agent (checkPreviewHealth).
+    if ((event === 'turn-done' || event === 'build-done') && src.session) void checkPreviewHealth(src.session);
+    // On Zeltro's key, what's left is asked after each turn.
+    if ((event === 'turn-done' || event === 'build-done') && src.session?.profileId && isStarterProfileId(src.session.profileId)) {
+        void checkStarterBalance(src.session.profileId);
+    }
     if (sessionOnScreen(src.session)) return;
     if (event === 'turn-done') {
         if (notifyPref('turn')) markAttention(src.key, 'turn');
     } else if (event === 'needs-input') {
+        if (src.session) { src.session.askEvent = true; checkTerminalQuestion(src.session); }
         if (!notifyPref('input')) return;
         markAttention(src.key, 'input');
         notifyFromAgent('warning', tr('flow.gui.needsInputTitle', { project: src.project }), '', src.key);
@@ -10470,27 +11957,9 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
             return;
         }
         case 'ask': {
-            const options = (Array.isArray(a.options) ? a.options : []).map(String).filter(Boolean).slice(0, 6);
-            // A typed answer as well as (or instead of) the options: what an
-            // agent's own question tool offers as "Other", here as a text box,
-            // so nobody has to answer in the terminal (Shawn, Oct 2026).
-            const allowText = a.allow_text === true || options.length === 0;
-            if (!a.question) { await refuse('ask needs a question.'); return; }
-            const TYPED = '\u0000typed';
-            const choice = await guiDialog({
-                project: src.project, text: String(a.question),
-                ...(allowText ? { input: { label: options.length ? tr('flow.gui.askOther') : tr('flow.gui.askAnswer'), plain: true } } : {}),
-                buttons: [
-                    { label: tr('common.dismiss'), value: '' },
-                    ...options.map((o: string) => ({ label: o, value: o, primary: !allowText && o === a.default })),
-                    ...(allowText ? [{ label: tr('common.send'), value: TYPED, primary: true }] : [])
-                ]
-            }, req.id);
-            if (choice && 'withdrawn' in choice) return;
-            const answer = !choice ? '' : choice.value === TYPED ? choice.input.trim() : choice.value;
-            await (answer
-                ? guiReply(hostId, req.id, 'ok', { result: { answer, typed: choice?.value === TYPED } })
-                : guiReply(hostId, req.id, 'declined'));
+            // Retired (Shawn, Nov 2026): a pop-up question was clunky and only
+            // some agents used it. Questions belong in the chat.
+            await refuse('Ask the person in the chat instead.');
             return;
         }
         case 'secret': {
@@ -10511,9 +11980,12 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
             return;
         }
         case 'notify': {
-            const level: GuiLevel = ['info', 'warning', 'danger'].includes(a.level) ? a.level : 'info';
+            const level: GuiLevel = ['info', 'success', 'warning', 'danger'].includes(a.level) ? a.level : 'info';
             const title = String(a.title || '').slice(0, 200) || tr('flow.gui.fromAgent', { project: src.project });
-            notifyFromAgent(level, `${src.project}: ${title}`, String(a.message || '').slice(0, 1000), src.key);
+            const message = String(a.message || '').slice(0, 2000);
+            // Kept in the project's Notices list (logins especially), and shown.
+            addProjectNotice(src.key, level, title, message);
+            notifyFromAgent(level, `${src.project}: ${title}`, message, src.key);
             return;
         }
         case 'open': {
@@ -10542,7 +12014,6 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
         case 'event':
             // A finished turn can carry the agent's last message (the CLI's
             // hook reads it), which is the summary until the next one.
-            if (a.event === 'turn-done' && typeof a.message === 'string') setAgentSummary(src.session, a.message);
             handleGuiEvent(src, String(a.event));
             return;
         case 'screenshot': {
@@ -10574,9 +12045,9 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
             return;
         }
         case 'status': {
-            // `zeltro gui status "<what I'm doing / what changed>"`: a line for
-            // the panel beside the message box. Does not wait, like notify.
-            setAgentSummary(src.session, String(a.text || ''));
+            // `zeltro gui status "<text>"`: it went to a panel beside the
+            // message box, which Shawn dropped (Nov 2026). Still accepted, so
+            // an agent that calls it gets no error; it shows nothing now.
             return;
         }
         case 'preview': {
@@ -10674,6 +12145,14 @@ async function maybeAskTerms(): Promise<void> {
         afterTermsAccepted();
         return;
     }
+    // Agreed to an earlier version: the same screen, saying the terms changed
+    // and what changed, so an update can't quietly change what was agreed to.
+    const updated = !!state.previous;
+    const title = document.getElementById('terms-title');
+    if (title) title.textContent = tr(updated ? 'terms.updatedTitle' : 'terms.title');
+    const news = document.getElementById('terms-whats-new');
+    if (news) news.style.display = updated ? '' : 'none';
+    if (updated) track('terms_updated_shown', { from: state.previous, to: state.version });
     showModal('terms-modal');
 }
 
@@ -10692,7 +12171,8 @@ let appStartReported = false;
 // What waits for the terms: the launch count, and then anything that would
 // otherwise pop up over them (Windows' WSL setup, the optional AI setup).
 function afterTermsAccepted(): void {
-    void maybeSetUpAi();
+    // What the Windows installer's WSL step did, once per install.
+    ipcRenderer.send('report-windows-prepare');
     if (!appStartReported) {
         appStartReported = true;
         track('app_start', {
@@ -10791,7 +12271,7 @@ let licenseNagShown = false;
 async function maybeShowLicenseNag(): Promise<void> {
     await refreshLicense();
     if (licenseNagShown || licenseInfo?.kind === 'licensed') {
-        void maybeResumeWslSetup();
+        void afterLicenseStep();
         return;
     }
     licenseNagShown = true;
@@ -10800,7 +12280,226 @@ async function maybeShowLicenseNag(): Promise<void> {
 
 function closeLicenseNag(): void {
     document.getElementById('license-nag-modal')?.classList.remove('show');
-    void maybeResumeWslSetup();
+    void afterLicenseStep();
+}
+
+// --- "The AI is asking you something" -------------------------------------------------
+//
+// Shawn, Nov 2026: no pop-up questions; when an agent asks in its terminal
+// (y/n, a numbered or arrow-key menu, "Do you want to…"), a banner over the
+// message box says to click the terminal and answer there. Read from the
+// bottom of the terminal's screen, so it works for every agent, and also
+// raised by the agent's own needs-input event.
+// A question waits on the last line (the cursor's): y/n, "Do you want to…?".
+// A menu is redrawn by the agent's screen and cleared once answered, so it
+// counts anywhere near the bottom.
+const LINE_QUESTION = new RegExp([
+    '\\((y\\/n|Y\\/n|y\\/N|yes\\/no)\\)', '\\[(y\\/n|Y\\/n|y\\/N)\\]',
+    '\\bDo you want to\\b.*\\?', '\\bWould you like to\\b.*\\?', '\\b(Continue|Proceed)\\?\\s*$'
+].join('|'), 'i');
+const MENU_QUESTION = new RegExp([
+    '\\b(Enter to (confirm|select|continue|submit)|Press Enter to|Use arrow keys|esc to cancel)\\b',
+    '^\\s*[❯›>▶●]\\s*\\d+[.)]\\s', '\\bAllow (once|always|this)\\b', '\\b(Trust|trust) (this|the) folder',
+    '\\b(Select|Choose) an? (option|action)\\b'
+].join('|'), 'i');
+const questionChecks = new Map<string, ReturnType<typeof setTimeout>>();
+
+function terminalAsking(session: TerminalSession): boolean {
+    const buf = session.term.buffer.active;
+    for (let i = buf.length - 1, seen = 0; i >= 0 && seen < 14; i--) {
+        const line = buf.getLine(i)?.translateToString(true) || '';
+        if (!line.trim()) continue;
+        if (seen === 0 && LINE_QUESTION.test(line)) return true;
+        seen++;
+        if (MENU_QUESTION.test(line)) return true;
+    }
+    return false;
+}
+
+function checkTerminalQuestion(session: TerminalSession): void {
+    clearTimeout(questionChecks.get(session.id));
+    questionChecks.set(session.id, setTimeout(() => {
+        const asking = !session.exited && notifyPref('ask') && (!!session.askEvent || terminalAsking(session));
+        const was = session.view.classList.contains('asking');
+        session.view.classList.toggle('asking', asking);
+        dockOfView(session.view)?.classList.toggle('asking', asking);
+        if (asking && !was) {
+            track('terminal_question_shown', {});
+            // Not looking at it: the project's tab says it needs them.
+            if (activeTabKey !== projectKey(session.hostId, session.project)) markAttention(projectKey(session.hostId, session.project), 'input');
+        }
+    }, 350));
+}
+
+function answerInTerminal(project: string): void {
+    const session = sessionForProject(hostOf(project), project);
+    if (!session) return;
+    setDockPane(dockOfView(session.view), 'terminal');
+    session.term.focus();
+}
+
+// --- Checking the preview after the agent's turn ---------------------------------------
+//
+// Shawn, Nov 2026: a first project opened on Django's admin login, unstyled,
+// with no account. The agent had checked only that the site answered, and a
+// redirect to a login page answers. So once the agent ends a turn, Zeltro
+// looks at the preview as a person would: requests that failed (styles,
+// scripts, images), the page answering with an error, a login page, a blank
+// page, broken images. Anything found goes to the agent as a message in its
+// session, to fix before the person has to notice. The same findings are
+// never sent twice, and at most three times a session, so it can't loop.
+const previewNudges = new Map<string, { sent: number; last: string }>();
+
+async function checkPreviewHealth(session: TerminalSession): Promise<void> {
+    if (session.exited || previewUrlFor(session.hostId, session.project) === null) return;
+    const tab = tabFor(session.hostId, session.project);
+    const page = tab?.view.querySelector('webview') as any;
+    if (!tab || !page) return;
+    // The turn's own reload (refreshSessionPreview) first: wait for it to settle.
+    await new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => { if (done) return; done = true; page.removeEventListener('did-stop-loading', settle); resolve(); };
+        const settle = () => setTimeout(finish, 1500);
+        page.addEventListener('did-stop-loading', settle);
+        setTimeout(finish, 12000);
+    });
+    let health: any = null;
+    try { health = await ipcRenderer.invoke('preview-health', page.getWebContentsId()); } catch { return; }
+    if (!health?.page) return;
+    const problems = previewProblems(health);
+    const state = previewNudges.get(session.id) || { sent: 0, last: '' };
+    const signature = problems.join('\n');
+    if (!problems.length) { state.last = ''; previewNudges.set(session.id, state); return; }
+    if (signature === state.last || state.sent >= 3 || session.exited) return;
+    state.sent += 1;
+    state.last = signature;
+    previewNudges.set(session.id, state);
+    track('preview_check_nudge', { count: problems.length });
+    typeIntoSession(session, `Zeltro checked this project's preview after your last turn and found problems a person would see:\n${
+        problems.map((p) => `- ${p}`).join('\n')}\nPlease fix them, then check the preview again (zeltro gui screenshot).`);
+}
+
+function previewProblems(h: any): string[] {
+    const out: string[] = [];
+    const page = h.page || {};
+    const short = (u: string) => { try { const x = new URL(u); return x.pathname + x.search; } catch { return u; } };
+    if (h.mainStatus >= 500) out.push(`The page answers with an error (HTTP ${h.mainStatus}) at ${short(page.url || h.mainUrl)}.`);
+    else if (h.mainStatus >= 400) out.push(`The page isn't found (HTTP ${h.mainStatus}) at ${short(page.url || h.mainUrl)}.`);
+    const failed = (h.failed || []) as Array<{ url: string; status: number; type: string; error?: string }>;
+    if (failed.length) {
+        const list = failed.slice(0, 6).map((f) => `${f.status || f.error || 'failed'} ${short(f.url)}`).join(', ');
+        out.push(`${failed.length} of its files didn't load (${list}${failed.length > 6 ? ', …' : ''}), so the page can look broken or unstyled.`);
+    }
+    if (page.brokenImages?.length && !failed.some((f) => f.type === 'image')) {
+        out.push(`${page.brokenImages.length} image(s) don't show (${page.brokenImages.map(short).join(', ')}).`);
+    }
+    if (page.password && /log-?in|sign-?in|auth|admin/i.test(String(page.path || ''))) {
+        out.push(`It opens on a login page (${short(page.url)}). If this app shouldn't need an account, make it open without one; if it should, create the first account and tell me the login.`);
+    }
+    if (!h.mainStatus || h.mainStatus < 400) {
+        if ((page.textLength || 0) < 15 && !(page.media > 0)) out.push(`The page at ${short(page.url)} is blank.`);
+    }
+    return out;
+}
+
+// --- Zeltro's key used up -----------------------------------------------------------
+//
+// Someone on Zeltro's key alone, once it runs out (Shawn, Nov 2026): a
+// window says so, once per computer, and Connect my AI goes on to the AI
+// setup screens. Noticed from the proxy's own refusal in a session's output,
+// from what's left after each turn on that key, and once at launch when the
+// default AI is that key. The AI they connect becomes the default, the used
+// up one is removed, and sessions that ran on it start again on the new one.
+
+function isStarterProfileId(id: string): boolean {
+    const p = aiProfiles.find((x) => x.id === id);
+    return !!p && /\/api\/v1\/starter\//.test(p.apiBase || '');
+}
+
+async function checkStarterBalance(profileId: string): Promise<void> {
+    const r = await ipcRenderer.invoke('starter-balance', profileId).catch(() => null);
+    if (r?.gone) await starterGone();
+}
+
+let starterGoneShowing = false;
+async function starterGone(): Promise<void> {
+    if (starterGoneShowing) return;
+    starterGoneShowing = true;
+    try {
+        if (await ipcRenderer.invoke('starter-out-notified').catch(() => true)) return;
+        await ipcRenderer.invoke('starter-out-notified', true);
+        // After whatever window is up now (a first run, a sign-in).
+        while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 500));
+        track('starter_used_up_shown', {});
+        showModal('starter-out-modal');
+    } finally {
+        starterGoneShowing = false;
+    }
+}
+
+async function connectAfterStarter(): Promise<void> {
+    closeModal();
+    track('starter_used_up_connect', {});
+    await openAiSetup(false, true);
+}
+
+// The AI connected after Zeltro's key ran out takes its place: the default,
+// the used-up profile removed, and its sessions started again on the new AI
+// once the setup screens (and any sign-in) are done.
+async function replaceStarterProfiles(newId: string): Promise<void> {
+    await loadAiProfiles();
+    const starters = aiProfiles.filter((p) => p.id !== newId && /\/api\/v1\/starter\//.test(p.apiBase || ''));
+    if (!starters.length) return;
+    const ids = new Set(starters.map((p) => p.id));
+    const sessions = [...terminalSessions.values()].filter((s) => s.profileId && ids.has(s.profileId) && !s.exited);
+    for (const p of starters) await ipcRenderer.invoke('delete-ai-profile', p.id).catch(() => null);
+    await ipcRenderer.invoke('set-default-ai-profile', newId).catch(() => null);
+    await loadAiProfiles();
+    void renderAiProfileList();
+    if (!sessions.length) return;
+    while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 500));
+    for (const session of sessions) {
+        const { project, hostId } = session;
+        killTerminal(session.id);
+        await startResumeSession(project, hostId, newId);
+    }
+}
+
+// At launch: the default AI on Zeltro's key, and nothing left on it.
+async function checkStarterAtLaunch(): Promise<void> {
+    await loadAiProfiles().catch(() => null);
+    if (defaultAiProfileId && isStarterProfileId(defaultAiProfileId)) await checkStarterBalance(defaultAiProfileId);
+}
+
+// --- Report a problem ------------------------------------------------------------
+
+function showReportProblem(): void {
+    for (const id of ['report-title', 'report-details']) {
+        const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
+        if (el) el.value = '';
+    }
+    clearFieldErrors();
+    showModal('report-modal');
+    track('report_shown', {});
+    setTimeout(() => (document.getElementById('report-title') as HTMLInputElement | null)?.focus(), 50);
+}
+
+async function sendReportProblem(): Promise<void> {
+    const val = (id: string) => (document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null)?.value.trim() || '';
+    const title = val('report-title');
+    if (!title) { showFieldError('report-title', tr('report.needTitle')); return; }
+    const send = document.getElementById('report-send') as HTMLButtonElement | null;
+    send?.classList.add('busy');
+    const r = await ipcRenderer.invoke('user-report', { title, details: val('report-details'), email: val('report-email') })
+        .catch(() => ({ ok: false, reason: 'network' }));
+    send?.classList.remove('busy');
+    track('report_sent', { result: r.ok ? 'ok' : 'failed', reason: r.ok ? '' : String(r.reason || '') });
+    if (!r.ok) {
+        showError(tr(r.reason === 'off' ? 'report.off' : r.reason === 'terms' ? 'report.terms' : 'report.failed'));
+        return;
+    }
+    closeModal();
+    showSuccess(tr('report.thanks'));
 }
 
 function copyInstallId(): void {

@@ -2800,27 +2800,33 @@ body { overflow: hidden; }
     display: flex;
 }
 
-/* --- The project list ----------------------------------------------------- */
+/* --- Home: the projects, as a grid ------------------------------------------ */
 
-.project-sidebar {
-    flex: 0 0 340px;
+.home-view {
+    flex: 1 1 auto;
     min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    border-right: 1px solid var(--border-subtle);
-    background: rgba(var(--shadow-rgb), calc(0.25 * var(--tint-strength)));
 }
-
-.project-sidebar .project-filters {
+.home-toolbar {
+    flex: 0 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    padding: 0.8rem 1.2rem 0.4rem;
+}
+.home-toolbar .project-filters {
     justify-content: flex-start;
     gap: 0.4rem;
     margin: 0;
-    padding: 0.6rem 0.6rem 0.4rem;
+    padding: 0;
 }
-.project-sidebar .project-filters .filter-group { flex-wrap: wrap; gap: 0.35rem; }
-.project-sidebar .project-filters select { font-size: 0.78rem; padding: 0.25rem 0.4rem; }
-.project-sidebar .emoji-chip { padding: 0.15rem 0.45rem; font-size: 0.85rem; }
-.project-search { padding: 0.6rem 0.6rem 0; }
+.home-toolbar .project-filters .filter-group { flex-wrap: wrap; gap: 0.35rem; }
+.home-toolbar .project-filters select { font-size: 0.78rem; padding: 0.25rem 0.4rem; }
+.home-toolbar .emoji-chip { padding: 0.15rem 0.45rem; font-size: 0.85rem; }
+.project-search { flex: 0 1 22rem; }
 .project-search input {
     width: 100%;
     box-sizing: border-box;
@@ -2832,32 +2838,42 @@ body { overflow: hidden; }
     font-family: inherit;
     font-size: 0.85rem;
 }
-.project-search + .project-filters { padding-top: 0.45rem; }
 
-.project-list {
+.project-grid {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    grid-auto-rows: min-content;
+    gap: 1rem;
+    padding: 0.6rem 1.2rem 1.2rem;
+}
+.project-grid .host-errors { grid-column: 1 / -1; }
+
+/* A card whose one button opens the project. Overrides the card rules above,
+   several of which carry !important from older tiles. */
+.project-grid .project-card {
+    min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
-    padding: 0.3rem 0.6rem 0.8rem;
-}
-
-/* A row, not a tile. Overrides the card rules above, several of which carry
-   !important from when tiles needed to win against a generic card style. */
-.project-list .project-card {
-    flex: 0 0 auto;
-    min-width: 0;
-    padding: 0.5rem 0.6rem 0.45rem;
-    border-radius: 8px;
+    padding: 0.8rem 0.9rem 0.7rem;
+    border-radius: 10px;
     cursor: pointer;
 }
-.project-list .project-card:hover { transform: none; }
-/* More solid than the old tiles, so the rows read over the animated
-   backgrounds. Light and Retro set their own below. */
-.project-list .project-card { background: rgba(var(--shadow-rgb), 0.62) !important; }
-.project-list .project-card.placeholder { cursor: default; text-align: center; padding: 1.2rem 0.8rem; }
+.project-grid .project-card:hover { transform: translateY(-2px); }
+/* Solid enough to read over the animated backgrounds. Light and Retro set
+   their own below. */
+.project-grid .project-card { background: rgba(var(--shadow-rgb), 0.62) !important; }
+.project-grid .project-card.placeholder { grid-column: 1 / -1; max-width: 32rem; justify-self: center; cursor: default; text-align: center; padding: 1.6rem 1.2rem; }
+.project-grid .project-card.project-disabled { cursor: default; }
+.project-grid .row-name { font-size: 1rem; }
+.project-grid .row-emoji { font-size: 1.3rem; }
+.project-grid .project-description { flex: 1 1 auto; min-height: 2.6em; margin: 0.45rem 0 0.6rem; }
+.card-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.card-state { font-size: 0.75rem; color: var(--text-muted); }
+.card-open { display: inline-flex; align-items: center; gap: 0.35rem; }
+.card-open .icon { width: 14px; height: 14px; }
 
 .project-row.selected {
     border-color: var(--neon-cyan) !important;
@@ -2883,7 +2899,7 @@ body { overflow: hidden; }
 }
 
 /* A plain dot now; the tile version was an emoji pinned to the corner. */
-.project-row .project-status-dot {
+:is(.project-row, .app-tab, .dock-info) .project-status-dot {
     position: static !important;
     top: auto !important;
     right: auto !important;
@@ -2899,12 +2915,12 @@ body { overflow: hidden; }
    every theme, and the Zeltro theme's "--accent-green" is actually blue —
    which turned every running project's light blue. The old dot was a 🟢
    emoji, so it never followed the theme either. */
-.project-row .project-status-dot.running {
+:is(.project-row, .app-tab, .dock-info) .project-status-dot.running {
     background: #10b981;
     filter: drop-shadow(0 0 4px rgba(16, 185, 129, 0.8));
 }
-.project-row .project-status-dot.stopped { background: #ef4444; filter: none; }
-.project-row .project-status-dot.disabled { background: #64748b; filter: none; }
+:is(.project-row, .app-tab, .dock-info) .project-status-dot.stopped { background: #ef4444; filter: none; }
+:is(.project-row, .app-tab, .dock-info) .project-status-dot.disabled { background: #64748b; filter: none; }
 
 .project-row .project-description {
     margin: 0.25rem 0 0;
@@ -2946,15 +2962,15 @@ body { overflow: hidden; }
     100% { box-shadow: none; }
 }
 
-.project-sidebar .app-footer {
+.home-view .app-footer {
     flex: 0 0 auto;
     margin: 0;
-    padding: 0.45rem 0.6rem;
+    padding: 0.45rem 1.2rem;
     border-top: 1px solid var(--border-subtle);
     text-align: left;
 }
-.project-sidebar .footer-links { justify-content: flex-start; align-items: center; margin: 0; gap: 0.35rem; }
-.project-sidebar .footer-note { margin-left: auto; font-size: 0.72rem; }
+.home-view .footer-links { justify-content: flex-start; align-items: center; margin: 0; gap: 0.35rem; }
+.home-view .footer-note { margin-left: auto; font-size: 0.72rem; }
 
 /* --- Icon buttons ---------------------------------------------------------- */
 
@@ -3112,45 +3128,147 @@ body { overflow: hidden; }
     flex-direction: column;
     background: var(--bg-secondary);
 }
-.session-view[data-tab="terminal"] .session-preview,
 .session-view.no-preview .session-preview,
-.session-view.no-preview .session-tabs { display: none; }
-.session-view[data-tab="preview"]:not(.no-preview) .session-viewport { display: none; }
+.session-view.no-preview .dock-splitter { display: none; }
 
-.session-tabs {
+/* --- A project's tab: its app, and the dock beside it ---------------------- */
+
+.tab-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+}
+:root[data-dock="bottom"] .tab-body { flex-direction: column; }
+.tab-body > .session-preview { min-width: 0; }
+.tab-dock {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg-secondary);
+}
+:root[data-dock="right"] .tab-body > .tab-dock { flex: 0 0 var(--dock-w, 560px); width: var(--dock-w, 560px); max-width: calc(100% - 240px); }
+:root[data-dock="bottom"] .tab-body > .tab-dock { flex: 0 0 var(--dock-h, 360px); height: var(--dock-h, 360px); max-height: calc(100% - 120px); }
+/* A project with no app is all dock. */
+.session-view.no-preview .tab-body > .tab-dock { flex: 1 1 auto; width: auto; height: auto; max-width: none; max-height: none; }
+.dock-splitter {
+    flex: 0 0 5px;
+    background: var(--border-subtle);
+    cursor: col-resize;
+    touch-action: none;
+}
+:root[data-dock="bottom"] .dock-splitter { cursor: row-resize; }
+.dock-splitter:hover, :root.dock-resizing .dock-splitter { background: var(--neon-cyan); }
+/* While dragging, the app's page would swallow the pointer. */
+:root.dock-resizing webview { pointer-events: none; }
+:root[data-dock="popout"] .dock-splitter { display: none; }
+.popout-note { display: none; }
+:root[data-dock="popout"] .session-view.no-preview .popout-note {
+    display: flex; flex: 1 1 auto; flex-direction: column; align-items: center; justify-content: center; gap: 0.6rem;
+    color: var(--text-secondary);
+}
+
+.dock-head {
     flex: 0 0 auto;
     display: flex;
-    gap: 0.25rem;
-    padding: 0.3rem 0.6rem 0;
-    background: var(--bg-secondary);
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.35rem 0.5rem 0.35rem 0.7rem;
     border-bottom: 1px solid var(--border-subtle);
 }
-.session-tab {
+.dock-info { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 0.45rem; }
+.dock-info .project-status-dot { flex: 0 0 auto; }
+.dock-emoji { font-size: 1.1rem; }
+.dock-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-state { font-size: 0.75rem; color: var(--text-muted); white-space: nowrap; }
+.dock-place { display: inline-flex; gap: 0.15rem; }
+.dock-place .icon-btn { width: 28px; height: 26px; opacity: 0.6; }
+.dock-place .icon-btn.active { opacity: 1; color: var(--neon-cyan); border-color: var(--neon-cyan); }
+.dock-controls {
+    flex: 0 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.8rem;
+    padding: 0.4rem 0.7rem;
+    border-bottom: 1px solid var(--border-subtle);
+}
+.dock-controls .project-actions { display: flex; gap: 0.3rem; margin: 0; }
+.dock-controls .project-urls { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0; }
+.dock-controls .project-urls:empty { display: none; }
+.dock-controls .url-link { font-size: 0.72rem; margin: 0; padding: 0.1rem 0.35rem; }
+.dock-description { flex: 1 1 100%; margin: 0; font-size: 0.8rem; color: var(--text-secondary); }
+.dock-controls .row-notice-host:empty { display: none; }
+.dock-controls .workspace-idea { flex: 1 1 100%; margin: 0; }
+.dock-controls .workspace-idea summary { text-align: left; }
+.dock-session { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.dock-live { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.dock-idle {
+    flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 0.75rem; padding: 1.5rem; text-align: center; color: var(--text-secondary);
+}
+.tab-dock.exited .session-status { color: var(--accent-green); }
+
+/* The dock in its own window. */
+body.popout-body { margin: 0; height: 100vh; overflow: hidden; display: flex; flex-direction: column; background: var(--bg-primary); }
+#popout-root { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+#popout-root > .tab-dock { flex: 1 1 auto; }
+.popout-empty { margin: auto; color: var(--text-secondary); }
+
+/* --- The tab strip ---------------------------------------------------------- */
+
+.app-tabs {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: flex-end;
+    gap: 0.2rem;
+    padding: 0.3rem 0.6rem 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-bottom: 1px solid var(--border-subtle);
+    background: rgba(var(--shadow-rgb), calc(0.35 * var(--tint-strength)));
+    scrollbar-width: thin;
+}
+.app-tab {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 16rem;
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
-    padding: 0.35rem 0.85rem;
+    padding: 0.35rem 0.5rem 0.35rem 0.75rem;
     border: 1px solid transparent;
     border-bottom: none;
     border-radius: 8px 8px 0 0;
     background: transparent;
     color: var(--text-muted);
     font: inherit;
-    font-size: 0.82rem;
+    font-size: 0.84rem;
     cursor: pointer;
     position: relative;
     top: 1px;
 }
-.session-tab .icon { width: 15px; height: 15px; }
-.session-tab:hover { color: var(--text-primary); }
-.session-tab.active {
+.app-tab:hover { color: var(--text-primary); background: rgba(var(--overlay-rgb), 0.04); }
+.app-tab.active {
     color: var(--text-primary);
-    background: var(--bg-primary);
+    background: var(--bg-secondary);
     border-color: var(--border-subtle);
 }
-/* Something happened on the tab not showing. */
-.session-tab .tab-dot { display: none; width: 7px; height: 7px; border-radius: 50%; background: var(--neon-cyan); }
-.session-tab.attention:not(.active) .tab-dot { display: inline-block; }
+.app-tab-home { flex: 0 0 auto; padding-right: 0.75rem; }
+.app-tab .icon { width: 15px; height: 15px; }
+.tab-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tab-ai { display: inline-flex; color: var(--neon-purple); }
+.app-tab.busy .tab-ai { color: var(--neon-cyan); animation: session-breathe 1.2s ease-in-out infinite; }
+.tab-ctl {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 20px; height: 20px; border-radius: 4px; color: var(--text-muted);
+}
+.tab-ctl .icon { width: 13px; height: 13px; }
+.tab-ctl:hover { background: rgba(var(--overlay-rgb), 0.12); color: var(--text-primary); }
+.tab-ctl.icon-ok:hover { color: var(--accent-green); }
+.tab-ctl.icon-warn:hover { color: #f59e0b; }
+.tab-close:hover { color: #ef4444; }
+
 .preview-pick { display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; }
 .preview-pick .icon { width: 15px; height: 15px; }
 .preview-pick[aria-pressed="true"] { color: var(--bg-primary); background: var(--neon-cyan); border-color: var(--neon-cyan); }
@@ -3201,8 +3319,8 @@ body { overflow: hidden; }
 .preview-message.shown { display: flex; }
 
 
-.session-view .tile-compose { flex: 0 0 auto; }
-.session-view .tile-compose-input { resize: none; }
+.dock-live .tile-compose { flex: 0 0 auto; }
+.dock-live .tile-compose-input { resize: none; }
 .tile-compose-actions { align-items: center; }
 .compose-send { width: 36px; height: 34px; }
 
@@ -3256,7 +3374,6 @@ body { overflow: hidden; }
 .form-row .form-group { flex: 1 1 12rem; }
 
 @media (max-width: 900px) {
-    .project-sidebar { flex-basis: 270px; }
     .session-profile { display: none; }
 }
 
@@ -3268,7 +3385,7 @@ body { overflow: hidden; }
 
 /* The message box: a bar that folds it away or drags it taller, above the
    text area and its buttons. */
-.session-view .tile-compose {
+.dock-live .tile-compose {
     flex-direction: column;
     align-items: stretch;
     gap: 0;
@@ -3312,63 +3429,19 @@ body { overflow: hidden; }
     align-items: flex-end;
     padding: 0 0.5rem 0.5rem;
 }
-.session-view .tile-compose-input { height: var(--compose-height, 96px); min-height: 0; }
-/* The message box, what the agent says it is doing, and the buttons stacked
-   in a column at the end. */
-.session-view .compose-body { align-items: stretch; }
-.session-view .tile-compose-input { flex: 1 1 55%; min-width: 0; }
-.agent-summary {
-    flex: 1 1 45%;
-    min-width: 0;
-    height: var(--compose-height, 96px);
-    overflow-y: auto;
-    padding: 0.45rem 0.6rem;
-    font-size: 0.8rem;
-    line-height: 1.4;
-    color: var(--text-secondary);
-    background: rgba(var(--overlay-rgb), 0.03);
-    border: 1px dashed var(--border-subtle);
-    border-radius: 6px;
-}
-.agent-summary-title { font-weight: 600; color: var(--text-primary); margin-bottom: 0.2rem; }
-.agent-summary-text { overflow-wrap: anywhere; }
-.agent-summary-text p { margin: 0 0 0.35rem; }
-.agent-summary-text ul { margin: 0 0 0.35rem; padding-left: 1.1rem; }
-.agent-summary-text li { margin: 0.1rem 0; }
-.agent-summary-text code { font-size: 0.75rem; padding: 0 0.25rem; border-radius: 3px; background: rgba(var(--overlay-rgb), 0.08); }
-.agent-summary-empty { color: var(--text-muted); font-style: italic; }
-.session-view .tile-compose-actions {
+.dock-live .tile-compose-input { height: var(--compose-height, 96px); min-height: 0; }
+/* The message box, and the buttons stacked in a column at the end. */
+.dock-live .compose-body { align-items: stretch; }
+.dock-live .tile-compose-input { flex: 1 1 auto; min-width: 0; }
+.dock-live .tile-compose-actions {
     flex: 0 0 auto;
     flex-direction: column;
     justify-content: space-between;
     align-items: stretch;
     gap: 0.3rem;
 }
-@media (max-width: 760px) { .agent-summary { display: none; } }
 
-/* "Working": three dots that rise in turn while the agent's screen changes. */
-.agent-working {
-    display: none;
-    align-items: center;
-    gap: 0.35rem;
-    font: 500 0.72rem 'Inter', sans-serif;
-    color: var(--neon-cyan);
-}
-.session-view.agent-busy .agent-working { display: inline-flex; }
-.agent-working-dots { display: inline-flex; gap: 3px; }
-.agent-working-dots i {
-    width: 5px; height: 5px; border-radius: 50%;
-    background: currentColor;
-    animation: agentWorking 1.1s ease-in-out infinite;
-}
-.agent-working-dots i:nth-child(2) { animation-delay: 0.15s; }
-.agent-working-dots i:nth-child(3) { animation-delay: 0.3s; }
-@keyframes agentWorking {
-    0%, 70%, 100% { transform: translateY(0); opacity: 0.4; }
-    35% { transform: translateY(-3px); opacity: 1; }
-}
-@media (prefers-reduced-motion: reduce) { .agent-working-dots i { animation: none; opacity: 0.8; } }
-.compose-collapsed .session-view .compose-body { display: none; }
+.compose-collapsed .dock-live .compose-body { display: none; }
 /* No text selection or iframe stealing the pointer mid-drag. */
 .compose-resizing, .compose-resizing * { cursor: ns-resize !important; user-select: none !important; }
 
@@ -3416,8 +3489,7 @@ body { overflow: hidden; }
     background-position: 0 0;
 }
 /* Cards need to be solid enough that the pattern stays behind them. */
-:root[data-theme="light"] .project-list .project-card { background: rgba(255, 255, 255, 0.96) !important; }
-:root[data-theme="light"] .project-sidebar { background: rgba(255, 255, 255, 0.55); }
+:root[data-theme="light"] .project-grid .project-card { background: rgba(255, 255, 255, 0.96) !important; }
 
 /* Retro pops: outlined buttons glow in their own colour, and the wordmark
    burns like a sign. */
@@ -3428,8 +3500,7 @@ body { overflow: hidden; }
 :root[data-theme="retro"] .btn-create { box-shadow: 0 0 18px -4px var(--neon-pink); }
 :root[data-theme="retro"] .logo h1 { filter: drop-shadow(0 0 10px rgba(255, 43, 214, 0.55)); }
 /* Solid enough that the grid floor stays behind the project names. */
-:root[data-theme="retro"] .project-list .project-card { background: rgba(11, 6, 32, 0.92) !important; }
-:root[data-theme="retro"] .project-sidebar { background: rgba(8, 4, 24, 0.55); }
+:root[data-theme="retro"] .project-grid .project-card { background: rgba(11, 6, 32, 0.92) !important; }
 :root[data-theme="retro"] .project-row.selected {
     box-shadow: inset 3px 0 0 var(--neon-cyan), 0 0 18px rgba(0, 240, 255, 0.35) !important;
 }
@@ -3485,6 +3556,9 @@ body { overflow: hidden; }
 .wsl-bios p { margin: 0.5rem 0; }
 .wsl-bios-keys { margin: 0.3rem 0 0; padding-left: 1.2rem; }
 .wsl-bios-keys li { padding: 0.1rem 0; }
+.wsl-what { margin: 0.4rem 0 0.8rem; }
+.wsl-what summary { cursor: pointer; color: var(--text-muted); font-size: 0.85rem; }
+.wsl-what p { margin: 0.4rem 0 0; }
 .wsl-log { margin-top: 0.8rem; }
 .wsl-log summary { cursor: pointer; color: var(--text-muted); font-size: 0.85rem; }
 .wsl-log .install-output { margin-top: 0.5rem; max-height: 30vh; }
@@ -3569,6 +3643,22 @@ body { overflow: hidden; }
 .license-panel-title { display: block; margin: 0 0 0.35rem; font-size: 0.95rem; color: var(--text-primary); }
 .license-panel p { margin: 0 0 0.7rem; font-size: 0.85rem; color: var(--text-primary); line-height: 1.4; }
 .license-panel-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+/* Across the top, under the header (Shawn, Nov 2026): one line, the buttons
+   at its end. */
+.license-panel.license-bar {
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 0.45rem 1.2rem;
+    border-width: 0 0 1.5px;
+    border-radius: 0;
+    box-shadow: none;
+    align-items: center;
+    gap: 0.4rem 1rem;
+    flex-wrap: wrap;
+}
+.license-panel.license-bar:not([style*="display: none"]) { display: flex; }
+.license-bar .license-panel-title { margin: 0; white-space: nowrap; }
+.license-bar p { flex: 1 1 20rem; margin: 0; }
 :root[data-theme="light"] .license-panel {
     background: linear-gradient(135deg, rgba(168, 85, 247, 0.14), rgba(236, 72, 153, 0.10)), #fff;
 }
@@ -3725,3 +3815,295 @@ body { overflow: hidden; }
     background: var(--bg-secondary); border: 1px solid var(--border-color); user-select: all;
 }
 .auth-choice small { color: var(--text-muted); text-transform: none; letter-spacing: normal; font-weight: 400; }
+.ai-openrouter-signin { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.4rem; }
+
+/* AI setup screens: stacked cards, the AI's logo on the left. */
+.ai-pick-list { display: flex; flex-direction: column; gap: 0.5rem; }
+.ai-pick {
+    display: flex; align-items: center; gap: 0.85rem; width: 100%; text-align: left;
+    padding: 0.7rem 0.9rem; border: 1px solid var(--border-subtle); border-radius: 10px;
+    background: var(--bg-secondary); color: var(--text-primary); cursor: pointer; font: inherit;
+    transition: border-color 0.15s, transform 0.15s;
+}
+.ai-pick:hover, .ai-pick:focus-visible { border-color: var(--neon-cyan); transform: translateY(-1px); outline: none; }
+.ai-pick.recommended { border-color: var(--neon-cyan); box-shadow: 0 0 0 1px var(--neon-cyan) inset; }
+.ai-logo {
+    flex: 0 0 40px; width: 40px; height: 40px; border-radius: 10px; overflow: hidden;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+.ai-logo img { width: 24px; height: 24px; }
+.ai-logo img[src$=".png"] { width: 40px; height: 40px; }
+.ai-logo-emoji { font-size: 1.4rem; background: var(--bg-tertiary, rgba(255, 255, 255, 0.06)); }
+.ai-pick-text { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+.ai-pick-name { font-weight: 600; }
+.ai-pick-desc { font-size: 0.85rem; color: var(--text-muted); }
+.ai-badge {
+    margin-left: 0.4rem; padding: 0.05rem 0.45rem; border-radius: 999px; font-size: 0.72rem; font-weight: 600;
+    background: var(--neon-cyan); color: #0b0620; vertical-align: middle;
+}
+
+/* "Our terms have changed": what changed, above the usual points. */
+.terms-whats-new {
+    margin: 0 0 0.8rem; padding: 0.6rem 0.8rem; border-left: 3px solid var(--neon-cyan);
+    background: var(--bg-secondary); border-radius: 6px;
+}
+
+/* Windows whose header and buttons stay put while only the middle scrolls:
+   the AI setup screens and the terms. */
+.modal-content.fixed-footer { display: flex; flex-direction: column; max-height: 90vh; overflow: hidden; }
+.fixed-footer .modal-header, .fixed-footer .form-actions { flex: 0 0 auto; }
+.fixed-footer .modal-body { flex: 1 1 auto; overflow-y: auto; min-height: 0; padding-bottom: 1rem; }
+.fixed-footer .form-actions { margin-top: 0; }
+.ai-setup #ai-setup-back { margin-right: auto; }
+.ai-pick.selected { border-color: var(--neon-cyan); box-shadow: 0 0 0 2px var(--neon-cyan) inset; background: rgba(0, 240, 255, 0.08); }
+.ai-pick:hover:not(.selected) { border-color: var(--border-color, var(--neon-purple)); }
+
+/* The free start, as a gift to accept (Shawn, Nov 2026). */
+.ai-gift {
+    text-align: center; padding: 1.4rem 1.2rem 1rem; border-radius: 14px;
+    background: radial-gradient(ellipse at top, rgba(0, 255, 255, 0.10), transparent 70%), var(--bg-secondary);
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
+}
+.ai-gift-art { font-size: 3.6rem; line-height: 1; margin-bottom: 0.6rem; }
+.ai-gift h4 { margin: 0 0 0.5rem; font-size: 1.35rem; }
+.ai-gift p { margin: 0 auto 1rem; max-width: 30rem; color: var(--text-secondary); line-height: 1.5; }
+.btn-link {
+    background: none; border: none; padding: 0.3rem 0.4rem; cursor: pointer;
+    color: var(--text-secondary); text-decoration: underline; font: inherit; font-size: 0.92rem;
+}
+.btn-link:hover { color: var(--text-primary); }
+
+/* Connecting GitHub: the reasons, then the one-time code while GitHub waits. */
+/* The first run's GitHub step: the mark, a green Recommended, what it's for. */
+.github-hero {
+    text-align: center; padding: 1.4rem 1.2rem 1.1rem; border-radius: 14px;
+    border: 1px solid var(--border-accent);
+    background: radial-gradient(ellipse at top, rgba(43, 255, 136, 0.10), transparent 65%), var(--bg-secondary);
+}
+.github-hero-mark { color: var(--text-primary); line-height: 0; margin-bottom: 0.7rem; }
+.github-hero.done .github-hero-mark { color: #2bd576; }
+.badge-recommended {
+    display: inline-block; padding: 0.15rem 0.65rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+    letter-spacing: 0.02em; background: #22c55e; color: #052e16; box-shadow: 0 0 12px rgba(34, 197, 94, 0.45);
+}
+.github-hero-intro { margin: 0.8rem auto 0.9rem; max-width: 30rem; color: var(--text-secondary); line-height: 1.5; }
+.github-why { list-style: none; display: inline-block; text-align: left; margin: 0 auto 0.4rem; padding: 0; line-height: 1.8; }
+.github-why li::before { content: '✓'; color: #22c55e; font-weight: 700; margin-right: 0.55rem; }
+.github-hero .github-code { margin-top: 0.4rem; }
+.github-code { text-align: center; }
+.github-code .github-actions { justify-content: center; }
+.github-code-value {
+    font-family: var(--font-mono, monospace); font-size: 2rem; letter-spacing: 0.18em; font-weight: 700;
+    padding: 0.6rem 1rem; margin: 0.4rem auto; display: inline-block; border-radius: 10px;
+    background: var(--bg-secondary); border: 1px dashed var(--neon-cyan);
+}
+.github-connected { font-size: 1.05rem; }
+.github-token-fallback { margin-top: 1rem; }
+.github-token-fallback summary { cursor: pointer; color: var(--text-secondary); }
+
+/* --- Add Project (Nov 2026) --------------------------------------------------- */
+
+.btn-add-project {
+    background: transparent;
+    color: var(--neon-cyan);
+    border: 1px solid var(--neon-cyan);
+    font-weight: 600;
+    white-space: nowrap;
+}
+.btn-add-project:hover { background: rgba(var(--glow-rgb), 0.12); }
+
+/* Add Project's six ways in: a 3×2 grid (two columns on a narrow window).
+   The first, Create with AI, carries its colours. */
+.kind-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.8rem; }
+@media (max-width: 760px) { .kind-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.kind-grid .kind-option { padding: 1.1rem 1rem; }
+.kind-describe-card {
+    border-color: var(--neon-purple) !important;
+    background:
+        radial-gradient(ellipse at top left, rgba(236, 72, 153, 0.22), transparent 65%),
+        radial-gradient(ellipse at bottom right, rgba(0, 255, 255, 0.10), transparent 65%),
+        var(--card-bg) !important;
+    box-shadow: 0 0 18px rgba(168, 85, 247, 0.22);
+}
+.kind-describe-card:hover, .kind-describe-card:focus-visible { border-color: var(--neon-pink) !important; box-shadow: 0 0 26px rgba(236, 72, 153, 0.35); }
+.kind-icon-github { color: var(--text-primary); display: inline-flex; }
+
+/* Importing: the account's repositories, then a link. */
+.import-connect { padding: 0.9rem 1rem; border-radius: 10px; background: var(--bg-secondary); border: 1px dashed var(--border-accent); margin-bottom: 1rem; }
+.import-connect p { margin: 0 0 0.6rem; }
+.import-repos-head { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; margin-bottom: 0.4rem; }
+.import-repos-head label { font-weight: 600; }
+.import-repos-head input {
+    flex: 0 1 16rem; font: inherit; font-size: 0.85rem; padding: 0.3rem 0.55rem; border-radius: 6px;
+    color: var(--text-primary); background: var(--card-bg); border: 1px solid var(--border-subtle);
+}
+.import-repos {
+    max-height: 18rem; overflow-y: auto; display: flex; flex-direction: column; gap: 0.35rem;
+    padding: 0.2rem; margin-bottom: 1rem; border-radius: 10px; border: 1px solid var(--border-subtle);
+}
+.import-repo {
+    display: grid; grid-template-columns: 1fr auto; gap: 0.1rem 0.8rem; text-align: left;
+    padding: 0.55rem 0.7rem; border-radius: 8px; border: 1px solid transparent;
+    background: transparent; color: var(--text-primary); font: inherit; cursor: pointer;
+}
+.import-repo:hover { background: var(--card-hover); }
+.import-repo.selected { border-color: var(--neon-cyan); background: rgba(var(--glow-rgb), 0.08); }
+.import-repo-name { font-weight: 600; }
+.import-repo-owner { color: var(--text-muted); font-weight: 400; }
+.import-repo-private {
+    margin-left: 0.4rem; padding: 0 0.4rem; border-radius: 999px; font-size: 0.68rem; font-weight: 500;
+    border: 1px solid var(--border-accent); color: var(--text-secondary); vertical-align: 1px;
+}
+.import-repo-desc { grid-column: 1; font-size: 0.8rem; color: var(--text-secondary); }
+.import-repo-when { grid-column: 2; grid-row: 1; font-size: 0.72rem; color: var(--text-muted); white-space: nowrap; align-self: center; }
+.import-more { margin: 0 0 1rem; }
+.import-more summary { cursor: pointer; color: var(--text-secondary); margin-bottom: 0.6rem; }
+
+/* --- Which AI: cards with logos ------------------------------------------------ */
+
+.ai-logo-sm { flex-basis: 30px; width: 30px; height: 30px; border-radius: 8px; }
+.ai-logo-sm img { width: 18px; height: 18px; }
+.ai-logo-sm img[src$=".png"] { width: 30px; height: 30px; }
+.profile-choice { align-items: center; }
+
+.create-profile-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 0.6rem; }
+.create-profile-card {
+    display: flex; align-items: center; gap: 0.75rem; text-align: left;
+    padding: 0.7rem 0.8rem; border-radius: 12px; cursor: pointer;
+    font: inherit; color: var(--text-primary);
+    background: var(--card-bg); border: 1.5px solid var(--border-subtle);
+    transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.create-profile-card:hover { border-color: var(--border-accent); transform: translateY(-1px); }
+.create-profile-card.selected { border-color: var(--neon-cyan); box-shadow: 0 0 0 1px var(--neon-cyan), 0 0 14px rgba(var(--glow-rgb), 0.18); }
+.create-profile-text { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+.create-profile-name { font-weight: 600; }
+.create-profile-detail { font-size: 0.78rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.create-profile-add { border-style: dashed; color: var(--text-secondary); }
+.create-profile-add .ai-logo { font-size: 1.2rem; }
+
+/* Create with AI's idea box: the main thing in the window. */
+#create-stage-idea textarea#create-idea {
+    font-size: 1.05rem; min-height: 6rem; padding: 0.8rem 0.9rem; border-radius: 10px;
+}
+#create-stage-idea > .form-group > label[for="create-idea"] { font-size: 1.1rem; font-weight: 600; }
+
+/* The first run's one backdrop, under all of its windows (renderer.ts,
+   setSetupCurtain). The windows' own backdrops go clear over it, so moving
+   from one to the next never shows the app behind. */
+#setup-curtain {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 999;
+    align-items: center;
+    justify-content: center;
+    background-color: rgba(0, 0, 0, 0.8);
+    backdrop-filter: blur(5px);
+}
+:root.setup-curtain #setup-curtain { display: flex; }
+:root.setup-curtain .modal { background-color: transparent; backdrop-filter: none; }
+:root.setup-curtain .modal.show { animation: none; }
+/* Only seen between two windows, while the next one gets ready. */
+.setup-curtain-mark { opacity: 0.55; animation: setup-curtain-breathe 1.4s ease-in-out infinite; }
+@keyframes setup-curtain-breathe { 50% { opacity: 0.2; transform: scale(0.94); } }
+
+/* A button whose click is waiting on something. */
+.btn.busy { pointer-events: none; opacity: 0.75; position: relative; }
+.btn.busy::after {
+    content: ''; display: inline-block; width: 0.8em; height: 0.8em; margin-left: 0.5em; vertical-align: -0.1em;
+    border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+    animation: preview-spin 0.8s linear infinite;
+}
+
+/* "Which AI builds it", drawn attention to when the idea arrives from Add Project. */
+.ask-attention { animation: ask-attention 0.8s ease-in-out 3; border-radius: 12px; }
+@keyframes ask-attention { 50% { box-shadow: 0 0 0 3px var(--neon-cyan), 0 0 22px rgba(var(--glow-rgb), 0.45); } }
+.project-ai-profile .create-profile-list { margin-top: 0.3rem; }
+
+/* Start all / Stop all: the icon and its words. */
+.icon-btn.icon-labeled { width: auto; padding: 0 0.8rem 0 0.65rem; gap: 0.4rem; font: 600 0.85rem 'Inter', sans-serif; white-space: nowrap; }
+
+/* No projects yet: only the Add Project button, big, on the left under the search. */
+.project-grid .project-card.placeholder.empty-add {
+    background: none !important; border: none !important; box-shadow: none !important;
+    padding: 0.6rem 0; display: flex; flex-direction: row; align-items: center; justify-content: flex-start;
+    grid-column: 1 / -1; max-width: none; justify-self: stretch;
+}
+.project-grid .project-card.placeholder.empty-add::before { display: none; }
+/* Filled and glowing: on an empty Home it's the only thing to do. */
+.btn-add-project.btn-add-project-lg {
+    font-size: 1.2rem; padding: 0.95rem 2.6rem; border: none; border-radius: 14px; color: #06121f;
+    background: linear-gradient(135deg, var(--neon-cyan), var(--accent-blue, #3da9ff));
+    box-shadow: 0 0 24px rgba(var(--glow-rgb), 0.55), 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.btn-add-project.btn-add-project-lg:hover { filter: brightness(1.12); transform: translateY(-1px); }
+
+/* Zeltro's key used up: said once, warmly, then on to the person's own AI. */
+.starter-out { text-align: center; padding: 0.4rem 0.6rem 0.2rem; }
+.starter-out-art { font-size: 3.2rem; line-height: 1; margin-bottom: 0.6rem; }
+.starter-out h4 { margin: 0 0 0.5rem; font-size: 1.3rem; }
+.starter-out p { margin: 0 auto 0.6rem; max-width: 28rem; color: var(--text-secondary); line-height: 1.5; }
+.starter-out-kept { font-size: 0.9rem; color: var(--text-muted) !important; }
+
+/* A window doing setup work (setModalBusy): nothing to close it with. */
+.modal.busy-lock .modal-close,
+.modal.busy-lock .hide-when-busy { display: none !important; }
+
+/* Send, attach and dictate: one column, one width (Shawn, Nov 2026). */
+.dock-live .tile-compose-actions > button { width: 100%; min-width: 46px; justify-content: center; }
+.dock-live .tile-compose-actions .compose-send { height: 34px; }
+
+/* LOCAL / LAN against their own address, not left in a fixed slot (Shawn, Nov 2026). */
+.url-row .url-scope { text-align: right; padding-right: 0.4rem; }
+.dock-controls .url-row + .url-row { margin-left: 0.6rem; }
+
+/* Clear the message box: a small × in its corner, only with text in it. */
+.compose-input-wrap { position: relative; flex: 1 1 auto; min-width: 0; display: flex; }
+.compose-input-wrap .tile-compose-input { flex: 1 1 auto; padding-right: 2rem; }
+.compose-clear {
+    display: none; position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; padding: 0;
+    align-items: center; justify-content: center; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--border-subtle); background: var(--bg-secondary); color: var(--text-muted);
+}
+.compose-clear.shown { display: inline-flex; }
+.compose-clear:hover { color: var(--neon-pink); border-color: var(--neon-pink); }
+.compose-clear .icon { width: 13px; height: 13px; }
+
+/* The project's "works without asking" switch, in its panel. */
+.dock-toggle { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.82rem; color: var(--text-secondary); cursor: pointer; }
+.dock-toggle input { accent-color: var(--neon-cyan); }
+
+/* "The AI is asking you something": over the message box while it waits. */
+.ask-banner { display: none; align-items: center; gap: 0.6rem; margin: 0.4rem 0.5rem 0; padding: 0.5rem 0.7rem;
+    border-radius: 8px; border: 1px solid #f59e0b; background: color-mix(in srgb, var(--bg-secondary) 85%, #f59e0b);
+    color: var(--text-primary); font-size: 0.86rem; }
+.tab-dock.asking .ask-banner, .session-view.asking .ask-banner { display: flex; }
+.ask-banner-icon { font-size: 1.2rem; }
+.ask-banner-text { flex: 1 1 auto; min-width: 0; }
+.ask-banner .btn { white-space: nowrap; }
+
+/* The dock's Terminal / Notices tabs, and the Notices list. */
+.dock-tabs { flex: 0 0 auto; display: flex; gap: 0.2rem; padding: 0.3rem 0.5rem 0; border-bottom: 1px solid var(--border-subtle); }
+.dock-tab { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.3rem 0.75rem; border: 1px solid transparent; border-bottom: none;
+    border-radius: 7px 7px 0 0; background: none; color: var(--text-muted); font: inherit; font-size: 0.8rem; cursor: pointer; position: relative; top: 1px; }
+.dock-tab .icon { width: 14px; height: 14px; }
+.dock-tab.active { color: var(--text-primary); background: var(--bg-primary); border-color: var(--border-subtle); }
+.dock-tab-count { display: none; min-width: 1.2rem; padding: 0 0.3rem; border-radius: 999px; background: var(--neon-pink); color: #fff;
+    font-size: 0.7rem; font-weight: 700; text-align: center; }
+.dock-notices { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0.4rem 0.6rem 0.8rem; }
+.notices-head { display: flex; justify-content: flex-end; margin-bottom: 0.4rem; }
+.notices-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+.notices-empty { color: var(--text-muted); font-size: 0.85rem; padding: 1rem 0; text-align: center; }
+.notice { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.55rem 0.7rem; border-radius: 8px;
+    background: var(--card-bg); border: 1px solid var(--border-subtle); border-left: 4px solid #38bdf8; }
+.notice-success { border-left-color: #22c55e; }
+.notice-warning { border-left-color: #f59e0b; }
+.notice-danger { border-left-color: #ef4444; }
+.notice-icon { font-size: 1rem; line-height: 1.3; width: 1.2rem; text-align: center; }
+.notice-info .notice-icon { color: #38bdf8; } .notice-success .notice-icon { color: #22c55e; }
+.notice-warning .notice-icon { color: #f59e0b; } .notice-danger .notice-icon { color: #ef4444; }
+.notice-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.86rem; }
+.notice-message { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 0.8rem/1.4 'JetBrains Mono', ui-monospace, monospace; color: var(--text-secondary); }
+.notice-body time { font-size: 0.72rem; color: var(--text-muted); }
+.agent-toast-success { border-left-color: #22c55e; }

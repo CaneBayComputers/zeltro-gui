@@ -34,10 +34,9 @@ export const LANGUAGES: Language[] = [
   { code: 'fr', name: 'French', native: 'Français', agentName: 'French' },
   { code: 'de', name: 'German', native: 'Deutsch', agentName: 'German' },
   { code: 'zh-Hans', name: 'Chinese (Simplified)', native: '简体中文', agentName: 'Simplified Chinese' },
-  { code: 'ja', name: 'Japanese', native: '日本語', agentName: 'Japanese' },
-  // Hindi in Latin script, the way it is typed day to day. Code-switching with
-  // English technical terms is natural here and the catalogue leans into it.
-  { code: 'hi-Latn', name: 'Hinglish', native: 'Hinglish', agentName: 'Hinglish (Hindi written in Latin script, mixing English technical terms naturally)' }
+  { code: 'ja', name: 'Japanese', native: '日本語', agentName: 'Japanese' }
+  // Hinglish (hi-Latn) was dropped in Nov 2026 (Shawn): not an official
+  // language, and not one people pick. A saved choice of it reads as English.
 ];
 
 /**
@@ -87,8 +86,6 @@ export function getLanguage(): string {
 /** The locale Intl should format numbers, dates and plurals for. */
 export function intlLocale(code: string = current): string {
   if (code === PSEUDO) return 'en';
-  // Hinglish formats like Indian English: 1,00,000 and dd/mm/yyyy.
-  if (code === 'hi-Latn') return 'en-IN';
   return code;
 }
 
@@ -105,7 +102,6 @@ export function matchLanguage(locale: string | undefined): string {
     return /(-hant|-tw|-hk|-mo)/.test(tag) ? 'en' : 'zh-Hans';
   }
   const base = tag.split('-')[0];
-  if (base === 'hi') return 'hi-Latn';
   return LANGUAGES.some((l) => l.code === base) ? base! : 'en';
 }
 

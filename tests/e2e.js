@@ -293,7 +293,7 @@ async function run() {
     // The splash fades over 0.5s; let it finish so the capture is the dashboard.
     await win.waitForTimeout(600);
     await screenshot(win, '01-dashboard');
-    for (const id of ['create-ai', 'start-all', 'stop-all', 'new-project', 'clone-project']) {
+    for (const id of ['create-ai', 'start-all', 'stop-all', 'new-project']) {
       check(`header action "${id}" present`, await win.locator(t(id)).count() === 1);
     }
     // Install App folded into New Project's first step; a stray button here
@@ -407,6 +407,8 @@ async function run() {
       // URL for every running project asserted something the CLI does not
       // promise, and failed on three projects whose host entries are broken.
       const withUrl = running.filter((p) => p.local_url).map((p) => p.name);
+      // Home's card only opens it (Nov 2026); the controls are in its tab's
+      // dock. Selecting shows the tab without starting anything.
       const wrong = await win.evaluate(({ names, withUrl }) => {
         const bad = [];
         for (const name of names) {
@@ -414,15 +416,21 @@ async function run() {
             .find((c) => c.querySelector('h3')?.textContent?.trim() === name
                       || c.innerText.includes(name));
           if (!card) { bad.push(`${name}: no card`); continue; }
+          if (!/Open|Show/.test(card.querySelector('.card-open')?.textContent || '')) bad.push(`${name}: the card doesn't offer Open`);
+          if (card.querySelector('.project-actions')) bad.push(`${name}: the card has controls`);
+          const p = window.projects.find((x) => x.name === name);
+          window.selectProject(window.keyOf(p));
+          const dock = document.querySelector(`[data-testid="dock-${CSS.escape(name)}"]`);
           // Icon buttons: the name is the aria-label, up to any " — " explanation.
-          const buttons = [...card.querySelectorAll('button')]
+          const buttons = [...(dock?.querySelectorAll('.dock-controls button') || [])]
             .map((b) => (b.getAttribute('aria-label') || b.textContent).split(' — ')[0].trim());
           if (!buttons.includes('Stop')) bad.push(`${name}: offers "${buttons[0]}" not "Stop"`);
           if (!buttons.some((b) => /Modify with AI/.test(b))) bad.push(`${name}: no "Modify with AI"`);
           if (!buttons.includes('Trash')) bad.push(`${name}: destructive button is not labelled "Trash"`);
-          if (withUrl.includes(name) && !card.querySelector('.url-link')) {
-            bad.push(`${name}: CLI reports a URL but the tile shows none`);
+          if (withUrl.includes(name) && !dock?.querySelector('.url-link')) {
+            bad.push(`${name}: CLI reports a URL but its tab shows none`);
           }
+          window.closeProjectTab(window.keyOf(p));
         }
         return bad;
       }, { names: running.map((p) => p.name), withUrl });
@@ -870,7 +878,7 @@ async function run() {
       const out = {
         scopedToCard: Boolean(cr && br && br.width <= cr.width + 1 && br.height <= cr.height + 1),
         fullScreen: getComputedStyle(document.getElementById('loading-overlay')).display,
-        ownButtonsOff: [...card.querySelectorAll('.project-actions button')].every((b) => b.disabled),
+        ownButtonsOff: [...card.querySelectorAll('.card-foot button')].every((b) => b.disabled),
         othersUsable: [...document.querySelectorAll('.project-card[data-project]')]
           .filter((c) => c.dataset.project !== p)
           .every((c) => ![...c.querySelectorAll('button')].every((b) => b.disabled)),
@@ -2016,8 +2024,9 @@ async function run() {
       check('…with no price shown anywhere in it', ![empty, good, down].some((r) => /\$\s?\d|US\$|99[.,]99/.test(r.text)));
     }
 
-    // This computer's own CLI updates automatically too, on its own switch:
-    // on for the installed app, off when running from source (a dev checkout).
+    // This computer's own CLI updates itself too, quietly, on by default in
+    // every build (Shawn, Nov 2026); a checkout with commits or edits of its
+    // own is left alone.
     {
       const r = await win.evaluate(async () => {
         const ipc = require('electron').ipcRenderer;
@@ -2025,9 +2034,10 @@ async function run() {
         const out = { defaultOn: (await realInvoke.call(ipc, 'local-cli-auto')).on };
         const ran = [];
         let on = true;
+        let ahead = 0;
         ipc.invoke = async (ch, ...a) => {
           if (ch === 'local-cli-auto') return { on };
-          if (ch === 'cli-host-status' && a[0] === 'local') return { hostId: 'local', kind: 'git', local: 'aaa', remote: 'bbb', behind: 3, dirty: false };
+          if (ch === 'cli-host-status' && a[0] === 'local') return { hostId: 'local', kind: 'git', local: 'aaa', remote: 'bbb', behind: 3, dirty: false, ahead };
           if (ch === 'cli-host-update') { ran.push(a[0]); return { ok: true, output: '' }; }
           return realInvoke.call(ipc, ch, ...a);
         };
@@ -2039,6 +2049,9 @@ async function run() {
           ran.length = 0; on = false;
           await autoUpdateLocalCli();
           out.ranWhenOff = ran.slice();
+          ran.length = 0; on = true; ahead = 2;
+          await autoUpdateLocalCli();
+          out.ranWhenAhead = ran.slice();
         } finally {
           ipc.invoke = realInvoke;
           if (!hadLocal) dashboardHosts.splice(dashboardHosts.findIndex((h) => h.id === 'local'), 1);
@@ -2049,9 +2062,15 @@ async function run() {
         out.savedOff = (await realInvoke.call(ipc, 'local-cli-auto')).on;
         return out;
       });
-      check('this computer\'s CLI is left alone by default when Zeltro runs from source', r.defaultOn === false, JSON.stringify(r));
-      check('…with its switch on, a CLI that is behind gets updated; off, nothing runs',
-        JSON.stringify(r.ranWhenOn) === '["local"]' && r.ranWhenOff.length === 0, JSON.stringify(r));
+      check('this computer\'s CLI updates itself by default, even when Zeltro runs from source', r.defaultOn === true, JSON.stringify(r));
+      check('…a CLI that is behind gets updated; switched off, or with commits of its own, nothing runs',
+        JSON.stringify(r.ranWhenOn) === '["local"]' && r.ranWhenOff.length === 0 && r.ranWhenAhead.length === 0, JSON.stringify(r));
+      {
+        const rendU = require('fs').readFileSync(require('path').join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
+        check('…and the CLI is never offered in the update banner or badge: it updates itself, without a word',
+          /r\.behind > 0 && r\.id !== 'cli' && !\(r\.kind === 'app'/.test(rendU) && /updateStatus\.filter\(\(r\) => r\.behind > 0 && r\.id !== 'cli'\);/.test(rendU)
+          && !/showSuccess\(tr\('flow\.updates\.cliAutoUpdated'/.test(rendU));
+      }
       check('…and the switch is remembered', r.savedOn === true && r.savedOff === false, JSON.stringify(r));
     }
 
@@ -2135,12 +2154,17 @@ async function run() {
           ] }), 'local', true);
           renderProjects();
           const row = (n) => document.querySelector(`[data-testid="project-row-${n}"]`);
-          const ids = (n) => [...(row(n)?.querySelectorAll('[data-testid]') || [])].map((e) => e.dataset.testid);
+          // The controls are in the project's tab (Nov 2026).
+          const tabOf = (n) => { selectProject(projectKey('local', n)); return document.querySelector(`[data-testid="dock-${n}"]`); };
+          const ids = (n) => { const d = tabOf(n); const out = [...(d?.querySelectorAll('[data-testid]') || []), ...(row(n)?.querySelectorAll('[data-testid]') || [])]
+            .map((e) => e.dataset.testid); closeProjectTab(projectKey('local', n)); return out; };
           out.created = ids('photo-renamer');
           out.added = ids('old-scripts');
           out.missing = ids('gone-folder');
-          out.pathText = row('photo-renamer')?.querySelector('.folder-path')?.textContent || '';
-          out.missingText = row('gone-folder')?.textContent || '';
+          out.pathText = tabOf('photo-renamer')?.querySelector('.folder-path')?.textContent || '';
+          closeProjectTab(projectKey('local', 'photo-renamer'));
+          out.missingText = (tabOf('gone-folder')?.textContent || '') + (row('gone-folder')?.textContent || '');
+          closeProjectTab(projectKey('local', 'gone-folder'));
           out.dot = row('photo-renamer')?.querySelector('.project-status-dot')?.className || '';
           out.stoppedFilter = projects.filter(isStopped).length;
 
@@ -2240,9 +2264,9 @@ async function run() {
         /stay where they are/.test(r.asked[0] || '') && /trash/.test(r.asked[1] || '')
         && JSON.stringify(r.removeArgs) === '[["old-scripts","--json-output"],["photo-renamer","--json-output"]]', JSON.stringify(r.asked));
       check('New Project offers a plain folder and adding an existing one',
-        ['kind-framework', 'kind-app', 'kind-folder', 'kind-existing'].every((k) => r.kinds.includes(k)), r.kinds.join(','));
+        ['kind-import', 'kind-framework', 'kind-app', 'kind-folder', 'kind-existing'].every((k) => r.kinds.includes(k)), r.kinds.join(','));
       check('…but not where that host\'s CLI has no folder projects yet',
-        r.kindsOldCli.join(',') === 'kind-framework,kind-app', r.kindsOldCli.join(','));
+        r.kindsOldCli.filter((k) => k !== 'kind-describe').join(',') === 'kind-import,kind-framework,kind-app', r.kindsOldCli.join(','));
       check('…adding one browses this computer, and turns the CLI\'s error code into a sentence',
         r.addFormShown && r.browseShown && /already added, as “old-scripts”/.test(r.addError), r.addError);
       check('…and opening New Project again shows only the machine choice, not the last form or the kinds',
@@ -2520,23 +2544,22 @@ async function run() {
       check('…a wrong password says so, and cancelling gives nothing', ui.none === null && /didn't work/.test(ui.wrongText), ui.wrongText);
     }
 
-    // --- Clone modal (mode selector added during the CLI re-sync) -------
-    console.log('\nclone');
-    await win.click(t('clone-project'));
-    await win.waitForSelector('#clone-project-modal.show', { timeout: 5000 });
-    check('clone modal opens', await win.isVisible('#clone-project-modal'));
-
-    const modes = await win.locator(`${t('clone-mode')} option`).evaluateAll(
-      (opts) => opts.map((o) => o.value)
-    );
-    check('clone offers all three required modes',
-      ['work-directly', 'fork', 'new-repo'].every((m) => modes.includes(m)),
-      modes.join(', '));
-    check('clone defaults to work-directly',
-      await win.locator(t('clone-mode')).inputValue() === 'work-directly');
-
-    await screenshot(win, '04-clone-modal');
-    await win.click('#clone-project-modal .modal-close');
+    // --- Import (Add Project's GitHub option; was the Clone window) -----
+    console.log('\nimport');
+    check('the header says Add Project, and there is no separate clone button',
+      /Add Project/.test(await win.textContent(t('new-project'))) && await win.locator(t('clone-project')).count() === 0);
+    await win.evaluate(() => window.cloneProject());
+    await win.waitForSelector(`${t('import-form')}:visible`, { timeout: 8000 }).catch(() => {});
+    check('importing opens Add Project on the import form', await win.isVisible(t('import-form')));
+    const modes = await win.locator(`${t('import-mode')} option`).evaluateAll((opts) => opts.map((o) => o.value));
+    check('import offers all three of zeltro clone\'s modes',
+      ['work-directly', 'fork', 'new-repo'].every((m) => modes.includes(m)), modes.join(', '));
+    check('import defaults to work-directly', await win.locator(t('import-mode')).inputValue() === 'work-directly');
+    await win.waitForSelector(`${t('import-repos')}, ${t('import-connect')}`, { timeout: 20000 }).catch(() => {});
+    check('import lists the GitHub account\'s repositories, or offers to connect GitHub',
+      await win.locator(t('import-repos')).count() === 1 || await win.locator(t('import-connect')).count() === 1);
+    await screenshot(win, '04-import');
+    await win.evaluate(() => window.closeAllModals());
     await win.waitForTimeout(200);
 
     // --- New Project modal ----------------------------------------------
@@ -3280,7 +3303,9 @@ async function run() {
     // The tab opens on the profile list; the form is one step in.
     check('AI tab opens on the profile list', await win.isVisible(t('ai-profile-list'))
       && !(await win.isVisible('#ai-agent')));
-    await win.click(t('ai-profile-add'));
+    // Add opens the AI setup screens (Nov 2026); the editor is for changing a
+    // profile, so it is opened the way Edit does.
+    await win.evaluate(() => window.editAiProfile(''));
     await win.waitForSelector('#ai-agent', { state: 'visible', timeout: 15000 });
     check('adding a profile reveals the agent form and how it signs in',
       await win.isVisible('#ai-agent') && await win.isVisible(t('ai-auth-choices')));
@@ -3408,8 +3433,11 @@ async function run() {
     await win.evaluate(() => { document.getElementById('ai-api-base').value = ''; });
     await win.selectOption('#ai-agent', 'claude');
     await win.waitForTimeout(250);
-    check('claude is offered no OpenAI-shaped endpoint chips',
-      await win.locator('#ai-endpoint-presets .endpoint-chip').count() === 0);
+    // Only Anthropic-shaped addresses: OpenRouter's /api and Ollama's root
+    // (0.14+), never an OpenAI-style /v1.
+    check('claude is offered only Anthropic-shaped endpoint chips: OpenRouter and Ollama',
+      JSON.stringify(await win.locator('#ai-endpoint-presets .endpoint-chip').evaluateAll((c) => c.map((x) => x.getAttribute('title'))))
+        === JSON.stringify(['https://openrouter.ai/api', 'http://localhost:11434']));
 
     await win.selectOption('#ai-agent', 'codex');
     await win.waitForTimeout(250);
@@ -3796,22 +3824,25 @@ async function run() {
         await open(first);
         const placed = await win.evaluate((n) => {
           const view = document.querySelector(`[data-testid="session-${CSS.escape(n)}"]`);
+          const dock = document.querySelector(`[data-testid="dock-${CSS.escape(n)}"]`);
+          const tabView = document.querySelector(`[data-testid="project-view-${CSS.escape(n)}"]`);
           const ws = document.getElementById('workspace').getBoundingClientRect();
-          const v = view?.getBoundingClientRect();
+          const t = tabView?.getBoundingClientRect();
           const list = document.getElementById('projects-grid');
           return {
-            inWorkspace: !!view && document.getElementById('workspace').contains(view),
+            inDock: !!view && !!dock && dock.contains(view),
             inList: !!view && list.contains(view),
-            // Fills it: the same box as the workspace, give or take a pixel.
-            fills: !!v && Math.abs(v.width - ws.width) < 2 && Math.abs(v.height - ws.height) < 2,
+            // The tab fills the workspace, give or take a pixel.
+            fills: !!t && Math.abs(t.width - ws.width) < 2 && Math.abs(t.height - ws.height) < 2,
+            tab: !!document.querySelector(`[data-testid="tab-${CSS.escape(n)}"].active`),
             badge: !!document.querySelector(`[data-testid="row-session-${CSS.escape(n)}"]`),
-            selected: document.querySelector('.project-row.selected')?.dataset.project === n
+            homeHidden: getComputedStyle(document.getElementById('home-view')).display === 'none'
           };
         }, first);
-        check('a session opens in the workspace, not in the project list',
-          placed.inWorkspace && !placed.inList, JSON.stringify(placed));
-        check('the session fills the workspace top to bottom, edge to edge', placed.fills, JSON.stringify(placed));
-        check('its row is selected and carries a session badge', placed.badge && placed.selected, JSON.stringify(placed));
+        check('a session opens in its project\'s tab, in the dock, not on Home',
+          placed.inDock && !placed.inList && placed.homeHidden, JSON.stringify(placed));
+        check('the project\'s tab fills the workspace top to bottom, edge to edge', placed.fills, JSON.stringify(placed));
+        check('its tab is showing and its card carries a session badge', placed.badge && placed.tab, JSON.stringify(placed));
         await screenshot(win, '08-workspace-session');
 
         // The list is rebuilt on every poll; the terminal must not notice.
@@ -3854,15 +3885,16 @@ async function run() {
           const two = await win.evaluate(([a, b]) => ({
             count: window.__terminalCount(),
             active: window.__activeSession()?.project,
-            firstHidden: getComputedStyle(document.querySelector(`[data-testid="session-${CSS.escape(a)}"]`)).display === 'none'
+            firstHidden: document.querySelector(`[data-testid="session-${CSS.escape(a)}"]`).offsetParent === null
           }), [first, second]);
           check('opening another project hides the first session without ending it',
             two.count === 2 && two.active === second && two.firstHidden, JSON.stringify(two));
 
-          // The list is the tab strip: selecting a row brings its session back.
-          await win.click(`[data-testid="project-row-${first}"] .row-name`);
+          // Its tab brings it back. (Not the card on Home: that would start a
+          // stopped project.)
+          await win.click(`[data-testid="tab-${first}"]`);
           await win.waitForTimeout(300);
-          check('selecting a row brings its session back',
+          check('selecting a project\'s tab brings its session back',
             (await win.evaluate(() => window.__activeSession()?.project)) === first);
         }
 
@@ -3989,27 +4021,18 @@ async function run() {
               return null;
             };
 
+            // Questions go in the chat now (Shawn, Nov 2026): `gui ask` is
+            // refused, with that said, and no dialog opens.
             let id = await ask('ask', { question: 'Push to the new repo now?', options: ['Yes', 'Not yet'], default: 'Yes' });
-            await win.waitForSelector('#gui-dialog-modal.show', { timeout: 8000 });
-            check('an agent\'s question opens a dialog naming the project that asked',
-              (await win.textContent('#gui-dialog-title')).includes(first)
-              && (await win.textContent(t('gui-dialog-text'))) === 'Push to the new repo now?');
-            await screenshot(win, '33-agent-ask');
-            await win.click(t('gui-dialog-button-1'));
             let r = await reply(id);
-            check('the chosen answer goes back to the agent', r?.status === 'ok' && r.result?.answer === 'Yes', JSON.stringify(r));
+            check('an agent\'s pop-up question is refused, telling it to ask in the chat',
+              r?.status === 'refused' && /chat/i.test(r.error || '') && !(await win.isVisible('#gui-dialog-modal.show')), JSON.stringify(r));
             const perm = (fsG.statSync(pathG.join(guiDir, 'replies')).mode & 0o777).toString(8);
             check('replies are private to the user', perm === '700', perm);
 
-            id = await ask('ask', { question: 'Deploy?', options: ['Go'] });
-            await win.waitForSelector('#gui-dialog-modal.show', { timeout: 8000 });
-            await win.click(t('gui-dialog-button-0'));
-            r = await reply(id);
-            check('dismissing a question tells the agent it was declined', r?.status === 'declined', JSON.stringify(r));
-
             // Withdrawn: the CLI gave up waiting after the app had picked the
             // request up, and left gui/cancel/<id>. The dialog closes, unanswered.
-            id = await ask('ask', { question: 'Still there?', options: ['Yes'] });
+            id = await ask('secret', { name: 'WITHDRAWN_KEY', file: '.env' });
             await win.waitForSelector('#gui-dialog-modal.show', { timeout: 8000 });
             fsG.mkdirSync(pathG.join(guiDir, 'cancel'), { recursive: true });
             fsG.writeFileSync(pathG.join(guiDir, 'cancel', id), '');
@@ -4044,10 +4067,13 @@ async function run() {
             check('a danger notification shows, titled with the project',
               (await win.textContent(t('agent-toast-danger'))).includes(`${first}: Deploy failed`));
             await ask('notify', { level: 'warning', title: 'Low disk' });
-            await ask('notify', { level: 'info', title: 'Tests passed' });
-            await win.waitForSelector(t('agent-toast-info'), { timeout: 8000 });
-            check('info, warning and danger each look different',
-              await win.locator(t('agent-toast-warning')).count() === 1);
+            await ask('notify', { level: 'info', title: 'Admin login', message: 'user: admin  password: suite' });
+            await ask('notify', { level: 'success', title: 'Header is blue now' });
+            await win.waitForSelector(t('agent-toast-success'), { timeout: 8000 });
+            check('info, success, warning and danger each look different',
+              await win.locator(t('agent-toast-warning')).count() === 1 && await win.locator(t('agent-toast-info')).count() === 1);
+            check('…and each is kept in the project\'s Notices list',
+              await win.evaluate((n) => (projectNotices.get(projectKey('local', n)) || []).map((x) => x.level).join(','), first) === 'success,info,warning,danger');
             await screenshot(win, '35-agent-notifications');
             await win.evaluate(() => document.querySelectorAll('.agent-toast').forEach((e) => e.remove()));
 
@@ -4074,16 +4100,6 @@ async function run() {
               const dir = await win.evaluate(() => require('electron').ipcRenderer.invoke('get-projects-dir-on', 'local'));
               const env = { ...process.env, ZELTRO_BUS_DIR: TEST_BUS_DIR, ZELTRO_GUI_SESSION: sid };
               const cwd = pathG.join(dir, first);
-              const child = require('child_process').spawn('zeltro',
-                ['gui', 'ask', 'Real CLI round trip?', '--option', 'Yes', '--option', 'No'], { cwd, env });
-              let out = '';
-              child.stdout.on('data', (d) => { out += d; });
-              const exited = new Promise((res) => child.on('close', res));
-              await win.waitForSelector('#gui-dialog-modal.show', { timeout: 10000 });
-              await win.click(t('gui-dialog-button-1'));
-              const code = await exited;
-              check('zeltro gui ask round-trips through the app and prints the answer', code === 0 && out.trim() === 'Yes',
-                `exit ${code}: ${out}`);
               const note = require('child_process').spawnSync('zeltro',
                 ['gui', 'notify', '--level', 'warning', 'From the real CLI'], { cwd, env, encoding: 'utf8' });
               await win.waitForSelector(t('agent-toast-warning'), { timeout: 8000 }).catch(() => {});
@@ -4419,7 +4435,7 @@ async function run() {
       check('OS locales map sensibly',
         i18nMod.matchLanguage('es-MX') === 'es' && i18nMod.matchLanguage('pt_BR.UTF-8') === 'pt'
         && i18nMod.matchLanguage('zh-CN') === 'zh-Hans' && i18nMod.matchLanguage('zh-TW') === 'en'
-        && i18nMod.matchLanguage('hi-IN') === 'hi-Latn' && i18nMod.matchLanguage('xx') === 'en');
+        && i18nMod.matchLanguage('hi-IN') === 'en' && i18nMod.matchLanguage('xx') === 'en');
       await win.evaluate(() => window.setUiLanguage('en'));
       await win.waitForTimeout(300);
     }
@@ -4435,7 +4451,87 @@ async function run() {
       check('with no profiles, there is no default and the list says AI is optional',
         await win.isVisible(t('ai-profiles-empty')) && (await win.evaluate(() => window.__defaultAiProfile())) === '');
 
+      // Add: the AI setup screens, the same ones as the first run.
       await win.click(t('ai-profile-add'));
+      await win.waitForSelector('#ai-setup-modal.show', { timeout: 8000 });
+      check('Add opens the AI setup screens, starting with the AI, Claude first and recommended',
+        await win.evaluate(() => {
+          const first = document.querySelector('.ai-pick');
+          // Clicking a card only selects it; Continue (always on screen) goes on.
+          return first?.getAttribute('data-testid') === 'ai-choice-claude' && first.classList.contains('selected')
+            && !!first.querySelector('.ai-badge') && /selectAiSetupChoice/.test(first.getAttribute('onclick') || '')
+            && !!document.querySelector('#ai-setup-modal .form-actions [data-testid="ai-setup-continue"]')
+            && !/\bCLI\b/.test(document.getElementById('ai-setup-step')?.textContent || '');
+        }));
+      await win.evaluate(() => window.closeAiSetup());
+
+      // The free start comes first, "use our key to try it out" (Nov 2026), and the GitHub step
+      // after the AI. The main-process answers are stood in for: no claim and
+      // no GitHub sign-in leave this machine.
+      const stub = (handlers) => app.evaluate(({ ipcMain, BrowserWindow }, list) => {
+        global.__stubbed = global.__stubbed || {};
+        for (const [name, body] of Object.entries(list)) {
+          if (!global.__stubbed[name]) global.__stubbed[name] = ipcMain._invokeHandlers.get(name);
+          ipcMain.removeHandler(name);
+          // eslint-disable-next-line no-new-func
+          ipcMain.handle(name, new Function('BrowserWindow', `return async (e, ...a) => { ${body} }`)(BrowserWindow));
+        }
+      }, handlers);
+      const unstub = () => app.evaluate(({ ipcMain }) => {
+        for (const [name, h] of Object.entries(global.__stubbed || {})) { ipcMain.removeHandler(name); ipcMain.handle(name, h); }
+        global.__stubbed = {};
+      });
+      await stub({ 'starter-status': 'return { available: true };', 'starter-claim': "return { ok: false, reason: 'used_up' };" });
+      await win.click(t('ai-profile-add'));
+      await win.waitForSelector(t('ai-gift'), { state: 'visible', timeout: 8000 });
+      check('with the free start there, the setup opens on it: use Zeltro\'s key, or no thanks',
+        await win.evaluate(() => /Zeltro's key/.test(document.querySelector('[data-testid="ai-setup-continue"]')?.textContent || '')
+          && !!document.querySelector('[data-testid="ai-gift-decline"]')
+          && getComputedStyle(document.getElementById('ai-setup-skip')).display === 'none'
+          && !/\$|dollar|gift|\bCLI\b/i.test(document.getElementById('ai-setup-step')?.textContent || '')));
+      await screenshot(win, '38-ai-gift');
+      await win.click(t('ai-gift-decline'));
+      await win.waitForSelector(t('ai-choice-claude'), { state: 'visible', timeout: 5000 });
+      check('"no thanks" goes on to choosing an AI, Claude selected, with a way back',
+        await win.evaluate(() => document.querySelector('[data-testid="ai-choice-claude"]')?.classList.contains('selected')
+          && getComputedStyle(document.getElementById('ai-setup-back')).display !== 'none'));
+      await win.click(t('ai-setup-back'));
+      await win.waitForSelector(t('ai-gift'), { state: 'visible', timeout: 5000 });
+      await win.click(t('ai-setup-continue'));
+      await win.waitForSelector(t('ai-choice-claude'), { state: 'visible', timeout: 8000 });
+      check('a gift that turns out to be gone says so and goes on to choosing an AI',
+        (await win.textContent(t('ai-setup-error'))).length > 0, await win.textContent(t('ai-setup-error')));
+      await win.evaluate(() => window.closeAiSetup());
+
+      await stub({
+        'github-setup-asked': 'return false;',
+        'get-github-status': "return { installed: true, loggedIn: !!global.__ghDone, login: 'octo-test' };",
+        'github-web-login-start': `const w = BrowserWindow.getAllWindows()[0];
+          setTimeout(() => w.webContents.send('github-login-event', { id: 'x', event: 'code', code: 'ABCD-1234' }), 100);
+          setTimeout(() => { global.__ghDone = true; w.webContents.send('github-login-event', { id: 'x', event: 'done' }); }, 900);
+          return { ok: true, id: 'x' };`
+      });
+      await win.evaluate(() => window.maybeOfferGithub());
+      await win.waitForSelector('#ai-setup-modal.show', { timeout: 5000 });
+      check('the GitHub step: recommended, skippable, one button to connect',
+        await win.evaluate(() => /GitHub/.test(document.getElementById('ai-setup-title')?.textContent || '')
+          && /Lovable/.test(document.getElementById('ai-setup-step')?.textContent || '') && !!document.querySelector('.github-hero svg') && !!document.querySelector('.badge-recommended') && !/GitHub CLI/.test(document.getElementById('ai-setup-step')?.textContent || '')
+          && getComputedStyle(document.getElementById('ai-setup-skip')).display !== 'none'
+          && /Connect GitHub/.test(document.querySelector('[data-testid="ai-setup-continue"]')?.textContent || '')));
+      await win.click(t('ai-setup-continue'));
+      await win.waitForSelector(t('github-code'), { state: 'visible', timeout: 5000 });
+      check('…which shows the one-time code while GitHub waits', (await win.textContent(t('github-code'))) === 'ABCD-1234'
+        && await win.evaluate(() => document.querySelector('[data-testid="ai-setup-continue"]').disabled));
+      await screenshot(win, '39-github-code');
+      await win.waitForSelector(t('github-connected'), { state: 'visible', timeout: 5000 });
+      check('…and says who is connected once GitHub has approved', /octo-test/.test(await win.textContent(t('github-connected'))));
+      await win.click(t('ai-setup-continue'));
+      await win.waitForTimeout(400);
+      check('…then the step closes', !(await win.isVisible('#ai-setup-modal.show')));
+      await unstub();
+      await app.evaluate(() => { delete global.__ghDone; });
+
+      await win.evaluate(() => window.editAiProfile(''));
       await win.waitForSelector(t('ai-profile-name'), { state: 'visible' });
       check('a new profile does not offer "None" as its agent',
         await win.evaluate(() => !document.querySelector('#ai-agent option[value=""]')));
@@ -4487,7 +4583,9 @@ async function run() {
       await win.evaluate(() => window.showCreateWithAI());
       await win.waitForSelector('#create-ai-modal.show', { timeout: 8000 });
       await win.waitForTimeout(500);
-      check('Create with AI pre-selects the default profile', (await win.inputValue(t('create-profile'))) === created.id);
+      check('Create with AI pre-selects the default profile, as a card with its logo',
+        await win.evaluate((id) => { const c = document.querySelector('#create-profiles .create-profile-card.selected');
+          return c?.dataset.id === id && !!c.querySelector('.ai-logo'); }, created.id));
       await win.evaluate(() => window.closeAllModals());
 
       // Deleting the only (default) profile leaves Zeltro with no AI.
@@ -4601,6 +4699,44 @@ async function run() {
           /shutdown\.exe \/r \/fw/.test(mainW) && /id="wsl-bios-help"/.test(htmlW)
           && /wslFailReason === 'wsl\.check\.vtDisabled'/.test(rendW) && /if \(s\.afterFirmware\)/.test(rendW)
           && /wslAfterFirmware: false/.test(mainW));
+        // Windows first run, Nov 2026: the per-machine installer does the
+        // admin-only part, so the app asks nothing and just carries on.
+        const pkgW = JSON.parse(fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'package.json'), 'utf8'));
+        const nshW = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'packaging/installer.nsh'), 'utf8');
+        const prepW = W.parseWindowsPrepare('﻿{"version":1,"at":1000,"virtualization":"off","features":"enabled","restart":true,"wslUpdate":"updated","error":""}');
+        check('the installer is per-machine and turns on WSL on a fresh install only, with the restart on its finish page',
+          pkgW.build.nsis.perMachine === true && /\$\{ifNot\} \$\{isUpdated\}[\s\S]*windows-prepare\.ps1[\s\S]*\$\{If\} \$0 == 3010\s*SetRebootFlag true/.test(nshW)
+          && /Sysnative\\WindowsPowerShell/.test(nshW)
+          && fsW.existsSync(pathW.join(require('./helpers').ROOT, 'packaging/windows-prepare.ps1')));
+        // The progress page shows it on one line and cut the first version off
+        // mid-word (seen on the HP laptop, Nov 2026).
+        const prepLinesW = [...nshW.matchAll(/LangString zeltroPrepareWsl \d+ "(.*)"/g)].map(m => m[1]);
+        check('the installer\'s WSL status line fits on its progress page, in all 7 installer languages',
+          prepLinesW.length === 7 && prepLinesW.every(l => l.length <= 85));
+        check('what the installer did is read back: its restart is pending until Windows boots after it',
+          prepW && prepW.virtualization === 'off' && W.prepareStatus(prepW, 999).restartPending
+          && !W.prepareStatus(prepW, 1001).restartPending && W.prepareStatus(prepW, 1001).prepared
+          && !W.prepareStatus(W.parseWindowsPrepare('{"at":1,"features":"enabled","wslUpdate":"failed"}'), 2).prepared
+          && W.parseWindowsPrepare('nonsense') === null && !W.prepareStatus(null, 1).prepared);
+        check('the app asks for admin once, for the features and the WSL update together',
+          /const alsoUpdate = !\(await runtimeCurrent\(\)\);/.test(mainW) && /\.\.\.\(alsoUpdate \? \['try \{'/.test(mainW)
+          && /prepPending && !saved/.test(mainW) && /'wsl\.setup\.rebootBodyAdmin'/.test(rendW));
+        // Shawn, Nov 2026: no lead line and no marketing bullets, just the steps.
+        check('the first screen is just the steps, and carries on by itself after the installer',
+          !/id="wsl-setup-lead"/.test(htmlW) && !/id="wsl-setup-payoff"/.test(htmlW) && /class="wsl-what"/.test(htmlW)
+          && !/list\.style\.display = wslPhase === 'idle'/.test(rendW)
+          && /s\.prepared && localStorage\.getItem\('zeltro-wsl-autostart'\) !== 'done'/.test(rendW));
+        check('the setup screen counts being shown, the choice made, and the BIOS help and its outcome',
+          /track\('wsl_setup_shown'/.test(rendW) && /track\('wsl_setup_choice'/.test(rendW)
+          && /track\('wsl_bios_shown'/.test(rendW) && /track\('wsl_bios_after'/.test(rendW)
+          && /wslSetupClosed\(\);\n\}/.test(rendW) && /reportUsage\('wsl_installer'/.test(mainW));
+        const signW = require(pathW.join(require('./helpers').ROOT, 'scripts/azure-sign.js'));
+        const fullW = { endpoint: 'e', account: 'a', profile: 'p', publisher: 'CN=x' };
+        const credsW = { AZURE_TENANT_ID: 't', AZURE_CLIENT_ID: 'c', AZURE_CLIENT_SECRET: 's' };
+        check('Windows builds are code signed only when the Azure account and credentials are all there',
+          pkgW.build.win.sign === 'scripts/azure-sign.js' && !pkgW.build.win.publisherName
+          && /AZURE_TENANT_ID/.test(signW.whyNotSigning({ endpoint: '' }, {}, 'win32'))
+          && signW.whyNotSigning(fullW, credsW, 'win32') === '' && signW.whyNotSigning(fullW, credsW, 'linux') !== '');
       }
       {
         // The app preview shows whatever page a project serves, inside an app
@@ -4612,44 +4748,42 @@ async function run() {
           /webviewTag: true/.test(mainP) && /will-attach-webview/.test(mainP) && /delete prefs\.preload/.test(mainP)
           && /prefs\.nodeIntegration = false/.test(mainP) && /prefs\.sandbox = true/.test(mainP)
           && /setWindowOpenHandler[\s\S]{0,160}action: 'deny'/.test(mainP));
-        // Tabs since Oct 2026 (Shawn): App and Terminal, one at a time, the
-        // message box under both; every session opens on the terminal (Shawn,
-        // Oct 2026: on the app, a first-run setup looked like nothing happening),
-        // and the terminal is never fitted while hidden.
-        check('the preview and the terminal are tabs of the session, and folder projects get only the terminal',
-          /view\.appendChild\(tabs\);\s*view\.appendChild\(preview\);\s*view\.appendChild\(viewport\);\s*view\.appendChild\(compose\);/.test(rendP)
+        // Tabs since Nov 2026 (Shawn): Home's grid only opens projects; each
+        // project's tab is its app, with a dock beside it (right, bottom or
+        // its own window) holding the controls, the terminal and the message
+        // box. A folder project is all dock. A hidden terminal is never fitted.
+        check('a project\'s tab is its app with a dock beside it, and folder projects get only the dock',
+          /<div class="tab-body">\s*<div class="session-preview">/.test(rendP) && /<div class="dock-session"><\/div>/.test(rendP)
           && /if \(isFolder\(project\)\) return null;/.test(rendP)
-          && !/if \(!session\.view\.classList\.contains\('no-preview'\)\) setSessionTab\(session, 'preview'\);/.test(rendP)
-          && /const first: SessionTab = 'terminal';/.test(rendP)
-          && /sessionTab\(session\) !== 'terminal'\) return;/.test(rendP));
+          && /\.session-view\.no-preview \.tab-body > \.tab-dock \{ flex: 1 1 auto;/.test(fsW.readFileSync(pathW.join(R, 'src/styles.css'), 'utf8'))
+          && /if \(!session\.view\.classList\.contains\('active'\)\) return;/.test(rendP));
+        check('the dock\'s own window is the only one the page may open, and it gets the page\'s styles, theme and functions',
+          /frameName === 'zeltro-dock' && \(url === '' \|\| url === 'about:blank'\)/.test(mainP)
+          && /window\.open\('', 'zeltro-dock'/.test(rendP) && /querySelectorAll\('link\[rel="stylesheet"\], style'\)/.test(rendP)
+          && /new MutationObserver\(\(\) => mirrorTheme\(\)\)/.test(rendP) && /typeof v === 'function' && !\(k in w\)/.test(rendP)
+          && /session\.term\.open\(session\.pane\)/.test(rendP));
+        check('closing a project\'s AI session keeps its tab; closing the tab ends the session',
+          /function killTerminal[^]*?renderDockIdle\(tab\)/.test(rendP) && /function closeProjectTab[^]*?killTerminal\(session\.id\)/.test(rendP));
         check('a preview of a dev server still starting (502/503/504) says so and retries',
           /\[502, 503, 504\]\.includes\(e\.httpResponseCode\) && startingTries < 20/.test(rendP));
         check('the agent can refresh the preview, and a finished turn refreshes it',
           /case 'preview': \{[^]*?refreshSessionPreview\(src\.session, path\)/.test(rendP)
           && /if \(event === 'turn-done' \|\| event === 'build-done'\) refreshSessionPreview\(src\.session\);/.test(rendP));
-        // With the terminal behind its tab, the message box says the agent is
-        // working and shows what it says it is doing (Shawn, Oct 2026).
-        check('the message box shows when the agent is working, and a panel beside it with what it is doing',
+        // The message box says the agent is working; the panel beside it with
+        // what the agent said it was doing was dropped (Shawn, Nov 2026), and
+        // `zeltro gui status` is still accepted, quietly.
+        check('the message box shows when the agent is working; no "what it is doing" panel; gui status still accepted',
           /session\.view\.classList\.toggle\('agent-busy', working\)/.test(rendP)
-          && /term\.onTitleChange\(/.test(rendP) && /case 'status': \{[^]*?setAgentSummary\(src\.session/.test(rendP)
-          && /a\.event === 'turn-done' && typeof a\.message === 'string'\) setAgentSummary/.test(rendP));
+          && !/agent-summary/.test(rendP) && /case 'status': \{[^}]*return;/.test(rendP));
         check('an agent can screenshot its app (off screen when another project is showing) and file a bug in Bugsink',
           /case 'screenshot': \{[^]*?screenshotForAgent\(src\.session, path\)/.test(rendP)
           && /classList\.add\('capturing'\)/.test(rendP) && /Promise\.race\(\[page\.capturePage\(\)/.test(rendP)
           && /case 'report': \{[^]*?type: 'AgentReport'[^]*?redact: \[src\.project\]/.test(rendP));
-        // Found dry-running the Lovable migration video (Oct 2026).
-        check('a question in the terminal turns the session to it, and back to the app once answered',
-          /const TERMINAL_QUESTION = \/Enter to confirm\|trust this folder/.test(rendP) && /checkTerminalQuestion\(session\);/.test(rendP)
-          && /session\.promptSwitched && sessionTab\(session\) === 'terminal'\) setSessionTab\(session, 'preview'\)/.test(rendP));
         check('the uploads folder is kept out of git through .git/info/exclude, never the project\'s .gitignore',
           /EXCLUDE_UPLOADS_SCRIPT\(path\.dirname\(dir\)\)/.test(mainP) && /\.git\/info\/exclude/.test(mainP)
           && /EXCLUDE_UPLOADS_SCRIPT\(`\$\{projectsDir\}\/\$\{projectName\}`\)/.test(mainP));
         check('a session opened before the first capability check still gets ZELTRO_GUI_SESSION',
           /if \(!hostGuiActions\.has\(hostId\)\) await aiCapsOf\(hostId\)/.test(mainP));
-        check('the summary panel skips path-only titles and shows the agent\'s Markdown as formatting',
-          /\^\[\^\\s:\]\+:\\s\*\[~\/\]/.test(rendP) && /text\.innerHTML = summaryHtml\(/.test(rendP));
-        check('an agent\'s question can be answered by typing, not only by its options',
-          /const allowText = a\.allow_text === true \|\| options\.length === 0;/.test(rendP));
         // "Chat about element": the picker runs in a world of its own inside
         // the page, only in a preview this window owns, and freezes the page.
         const P = require(pathW.join(R, 'dist/element-picker.js'));
@@ -4847,6 +4981,134 @@ async function run() {
         !(await win.evaluate(() => window.__dashboardHosts())).some((h) => h.id === 'wsl'));
     }
 
+    // --- Sign in with OpenRouter (OAuth PKCE) ----------------------------------
+    // Pure pieces here. The handler itself was driven in the real app with the
+    // browser step intercepted (Nov 2026): a wrong state is refused and keeps
+    // waiting, a code reaches OpenRouter's exchange, and a second click replaces
+    // the first.
+    console.log('\nsign in with OpenRouter');
+    {
+      const pathO = require('path');
+      const fsO = require('fs');
+      const OR = require(pathO.join(require('./helpers').ROOT, 'dist/openrouter.js'));
+      const pk = OR.newPkce();
+      const au = new URL(OR.authUrl(51423, pk));
+      const sha = require('crypto').createHash('sha256').update(pk.verifier).digest('base64')
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      check('the sign-in sends an S256 challenge of its verifier and a localhost callback',
+        au.origin + au.pathname === 'https://openrouter.ai/auth' && au.searchParams.get('code_challenge') === sha
+        && au.searchParams.get('code_challenge_method') === 'S256'
+        && au.searchParams.get('callback_url') === 'http://localhost:51423/callback');
+      check('the callback takes a code with our state or none, and refuses another state',
+        OR.readCallback(`/callback?code=c1&state=${pk.state}`, pk.state).code === 'c1'
+        && OR.readCallback('/callback?code=c2', pk.state).code === 'c2'
+        && OR.readCallback('/callback?code=c3&state=other', pk.state).error === 'state'
+        && OR.readCallback(`/callback?state=${pk.state}`, pk.state).error === 'no_code'
+        && OR.readCallback('/favicon.ico', pk.state).error === 'not_callback');
+      check('only a successful exchange with a key in it gives a key',
+        OR.keyFromExchange(200, '{"key":"sk-or-v1-0123456789abcdef"}') === 'sk-or-v1-0123456789abcdef'
+        && OR.keyFromExchange(400, '{"key":"sk-or-v1-0123456789abcdef"}') === ''
+        && OR.keyFromExchange(200, 'not json') === '' && OR.keyFromExchange(200, '{"key":""}') === ''
+        && JSON.parse(OR.exchangeBody('c', pk)).code_verifier === pk.verifier);
+      const mainO = fsO.readFileSync(pathO.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
+      check('the callback server listens on loopback only, and the button shows only for an OpenRouter endpoint',
+        /server\.listen\(0, '127\.0\.0\.1'/.test(mainO)
+        && /editingAuth === 'endpoint' && \/\(\^\|\\\/\\\/\)openrouter\\\.ai\\\/\/i/.test(fsO.readFileSync(pathO.join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8')));
+    }
+
+    // --- AI setup screens (Nov 2026) ------------------------------------------
+    console.log('\nAI setup screens');
+    {
+      const fsA = require('fs'); const pathA = require('path'); const R = require('./helpers').ROOT;
+      const rendA = fsA.readFileSync(pathA.join(R, 'src/renderer.ts'), 'utf8');
+      const mainA = fsA.readFileSync(pathA.join(R, 'src/main.ts'), 'utf8');
+      const after = rendA.slice(rendA.indexOf('function afterTermsAccepted'), rendA.indexOf('function afterTermsAccepted') + 600);
+      check('first run: language, terms, license, then the AI, then GitHub, then WSL',
+        !/maybeSetUpAi/.test(after) && /closeLicenseNag[\s\S]{0,200}afterLicenseStep\(\)/.test(rendA)
+        && /async function afterLicenseStep[\s\S]{0,300}afterAiStep\(\)/.test(rendA)
+        && /async function afterAiStep[\s\S]{0,200}maybeOfferGithub\(\)[\s\S]{0,80}maybeResumeWslSetup/.test(rendA)
+        && /async function finishAiSetup[\s\S]{0,500}maybeOfferGithub\(\)[\s\S]{0,200}if \(firstRun\) void maybeResumeWslSetup\(\)/.test(rendA)
+        && /async function finishGithubSetup[\s\S]{0,600}maybeResumeWslSetup\(\)/.test(rendA));
+      check('GitHub waits for a host: offered after the Windows setup when there was none',
+        /if \(!host\) return false;/.test(rendA) && /wslPhase = 'done';[\s\S]{0,250}afterSetupSteps\(\)/.test(rendA));
+      check('a first run ends on Add Project, after GitHub and the PC\'s setup, when there are no projects yet',
+        /async function afterSetupSteps[\s\S]{0,600}maybeOfferGithub\(\)[\s\S]{0,300}if \(!dashboardHosts\.length \|\| projects\.length\) return;[\s\S]{0,120}createNewProject\(\)/.test(rendA)
+        && /if \(firstLaunch\) \{ setSetupCurtain\(true\); firstRunActive = true; \}/.test(rendA));
+      check('connecting GitHub is gh\'s browser sign-in on the host: code copied, GitHub opened here, git set up after',
+        /gh auth login --web /.test(mainA) && /clipboard\.writeText\(code\)/.test(mainA)
+        && /shell\.openExternal\(GITHUB_DEVICE_URL\)/.test(mainA) && /gh auth setup-git/.test(mainA));
+      check('Claude reaches OpenRouter at its Anthropic-style /api, the others at /api/v1',
+        /'openrouter-claude': \{[^}]*base: 'https:\/\/openrouter\.ai\/api' \}/.test(rendA)
+        && /openrouter: +\{[^}]*base: 'https:\/\/openrouter\.ai\/api\/v1' \}/.test(rendA)
+        && /claude: \['anthropic', 'openrouter-claude', 'custom'\]/.test(rendA));
+      const status = mainA.slice(mainA.indexOf("ipcMain.handle('starter-status'"), mainA.indexOf("ipcMain.handle('starter-claim'"));
+      check('the free start is offered without asking the server, and only claimed on the click',
+        status.length > 0 && !/postJson|fetch|https?:/.test(status) && /readUiSettings\(\)\.starterDone !== true/.test(status)
+        && /chooseAiStarter[\s\S]{0,500}'starter-claim'/.test(rendA));
+      check('a first run always shows the AI screens; only an update carries a signed-in AI over silently',
+        /const firstLaunch = !i18nState\.chosen;/.test(rendA)
+        && /agent && !firstLaunch \? await ipcRenderer\.invoke\('agent-status'/.test(rendA)
+        && /signedInAs[\s\S]{0,200}aiSetup\.how\.signedInAs/.test(rendA));
+      check('changed terms are shown again, saying they changed and what changed',
+        /const TERMS_VERSION = '2026-11-07'/.test(mainA) && /previous: before && before !== TERMS_VERSION/.test(mainA)
+        && /tr\(updated \? 'terms\.updatedTitle' : 'terms\.title'\)/.test(rendA));
+      check('a new FIRST_RUN_VERSION walks every install through the first run once, keeping its data',
+        /const FIRST_RUN_VERSION = '[\d-]+';/.test(mainA)
+        && /writeUiSettings\(\{ firstRunVersion: FIRST_RUN_VERSION, languageChosen: false, termsAccepted: '',\s*aiSetupAsked: false, githubSetupAsked: false \}\)/.test(mainA)
+        && /forceFirstRunOnce\(\); applyStoredLanguage\(\); createWindow\(\);/.test(mainA)
+        && /if \(aiProfiles\.length && !forced\)/.test(rendA));
+      check('the first run has one backdrop under all its windows, down when it ends; slow host checks never hold up a screen',
+        /if \(firstLaunch\) setSetupCurtain\(true\);/.test(rendA)
+        && /try \{ await resumeWslSetup\(\); \} finally \{ setSetupCurtain\(false\); \}/.test(rendA)
+        && /const caps = !firstLaunch \? await aiCapsFor/.test(rendA)
+        && /aiSetupGo\('how'\);\s*const host = dashboardHosts\[0\]\?\.id;/.test(rendA)
+        && /if \(firstRun\) prefetchGithubStatus\(\);/.test(rendA));
+      {
+        const G = require(pathA.join(R, 'dist/github.js'));
+        const older = "github.com\n  ✓ Logged in to github.com account octo (keyring)\n  - Active account: true\n  - Token scopes: 'gist', 'repo'\n";
+        const oldest = 'github.com\n  ✓ Logged in to github.com as octo (/x/hosts.yml)\n  ✓ Token scopes: gist, repo\n';
+        check('GitHub counts as connected on any gh, including ones without auth status --json (Ubuntu\'s 2.45)',
+          G.parseGhAuthText(older).login === 'octo' && G.parseGhAuthText(older).scopes.includes('repo')
+          && G.parseGhAuthText(oldest).login === 'octo' && !G.parseGhAuthText('You are not logged into any GitHub hosts.').loggedIn
+          && G.parseGhAuthJson('{"hosts":{"github.com":[{"login":"a","active":true,"state":"success","scopes":"repo, gist"}]}}').login === 'a'
+          && /account = parseGhAuthText\(/.test(mainA));
+      }
+      check('Report a problem goes to Bugsink as a UserReport, scrubbed, the reply email kept, from the footer and the Help menu',
+        /ipcMain\.handle\('user-report'/.test(mainA) && /type: 'UserReport'/.test(mainA) && /contact: email \|\| undefined/.test(mainA)
+        && /L\('reportProblem'\)/.test(mainA) && /showReportProblem\(\)/.test(fsA.readFileSync(pathA.join(R, 'src/index.html'), 'utf8')));
+      {
+        const instHtml = fsA.readFileSync(pathA.join(R, 'src/installer.html'), 'utf8');
+        const instTs = fsA.readFileSync(pathA.join(R, 'src/installer.ts'), 'utf8');
+        check('no way back or out while setup runs: the installer\'s Back, and the Windows setup\'s Close and ×',
+          /id="back-btn"[^>]*style="display: none;"/.test(instHtml) && /getElementById\('back-btn'\)[^;]*;\s*if \(backBtn\) backBtn\.style\.display = 'none';/.test(instTs)
+          && /el\.style\.display = wslPhase === 'running' \? 'none' : ''/.test(rendA)
+          && /m\.id === 'wsl-setup-modal' && wslPhase === 'running'/.test(rendA));
+      }
+      check('when Zeltro\'s key runs out: one styled window per computer, then the AI setup, and the new AI replaces the key',
+        /ipcMain\.handle\('starter-balance'/.test(mainA) && /starter credit is used up\|starter token is not valid/.test(rendA)
+        && /if \(await ipcRenderer\.invoke\('starter-out-notified'\)/.test(rendA) && /showModal\('starter-out-modal'\)/.test(rendA)
+        && /await openAiSetup\(false, true\)/.test(rendA) && /if \(s\.replaceStarter\) void replaceStarterProfiles\(result\.id\)/.test(rendA));
+      check('setup work can\'t be closed mid-way (Create with AI building, an app installing), and Buy a license opens on top of it, and of the overlay',
+        /setModalBusy\('create-ai-modal', stage === 'building'\)/.test(rendA) && /setModalBusy\('install-app-modal', true\)/.test(rendA)
+        && /if \(m\.id === 'terms-modal' \|\| modalLocked\(m\)\) return;/.test(rendA)
+        && /overlay\.style\.display !== 'none' && modalZ < 2001\) modalZ = 2001/.test(rendA));
+      check('Home always has its Add Project button, projects or not', /grid\.innerHTML = homeAddProject\(\) \+ hostBanner/.test(rendA));
+      check('after the agent\'s turn, Zeltro checks the preview (failed files, error/login/blank page) and tells the agent, never the same findings twice',
+        /ipcMain\.handle\('preview-health'/.test(mainA) && /ses\.webRequest\.onCompleted\(/.test(mainA)
+        && /void checkPreviewHealth\(src\.session\)/.test(rendA) && /signature === state\.last \|\| state\.sent >= 3/.test(rendA));
+      check('"works without asking" is per project, on by default, passed to each session; no per-host switches',
+        /ipcMain\.handle\('set-project-unattended'/.test(mainA) && /launch\.env\.ZELTRO_AI_UNATTENDED = unattended \? '1' : '0'/.test(mainA)
+        && /term\.cols, term\.rows, projectUnattended\(hostId, project\)\)/.test(rendA) && !/autonomyBlock\(/.test(rendA));
+      check('agent notices (info/success/warning/danger) pop up and stay in the project\'s Notices list; gui ask is retired',
+        /addProjectNotice\(src\.key, level, title, message\)/.test(rendA) && /\['info', 'success', 'warning', 'danger'\]/.test(rendA)
+        && /case 'ask': \{[^}]*refuse\('Ask the person in the chat instead\.'\)/.test(rendA));
+      check('a question in any agent\'s terminal raises "answer in the terminal", unless switched off in Settings',
+        /notifyPref\('ask'\) && \(!!session\.askEvent \|\| terminalAsking\(session\)\)/.test(rendA)
+        && /if \(seen === 0 && LINE_QUESTION\.test\(line\)\) return true;/.test(rendA));
+      check('a used-up or spent free start is never offered again',
+        /reason === 'used_up' \|\| reason === 'pool_exhausted'[^\n]*starterDone: true/.test(mainA));
+    }
+
     // --- License key, terms, usage counts and error reports -------------------
     console.log('\nlicense and telemetry');
     {
@@ -4929,7 +5191,8 @@ async function run() {
       check('a usage event holds no project, host or path', !received.usage.some((u) => /shawn|zeltro-projects|\/home\//.test(JSON.stringify(u.body))));
 
       await win.evaluate(() => refreshLicense());
-      check('the license panel shows above the projects while unlicensed', await win.isVisible(t('license-panel')));
+      check('the license bar shows across the top while unlicensed', await win.isVisible(t('license-panel'))
+        && await win.evaluate(() => document.getElementById('license-panel').getBoundingClientRect().width > window.innerWidth * 0.9));
       await screenshot(win, '36-license-panel');
       await win.evaluate(() => window.showSettings('license'));
       await win.waitForSelector(t('license-key'), { state: 'visible', timeout: 8000 });
@@ -5062,18 +5325,20 @@ async function run() {
       // A bare `exit` returns the status of `kill`, reporting failure after a
       // fully successful install.
       ['trap preserves the exit status', /trap 'rc=\$\?;/],
-      // Otherwise ./zeltro-gui/install-*.sh from the parent silently re-clones
-      // instead of installing the checkout you are standing in.
-      ['detects a local checkout', /BASH_SOURCE\[0\]/],
-      // The GUI is useless without the CLI, so it is never installable alone.
-      ['installs the CLI first', /command -v zeltro/],
-      // Ubuntu 24.04 still ships Node 18; presence is not enough.
-      ['checks the Node VERSION, not just presence', /NODE_MIN_MAJOR/],
+      // The checkout is found from the script's own path, so running it from
+      // the parent directory still uses the checkout it sits in.
+      ['finds its checkout from its own path', /BASH_SOURCE\[0\]/],
+      // The CLI is installed by the CLI's own installer, from its checkout.
+      ['installs the CLI with its own installer', /bash "\$CLI_DIR\/install-ubuntu\.sh"/],
+      // Node through nvm at the version the workstation runs.
+      ['pins Node through nvm', /nvm alias default "\$NODE_MAJOR"/],
       // node-pty must match Electron's ABI or the embedded terminal fails.
       ['rebuilds native modules for Electron', /electron\/rebuild/]
     ];
 
-    for (const file of ['install-ubuntu.sh', 'install-fedora.sh', 'install-arch.sh', 'install-mac.sh']) {
+    // Developer setup only (Nov 2026): people install the packaged app, which
+    // installs the CLI itself; the per-platform source installers are gone.
+    for (const file of ['setup-dev.sh']) {
       const full = pathMod.join(ROOT, file);
       check(`${file} exists and is executable`,
         fsMod.existsSync(full) && (fsMod.statSync(full).mode & 0o111) !== 0);
@@ -5211,7 +5476,7 @@ async function run() {
       ['|& pipe', /\|&/]
     ];
     for (const file of ['scripts/zeltro-sync.sh', 'scripts/zeltro-gui-dev.sh',
-                        'install-mac.sh', 'packaging/after-install.sh']) {
+                        'packaging/after-install.sh']) {
       const full = pathMod.join(ROOT, file);
       if (!fsMod.existsSync(full)) { check(`${file} exists`, false); continue; }
       // Strip full-line comments before matching. A comment explaining WHY
@@ -5449,83 +5714,12 @@ async function run() {
       check('a downloaded update waits for the person to restart', /update-install-app/.test(rows.ready));
     }
 
-    // Arch-only landmines, both from the CLI's installer.
-    const archBody = fsMod.readFileSync(pathMod.join(ROOT, 'install-arch.sh'), 'utf8');
-    check('arch initialises the pacman keyring', /pacman-key --init/.test(archBody));
-    check('arch warns when the running kernel was replaced',
-      /usr\/lib\/modules\/\$\(uname -r\)/.test(archBody));
-
     // The menu entry must invoke the launcher. `zeltro gui` is not a CLI
     // subcommand — it printed "Unknown command: gui" and did nothing.
     const desktop = fsMod.readFileSync(
       pathMod.join(ROOT, 'packaging/debian-package/usr/share/applications/zeltro-gui.desktop'), 'utf8');
     check('desktop entry execs the launcher, not a nonexistent subcommand',
       /^Exec=zeltro-gui$/m.test(desktop), desktop.match(/^Exec=.*$/m)?.[0] || '');
-
-    // Windows will only pin a shortcut to the taskbar when its target is a real
-    // executable; a .bat target is silently refused, with no error to explain
-    // why the option is missing. So the shortcut must point at electron.exe.
-    const winBody = fsMod.readFileSync(pathMod.join(ROOT, 'scripts/install-windows.ps1'), 'utf8');
-    const target = winBody.match(/\$sc\.TargetPath\s*=\s*(.*)/)?.[1] || '';
-    check('windows shortcut targets electron.exe so it can be pinned',
-      /electron\.exe/.test(target) && !/\.bat/.test(target), target);
-    check('windows shortcut passes the built entrypoint as an argument',
-      /\$sc\.Arguments\s*=\s*'dist\\main\.js'/.test(winBody));
-
-    // The shortcut script is GENERATED, so reading the source proves nothing:
-    // `'dist\main.js'` inside a template literal produces `dist` + `main.js`,
-    // because \m is not an escape and the backslash is silently dropped. That
-    // shipped once. So run the built function with child_process stubbed out,
-    // decode the command it would have executed, and assert on the real script.
-    {
-      const built = fsMod.readFileSync(pathMod.join(ROOT, 'dist/main.js'), 'utf8');
-      const at = built.indexOf('function refreshWindowsShortcuts');
-      check('the built main.js still has refreshWindowsShortcuts', at >= 0);
-      if (at >= 0) {
-        let depth = 0; let end = -1;
-        for (let j = built.indexOf('{', at); j < built.length; j++) {
-          if (built[j] === '{') depth++;
-          else if (built[j] === '}') { depth--; if (depth === 0) { end = j + 1; break; } }
-        }
-        let cmd = '';
-        // eslint-disable-next-line no-eval
-        const fn = eval(`(${built.slice(at, end).replace('function refreshWindowsShortcuts', 'function')})`
-          .replace('child_process_1.execSync', 'CAPTURE'));
-        // eslint-disable-next-line no-unused-vars
-        global.CAPTURE = (c) => { cmd = c; return ''; };
-        fn('C:\\zeltro-gui');
-        const b64 = (cmd.match(/-EncodedCommand (\S+)/) || [])[1] || '';
-        const script = Buffer.from(b64, 'base64').toString('utf16le');
-
-        check('generated script quotes the repo path verbatim, not JSON-escaped',
-          script.includes("$repo = 'C:\\zeltro-gui'"), script.split('\n')[1] || '');
-        check('generated script keeps single backslashes in its paths',
-          script.includes("'node_modules\\electron\\dist\\electron.exe'")
-          && script.includes("'assets\\icon.ico'")
-          && script.includes("'dist\\main.js'")
-          && !/\\\\/.test(script),
-          script);
-        check('generated script targets electron.exe, never a .bat',
-          /electron\.exe/.test(script) && !/\.bat/.test(script));
-      }
-    }
-
-    // Anything the installer writes INTO the checkout has to be gitignored.
-    // The launcher was not, so every Windows install had an untracked file in
-    // its tree, `git status --porcelain` was never empty, and the in-app
-    // updater refused every update as "uncommitted changes". Nobody on Windows
-    // could update from the app at all.
-    const ignored = fsMod.readFileSync(pathMod.join(ROOT, '.gitignore'), 'utf8')
-      .split('\n').map((l) => l.trim());
-    for (const m of winBody.matchAll(/Set-Content -Path \$(\w+)/g)) {
-      const assigned = winBody.match(
-        new RegExp(`\\$${m[1]}\\s*=\\s*["']([^"'\\n]+)["']`));
-      const target = assigned?.[1] || '';
-      if (!target.includes('$REPO_DIR')) continue;   // outside the checkout
-      const name = target.split('\\').pop();
-      check(`installer-generated ${name} is gitignored`,
-        ignored.includes(name), `add ${name} to .gitignore`);
-    }
   } finally {
     await app.close();
     fakeServer.close();

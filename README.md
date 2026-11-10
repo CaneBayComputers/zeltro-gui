@@ -45,13 +45,14 @@ Installed copies update themselves from zeltro-releases (**Updates** in the foot
 
 ### From this checkout (development)
 
-The shell installers here set up from the checkout itself, so the code you have is the code that runs. They're for development, and re-running one is safe:
+On Ubuntu, Debian or Linux Mint, clone this repo and run `setup-dev.sh` from it. It sets the machine up to develop Zeltro: the CLI checkout beside this one (installed by the CLI's own installer), Node 20 through nvm, the build, the tools for tests and releases, and a "Zeltro" menu entry that runs the app from source. Re-running it is safe.
 
 ```bash
-./install-ubuntu.sh          # or install-fedora.sh / install-arch.sh / install-mac.sh
+git clone -b dev https://github.com/CaneBayComputers/zeltro-gui.git ~/repos/zeltro/zeltro-gui
+~/repos/zeltro/zeltro-gui/setup-dev.sh
 ```
 
-`scripts/install-windows.ps1` does the same on Windows. `npm start` runs the app straight from the checkout, and `npm run test:e2e` runs the suite.
+`npm start` runs the app straight from the checkout, and `npm run test:e2e` runs the suite.
 
 ### Release packages
 
@@ -90,7 +91,7 @@ Versions up to and including 1.0.0-beta.2 were released under the MIT License. [
 ## Support
 
 - 📧 canebaycomputers@gmail.com
-- 🐛 [Issues](https://github.com/CaneBayComputers/zeltro-gui/issues)
+- 🐛 Problems: **Report a problem** in the app (Help menu, or the link at the bottom of Home); no account needed
 - 📖 [Zeltro documentation](https://zeltro.ai/guide/)
 
 ---

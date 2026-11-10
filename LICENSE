@@ -1,6 +1,6 @@
 ZELTRO GUI — END USER LICENSE AGREEMENT
 
-Version 2026-09-29
+Version 2026-11-07
 
 Copyright (c) 2024-2026 Shawn Welch, doing business as Cane Bay Computers &
 Mobile ("Cane Bay Computers", "we", "us"). All rights reserved.
@@ -58,17 +58,24 @@ You may not, and may not let anyone else:
 
 4. USAGE COUNTS AND ERROR REPORTS
 
-The Software sends us usage counts (which features are used) and error
-reports. This is required to use the Software and cannot be switched off.
-Error reports have file paths, usernames, computer names and tokens removed
-before they leave your computer. Your code, prompts, files, project names and
-keys are never sent. When a license key is entered, the Software checks it with
-our license server, sending the key, an install ID (a random identifier made
-when the Software first runs), the app version and your operating system. Our
-servers record the IP address each of these comes from, for security, abuse
-prevention and rough location. The details, including how long anything is
-kept, are in our privacy policy at https://zeltro.ai/privacy, which forms
-part of this agreement.
+The Software sends us usage counts (which features are used) and error reports.
+This is required to use the Software and cannot be switched off. Error reports
+have file paths, usernames, computer names and tokens removed before they leave
+your computer. Your code, prompts, files, project names and keys are never sent
+to us, with one exception. If you choose the free starter credit we may offer
+new installs, the AI it provides runs through our server: your prompts, and the
+code and files that AI reads or writes for you, pass through our server to
+OpenRouter and on to the AI model's provider, under our account. We don't keep
+that content. We keep only usage records (token counts and cost) against your
+install ID. Taking the credit also sends a one-way scrambled (hashed)
+identifier of your computer, so that each computer gets it once. Once you
+connect your own AI, nothing passes through us. When a license key is entered,
+the Software checks it with our license server, sending the key, an install ID
+(a random identifier made when the Software first runs), the app version and
+your operating system. Our servers record the IP address each of these comes
+from, for security, abuse prevention and rough location. The details, including
+how long anything is kept, are in our privacy policy at
+https://zeltro.ai/privacy, which forms part of this agreement.
 
 5. THIRD-PARTY SERVICES AND SOFTWARE
 

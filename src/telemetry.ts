@@ -73,6 +73,8 @@ export interface ErrorInfo {
   level?: 'error' | 'warning';
   /** What the person saw with it, such as a command's output. Scrubbed; the last 8000 characters go. */
   details?: string | undefined;
+  /** An email the person typed in to be answered at (a report from the app's form). Kept as typed. */
+  contact?: string | undefined;
 }
 
 interface Frame { function?: string; filename?: string; lineno?: number; colno?: number; in_app?: boolean }
@@ -123,7 +125,7 @@ export function errorEnvelope(err: ErrorInfo, ctx: ReportContext, scrubOpts: Scr
     level: err.level || 'error',
     release: `zeltro-gui@${ctx.release}`,
     environment: 'production',
-    user: { id: ctx.installId },
+    user: { id: ctx.installId, ...(err.contact && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(err.contact) ? { email: err.contact.slice(0, 200) } : {}) },
     tags: { process: err.process, platform: ctx.platform, arch: ctx.arch, language: ctx.language, handled: String(!!err.handled) },
     contexts: { os: { name: ctx.platform, version: ctx.osVersion }, app: { app_version: ctx.release } },
     exception: {

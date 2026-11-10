@@ -248,6 +248,10 @@
       ],
       "icon": "assets/icon.ico",
       "legalTrademarks": "Zeltro",
+      "sign": "scripts/azure-sign.js",
+      "signingHashAlgorithms": [
+        "sha256"
+      ],
       "files": [
         "dist/**/*",
         "src/**/*",
@@ -275,8 +279,7 @@
     },
     "nsis": {
       "oneClick": false,
-      "perMachine": false,
-      "allowElevation": true,
+      "perMachine": true,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,

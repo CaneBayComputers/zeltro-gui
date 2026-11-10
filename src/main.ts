@@ -11,9 +11,14 @@ import {
   WSL_HOST_ID, DEFAULT_DISTRO, CLI_INSTALLER_URL, WslHostRecord, WslFiles, WslStreamDecoder,
   wslExe, wslArgs, shq, stripAnsi, decodeWslOutput, distroListed, linuxUserName, windowsBuild,
   assessBuild, assessVirtualization, classifyInstallFailure, uacDeclined, wslReason, wslFiles, readWslHost,
-  writeWslHost, readSetupState, writeSetupState, rebootedSince
+  writeWslHost, readSetupState, writeSetupState, rebootedSince, parseWindowsPrepare, prepareStatus,
+  WindowsPrepare
 } from './wsl';
-import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage, webContents } from 'electron';
+import {
+  newPkce, authUrl, readCallback, exchangeBody, keyFromExchange, OPENROUTER_KEYS_URL, SIGN_IN_TIMEOUT_MS
+} from './openrouter';
+import { parseGhAuthJson, parseGhAuthText } from './github';
+import { app, BrowserWindow, ipcMain, dialog, IpcMainInvokeEvent, Menu, shell, safeStorage, webContents, clipboard } from 'electron';
 import * as path from 'path';
 import { spawn, spawnSync, ChildProcess, execSync } from 'child_process';
 import * as fs from 'fs';
@@ -107,6 +112,23 @@ function createWindow(): void {
     // Matches the default theme's --bg-primary so the base colour is never a
     // colour the app does not use.
     backgroundColor: '#0f0f23'
+  });
+
+  // The dock in its own window (renderer.ts, openPopout): the only window the
+  // page may open. Anything else it tries to open goes to the real browser.
+  mainWindow.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (frameName === 'zeltro-dock' && (url === '' || url === 'about:blank')) {
+      return { action: 'allow', overrideBrowserWindowOptions: {
+        width: 640, height: 900, autoHideMenuBar: true, title: 'Zeltro', backgroundColor: '#0f0f23',
+        icon: path.join(__dirname, '../assets/icon.png')
+      } };
+    }
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  // It goes when the main window does, so the app doesn't stay open behind it.
+  mainWindow.on('closed', () => {
+    for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.close();
   });
 
   mainWindow.once('ready-to-show', () => {
@@ -622,6 +644,7 @@ function buildAppMenu(): void {
       label: L('help'),
       submenu: [
         { label: L('about'), click: () => { mainWindow?.webContents.executeJavaScript('openAboutModal()'); } },
+        { label: L('reportProblem'), click: () => { mainWindow?.webContents.executeJavaScript('showReportProblem()'); } },
         { type: 'separator' },
         { label: L('buyLicense'), click: () => { mainWindow?.webContents.executeJavaScript('showBuyLicense()'); } },
         { label: L('enterKey'), click: () => { mainWindow?.webContents.executeJavaScript("showSettings('license')"); } },
@@ -681,6 +704,16 @@ interface UiSettings {
   wslAfterFirmware?: boolean;
   /** The optional first-run AI setup has been offered (or a profile made). */
   aiSetupAsked?: boolean;
+  /** The first run's "connect GitHub" step was shown (or wasn't needed). */
+  githubSetupAsked?: boolean;
+  /** The FIRST_RUN_VERSION this install last walked through the first run for. */
+  firstRunVersion?: string;
+  /** This computer's free starter credit was claimed, used up or ran out: don't offer it again. */
+  starterDone?: boolean;
+  /** "Zeltro's key is used up" was shown (once per computer). */
+  starterOutNotified?: boolean;
+  /** The installer's WSL step (windows-prepare.json `at`) has been counted. */
+  prepareReported?: number;
 }
 
 function uiSettingsPath(): string {
@@ -796,6 +829,8 @@ interface AiProfileStore {
   profiles: StoredAiProfile[];
   /** "host:project" -> the profile that project's AI uses. Unset: the default. */
   projects: Record<string, string>;
+  /** "host:project" -> false when its AI asks before each step. Unset: it doesn't (Shawn, Nov 2026). */
+  unattended?: Record<string, boolean>;
 }
 
 function aiProfilesPath(): string {
@@ -819,7 +854,12 @@ function readAiProfiles(): AiProfileStore {
     for (const [key, id] of Object.entries(raw.projects && typeof raw.projects === 'object' ? raw.projects : {})) {
       if (typeof id === 'string' && profiles.some((p) => p.id === id)) projects[key] = id;
     }
-    return { defaultId, profiles, projects };
+    // Only "off" is stored; on is the default.
+    const unattended: Record<string, boolean> = {};
+    for (const [key, on] of Object.entries(raw.unattended && typeof raw.unattended === 'object' ? raw.unattended : {})) {
+      if (on === false) unattended[key] = false;
+    }
+    return { defaultId, profiles, projects, unattended };
   } catch {
     return { defaultId: '', profiles: [], projects: {} };
   }
@@ -835,8 +875,22 @@ ipcMain.handle('get-ai-profiles', async () => {
     defaultId: store.defaultId,
     // hasKey, never the key.
     profiles: store.profiles.map(({ apiKey, ...rest }) => ({ ...rest, hasKey: !!apiKey })),
-    projects: store.projects
+    projects: store.projects,
+    unattended: store.unattended || {}
   };
+});
+
+// Whether a project's AI works without asking before each step: per
+// project, on unless turned off (Shawn, Nov 2026). Passed to each session as
+// ZELTRO_AI_UNATTENDED (zeltro-cli afe9ca1), which wins over the agent's own
+// global setting for that run.
+ipcMain.handle('set-project-unattended', async (_event: IpcMainInvokeEvent, hostId: string, project: string, on: boolean) => {
+  const store = readAiProfiles();
+  const key = `${hostId}:${project}`;
+  store.unattended = store.unattended || {};
+  if (on) delete store.unattended[key]; else store.unattended[key] = false;
+  writeAiProfiles(store);
+  return { ok: true };
 });
 
 // Which profile a project's AI runs as. '' clears it, back to the default.
@@ -1441,62 +1495,6 @@ function runNpm(dir: string, args: string[]): { code: number; out: string } {
   }
 }
 
-/**
- * Create or refresh the Windows Desktop and Start Menu shortcuts.
- *
- * The installer does this too, but the in-app updater is how most people
- * actually take a new version, and it only pulled and built. So anyone who
- * installed before the shortcuts existed never got them, and anyone who had
- * the old ones kept a target that cannot be pinned to the taskbar. Refreshing
- * here means updating in the app is enough.
- *
- * Kept in step with scripts/install-windows.ps1 — same target, arguments and
- * icon. Change one, change the other.
- */
-function refreshWindowsShortcuts(repoDir: string): { ok: boolean; out: string } {
-  // NOT JSON.stringify. PowerShell has no backslash escapes, so a JSON-quoted
-  // path arrives with every separator doubled — "C:\\dir". Windows collapses
-  // duplicate separators when resolving a path, so TargetPath still worked and
-  // the breakage hid; Arguments, WorkingDirectory and IconLocation are stored
-  // as written, and the shortcut came out with a doubled icon path and
-  // `dist\\main.js` as its argument. A single-quoted PowerShell literal is
-  // verbatim, with '' as the only escape.
-  const psLiteral = (v: string) => `'${v.replace(/'/g, "''")}'`;
-
-  // Targets electron.exe rather than a .bat because Windows silently refuses
-  // to pin a batch file to the taskbar.
-  const ps = `
-$ErrorActionPreference = 'Stop'
-$repo = ${psLiteral(repoDir)}
-$exe  = Join-Path $repo 'node_modules\\electron\\dist\\electron.exe'
-if (-not (Test-Path $exe)) { throw "electron.exe not found at $exe" }
-$icon = Join-Path $repo 'assets\\icon.ico'
-$shell = New-Object -ComObject WScript.Shell
-foreach ($p in @(
-    (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Zeltro.lnk'),
-    (Join-Path ([Environment]::GetFolderPath('Programs')) 'Zeltro.lnk'))) {
-    $sc = $shell.CreateShortcut($p)
-    $sc.TargetPath = $exe
-    $sc.Arguments = 'dist\\main.js'
-    $sc.WorkingDirectory = $repo
-    $sc.Description = 'Zeltro - local development environments'
-    if (Test-Path $icon) { $sc.IconLocation = $icon }
-    $sc.Save()
-}
-`.trim();
-  try {
-    // -EncodedCommand avoids every layer of quoting between here and
-    // PowerShell; the script has backslashes, quotes and $ in it.
-    const encoded = Buffer.from(ps, 'utf16le').toString('base64');
-    execSync(`powershell -NoProfile -NonInteractive -EncodedCommand ${encoded}`, {
-      cwd: repoDir, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 60000
-    });
-    return { ok: true, out: '' };
-  } catch (error: any) {
-    return { ok: false, out: ((error.stdout || '') + (error.stderr || '')).trim() };
-  }
-}
-
 function git(dir: string, args: string[]): { code: number; out: string } {
   try {
     const out = execSync(`git ${args.join(' ')}`, {
@@ -1887,6 +1885,7 @@ const CLI_STATUS_SCRIPT = [
   '  g fetch --quiet origin 2>/dev/null || echo FETCH=failed',
   '  echo "REMOTE=$(g rev-parse --short @{u} 2>/dev/null)"',
   '  echo "BEHIND=$(g rev-list --count HEAD..@{u} 2>/dev/null)"',
+  '  echo "AHEAD=$(g rev-list --count @{u}..HEAD 2>/dev/null)"',
   'else',
   '  u=$(g rev-parse --abbrev-ref --symbolic-full-name @{u} 2>/dev/null)',
   '  r=$(g ls-remote origin "refs/heads/${u#*/}" 2>/dev/null | cut -f1)',
@@ -1908,6 +1907,8 @@ interface CliHostStatus {
   /** Behind, by a count only a fetch could give. */
   behindUnknown?: boolean;
   dirty: boolean;
+  /** Commits here that aren't upstream: a checkout someone works in. Never auto-updated. */
+  ahead?: number;
   error?: string;
 }
 
@@ -1920,7 +1921,8 @@ ipcMain.handle('cli-host-status', async (_event: IpcMainInvokeEvent, hostId: str
   if (field('KIND') === 'package') return { ...base, kind: 'package' };
   if (field('FETCH') === 'failed') return { ...base, kind: 'git', local: field('LOCAL'), error: t('sys.update.fetchFailed') };
   return { ...base, kind: 'git', local: field('LOCAL'), remote: field('REMOTE'),
-    behind: Number(field('BEHIND')) || 0, behindUnknown: field('BEHIND_UNKNOWN') === '1', dirty: field('DIRTY') === '1' };
+    behind: Number(field('BEHIND')) || 0, behindUnknown: field('BEHIND_UNKNOWN') === '1', dirty: field('DIRTY') === '1',
+    ahead: Number(field('AHEAD')) || 0 };
 });
 
 // The installers chmod +x every script, and one (classify.sh) is committed
@@ -1975,6 +1977,30 @@ ipcMain.handle('check-updates', async (event: IpcMainInvokeEvent): Promise<RepoS
   }));
 });
 
+// The GUI's own code as this run started. When the checkout's HEAD moves
+// (an update here, or a sync from another machine), what's running is no
+// longer what's on disk, and only a restart puts the new code in (Shawn, Nov
+// 2026: say that, not "Review").
+let startedGuiHead: string | null = null;
+function guiHead(): string {
+  const gui = repoPaths().find((r) => r.id === 'gui');
+  return gui ? git(gui.dir, ['rev-parse', 'HEAD']).out.trim() : '';
+}
+app.whenReady().then(() => { startedGuiHead = guiHead(); });
+
+ipcMain.handle('gui-code-changed', async () => {
+  if (!startedGuiHead) return false;
+  const now = guiHead();
+  return !!now && now !== startedGuiHead;
+});
+
+// Start again, into the code on disk now.
+ipcMain.handle('restart-app', async () => {
+  if (process.platform === 'linux') { restartLinuxApp(); return; }
+  app.relaunch();
+  app.exit(0);
+});
+
 // Pull one repo. Refuses rather than risking someone's uncommitted work.
 ipcMain.handle('update-repo', async (
   _event: IpcMainInvokeEvent,
@@ -1999,9 +2025,7 @@ ipcMain.handle('update-repo', async (
   }
 
   // The GUI is TypeScript and dist/ is gitignored, so a pull on its own changes
-  // nothing that actually runs. Building here rather than on every launch is
-  // what lets the Windows shortcut point straight at electron.exe — and only a
-  // real executable can be pinned to the Windows taskbar, which a .bat cannot.
+  // nothing that actually runs.
   if (repoId === 'gui') {
     const built = runNpm(repo.dir, ['run', 'build-ts']);
     if (built.code !== 0) {
@@ -2009,15 +2033,6 @@ ipcMain.handle('update-repo', async (
         t('sys.update.buildFailed', { detail: built.out.split('\n').slice(0, 3).join(' ') }) };
     }
 
-    // Best effort, and deliberately not fatal: the update itself succeeded, and
-    // a missing desktop icon is not a reason to report it as failed.
-    if (process.platform === 'win32') {
-      const shortcuts = refreshWindowsShortcuts(repo.dir);
-      if (!shortcuts.ok) {
-        // The renderer adds the restart notice, so this must not repeat it.
-        return { ok: true, detail: t('sys.update.shortcutsFailed') };
-      }
-    }
   }
   return { ok: true, detail: pulled.out.split('\n')[0] || t('sys.update.updated') };
 });
@@ -2066,42 +2081,31 @@ ipcMain.handle('get-github-status', async (
   _event: IpcMainInvokeEvent,
   hostId: string = 'local'
 ): Promise<GithubStatus> => {
-  const version = await ghOn(hostId, 'gh --version');
+  // Both at once: each is a round trip to the host (seconds under WSL).
+  // JSON rather than the human output: the prose form is a formatted block with
+  // ticks and indentation that changes between releases, and it goes to stderr.
+  const [version, status] = await Promise.all([ghOn(hostId, 'gh --version'),
+    ghOn(hostId, 'gh auth status --json hosts 2>/dev/null')]);
   if (version.code !== 0) {
     return { installed: false, loggedIn: false };
   }
 
-  // JSON rather than the human output: the prose form is a formatted block with
-  // ticks and indentation that changes between releases, and it goes to stderr.
-  const status = await ghOn(hostId, 'gh auth status --json hosts 2>/dev/null');
-  if (status.code !== 0 || !status.stdout.trim().startsWith('{')) {
-    return {
-      installed: true,
-      version: version.stdout.split('\n')[0] || 'gh',
-      loggedIn: false
-    };
+  const versionLine = version.stdout.split('\n')[0] || 'gh';
+  // An older gh has no --json here: its human output instead.
+  let account = status.code === 0 ? parseGhAuthJson(status.stdout) : null;
+  if (!account) {
+    const text = await ghOn(hostId, 'gh auth status --hostname github.com 2>&1');
+    account = parseGhAuthText(`${text.stdout}\n${text.stderr}`);
   }
-
-  try {
-    const parsed = JSON.parse(status.stdout);
-    const accounts = Object.values(parsed.hosts || {}).flat() as any[];
-    const active = accounts.find((a) => a.active) || accounts[0];
-    if (!active) {
-      return { installed: true, version: version.stdout.split('\n')[0] || 'gh', loggedIn: false };
-    }
-
-    const scopes = String(active.scopes || '').split(',').map((x) => x.trim()).filter(Boolean);
-    return {
-      installed: true,
-      version: version.stdout.split('\n')[0] || 'gh',
-      loggedIn: active.state === 'success',
-      login: active.login,
-      scopes,
-      missingScopes: GH_REQUIRED_SCOPES.filter((need) => !scopes.includes(need))
-    };
-  } catch (error) {
-    return { installed: true, loggedIn: false, error: t('sys.github.statusUnreadable') };
-  }
+  if (!account.loggedIn) return { installed: true, version: versionLine, loggedIn: false };
+  return {
+    installed: true,
+    version: versionLine,
+    loggedIn: true,
+    login: account.login,
+    scopes: account.scopes,
+    missingScopes: GH_REQUIRED_SCOPES.filter((need) => !account!.scopes.includes(need))
+  };
 });
 
 // Authenticate with a token the user pastes in.
@@ -2146,6 +2150,86 @@ ipcMain.handle('github-login', async (
   return result.code === 0
     ? { ok: true, detail: t('sys.github.signedIn') }
     : { ok: false, detail: (result.stderr || result.stdout).split('\n')[0] || t('sys.github.refusedToken') };
+});
+
+// Connecting GitHub in one click (Shawn, Nov 2026: "easy, like Lovable"): gh's
+// own browser sign-in, run on the host. Without a terminal gh doesn't wait for
+// Enter or open a browser itself; it prints a one-time code and the address,
+// then waits for the approval. The app copies the code, opens GitHub's page
+// here, and shows the code in case the copy didn't take. That works the same
+// over SSH and WSL, where the old reason for a pasted token (no terminal to
+// show the code in, no browser beside gh) no longer applies.
+const githubLogins = new Map<string, LiveProcess>();
+const GITHUB_DEVICE_URL = 'https://github.com/login/device';
+
+ipcMain.handle('github-web-login-start', async (event: IpcMainInvokeEvent, hostId: string) => {
+  const executor = executorFor(hostId);
+  if (!executor.liveShell) return { ok: false, error: t('sys.github.cannotSignIn', { host: hostId }) };
+  for (const [id, old] of githubLogins) { old.kill(); githubLogins.delete(id); }
+  const id = crypto.randomUUID();
+  // workflow on top of gh's defaults (repo, read:org, gist): a project brought
+  // over from elsewhere often has a .github/workflows folder, and pushing one
+  // without it is refused. BROWSER=true keeps a desktop host from opening a
+  // second browser tab of its own.
+  const proc = executor.liveShell(`${REMOTE_PATH_PREFIX} NO_COLOR=1 GH_PROMPT_DISABLED=1 BROWSER=true exec gh auth login --web `
+    + '--hostname github.com --git-protocol https --scopes workflow');
+  githubLogins.set(id, proc);
+  const send = (ev: any) => { if (!event.sender.isDestroyed()) event.sender.send('github-login-event', { id, ...ev }); };
+  let seen = '';
+  let coded = false;
+  proc.onData((chunk) => {
+    seen = (seen + stripAnsi(chunk)).slice(-4000);
+    const m = !coded && seen.match(/one-time code:\s*([A-Z0-9]{4}-[A-Z0-9]{4})/i);
+    if (m) {
+      coded = true;
+      const code = m[1]!.toUpperCase();
+      try { clipboard.writeText(code); } catch { /* shown on screen anyway */ }
+      void shell.openExternal(GITHUB_DEVICE_URL);
+      send({ event: 'code', code, url: GITHUB_DEVICE_URL });
+    }
+  });
+  void proc.done.then(async (code) => {
+    if (githubLogins.get(id) !== proc) return;
+    githubLogins.delete(id);
+    if (code === 0) {
+      // So git itself (clone, push over https) uses the same sign-in.
+      await ghOn(hostId, 'gh auth setup-git --hostname github.com').catch(() => null);
+      send({ event: 'done' });
+      return;
+    }
+    const lines = seen.split('\n').map((l) => l.trim()).filter((l) => l && !/one-time code|login\/device/i.test(l));
+    send({ event: 'error', message: lines.slice(-2).join(' ') || t('sys.github.ghExited', { code }) });
+  });
+  return { ok: true, id };
+});
+
+ipcMain.handle('github-web-login-cancel', async () => {
+  for (const proc of githubLogins.values()) proc.kill();
+  githubLogins.clear();
+  return { ok: true };
+});
+
+app.on('before-quit', () => { for (const proc of githubLogins.values()) proc.kill(); });
+
+// The repositories Import lists: everything the signed-in account can reach
+// (its own, its organisations', and ones it collaborates on), most recently
+// pushed first. gh's jq keeps what crosses the wire to what the list shows.
+ipcMain.handle('github-repos', async (_event: IpcMainInvokeEvent, hostId: string) => {
+  const jq = '[.[] | {f: .full_name, n: .name, o: .owner.login, p: .private, d: (.description // ""), u: .clone_url, t: .pushed_at}]';
+  const r = await ghOn(hostId, `gh api 'user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member' --jq '${jq}'`);
+  if (r.code !== 0) return { ok: false, error: (r.stderr || r.stdout).split('\n')[0] || t('sys.github.refused') };
+  try {
+    const list = JSON.parse(r.stdout || '[]') as any[];
+    return { ok: true, repos: list.map((x) => ({ fullName: String(x.f || ''), name: String(x.n || ''), owner: String(x.o || ''),
+      private: !!x.p, description: String(x.d || ''), url: String(x.u || ''), updated: String(x.t || '') })).filter((x) => x.url) };
+  } catch {
+    return { ok: false, error: t('sys.github.statusUnreadable') };
+  }
+});
+
+ipcMain.handle('github-setup-asked', async (_event: IpcMainInvokeEvent, mark = false) => {
+  if (mark) writeUiSettings({ githubSetupAsked: true });
+  return readUiSettings().githubSetupAsked === true;
 });
 
 ipcMain.handle('github-logout', async (
@@ -2561,8 +2645,27 @@ function checkZeltroStatus(): ZeltroStatus {
   }
 }
 
+// Every install walks through the first run again, once, when this moves
+// (Shawn, Nov 2026: the beta with the new first run shows it to everyone, not
+// only to new installs). Only the answers that bring each step back are
+// cleared: the language, the terms, and whether the AI and GitHub steps were
+// asked. Projects, AI profiles, hosts, keys and the free credit's "used" mark
+// all stay.
+const FIRST_RUN_VERSION = '2026-11-09';
+let firstRunForced = false;
+
+function forceFirstRunOnce(): void {
+  const settings = readUiSettings();
+  if (settings.firstRunVersion === FIRST_RUN_VERSION) return;
+  firstRunForced = true;
+  writeUiSettings({ firstRunVersion: FIRST_RUN_VERSION, languageChosen: false, termsAccepted: '',
+    aiSetupAsked: false, githubSetupAsked: false });
+}
+
+ipcMain.handle('first-run-forced', async () => firstRunForced);
+
 // The language has to be known before the menu is built or a page paints.
-app.whenReady().then(() => { applyStoredLanguage(); createWindow(); });
+app.whenReady().then(() => { forceFirstRunOnce(); applyStoredLanguage(); createWindow(); });
 
 // The app preview is someone's project, i.e. any web page: it gets no Node, no
 // preload and a sandbox, whatever the markup asked for, and only http(s). Links
@@ -2582,7 +2685,7 @@ app.on('web-contents-created', (_event, contents) => {
       return { action: 'deny' };
     });
     watchPreviewPosts(contents.session);
-    contents.once('destroyed', () => { previewPosted.delete(contents.id); previewLastGet.delete(contents.id); });
+    contents.once('destroyed', () => { previewPosted.delete(contents.id); previewLastGet.delete(contents.id); previewLoads.delete(contents.id); });
   }
 });
 
@@ -2597,11 +2700,40 @@ const previewPosted = new Set<number>();
 const previewLastGet = new Map<number, string>();
 const watchedSessions = new WeakSet<Electron.Session>();
 
+// What each preview's last page load got: how the page itself answered, and
+// every request of its own that failed (styles, scripts, images, fonts,
+// data), for the check after the agent's turn (preview-health). Reset when a
+// new page starts loading.
+interface PreviewLoad { mainUrl: string; mainStatus: number; failed: Array<{ url: string; status: number; type: string; error?: string }>; }
+const previewLoads = new Map<number, PreviewLoad>();
+
 function watchPreviewPosts(ses: Electron.Session): void {
   if (watchedSessions.has(ses)) return;
   watchedSessions.add(ses);
+  const loadOf = (id: number): PreviewLoad => {
+    let l = previewLoads.get(id);
+    if (!l) { l = { mainUrl: '', mainStatus: 0, failed: [] }; previewLoads.set(id, l); }
+    return l;
+  };
+  ses.webRequest.onCompleted({ urls: ['http://*/*', 'https://*/*'] }, (details) => {
+    if (!details.webContentsId) return;
+    const l = loadOf(details.webContentsId);
+    if (details.resourceType === 'mainFrame') { l.mainUrl = details.url; l.mainStatus = details.statusCode; return; }
+    if (details.statusCode >= 400 && l.failed.length < 40) {
+      l.failed.push({ url: details.url, status: details.statusCode, type: details.resourceType });
+    }
+  });
+  ses.webRequest.onErrorOccurred({ urls: ['http://*/*', 'https://*/*'] }, (details) => {
+    if (!details.webContentsId || details.resourceType === 'mainFrame') return;
+    // Cut short by a navigation or blocked on purpose: not the app's fault.
+    if (/ERR_ABORTED|ERR_BLOCKED/.test(details.error)) return;
+    const l = loadOf(details.webContentsId);
+    if (l.failed.length < 40) l.failed.push({ url: details.url, status: 0, type: details.resourceType, error: details.error });
+  });
   ses.webRequest.onSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details) => {
     if (details.resourceType !== 'mainFrame' || !details.webContentsId) return;
+    // A new page: what the last one got no longer counts.
+    previewLoads.set(details.webContentsId, { mainUrl: details.url, mainStatus: 0, failed: [] });
     if (details.method === 'POST') {
       previewPosted.add(details.webContentsId);
     } else {
@@ -2616,6 +2748,29 @@ ipcMain.handle('preview-reload', async (event: IpcMainInvokeEvent, contentsId: n
   if (!guest) return;
   if (previewPosted.has(guest.id)) await guest.loadURL(previewLastGet.get(guest.id) || guest.getURL()).catch(() => null);
   else guest.reload();
+});
+
+// The check after the agent's turn (renderer.ts, checkPreviewHealth): what
+// the page's load got, and what's on it, read in a world of its own so the
+// page can't answer for itself.
+ipcMain.handle('preview-health', async (event: IpcMainInvokeEvent, contentsId: number) => {
+  const guest = previewGuest(event, contentsId);
+  if (!guest) return null;
+  const load = previewLoads.get(guest.id) || { mainUrl: guest.getURL(), mainStatus: 0, failed: [] };
+  const page = await guest.executeJavaScriptInIsolatedWorld(PICKER_WORLD + 1, [{ code: `(() => {
+    const b = document.body;
+    const text = b ? (b.innerText || '').replace(/\\s+/g, ' ').trim() : '';
+    const imgs = [...document.images];
+    return {
+      url: location.href, path: location.pathname, title: document.title,
+      textLength: text.length, text: text.slice(0, 160),
+      password: !!document.querySelector('input[type=password]'),
+      brokenImages: imgs.filter((i) => i.complete && i.naturalWidth === 0 && i.getAttribute('src')).map((i) => i.currentSrc || i.src).slice(0, 5),
+      media: imgs.length + document.querySelectorAll('canvas, svg, video').length,
+      unstyled: document.styleSheets.length === 0 && !document.querySelector('[style]')
+    };
+  })()` }]).catch(() => null);
+  return { ...load, page };
 });
 
 // "Chat about element" in the app preview (element-picker.ts). The script runs in a
@@ -3034,6 +3189,60 @@ ipcMain.handle('check-project-url', async (
 // Ollama exposes what the user has actually pulled. Turning the hardest step of
 // a local setup — "type the exact model tag" — into a picker is most of the value
 // of the local presets. Fails quietly to free text when Ollama is not running.
+// "Sign in with OpenRouter" (openrouter.ts): the browser signs in on
+// openrouter.ai and comes back to a one-off server on localhost with a code,
+// which is swapped for a key on the person's own OpenRouter account. One
+// sign-in at a time; a second click replaces the first.
+let openRouterSignIn: { cancel: () => void } | null = null;
+
+ipcMain.handle('openrouter-sign-in', async (): Promise<{ ok: boolean; key?: string; reason?: string }> => {
+  openRouterSignIn?.cancel();
+  const pkce = newPkce();
+  return await new Promise((resolve) => {
+    let finished = false;
+    const page = (title: string, body: string) => `<!doctype html><meta charset="utf-8"><title>${title}</title>
+      <body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.5">
+      <h2>${title}</h2><p>${body}</p></body>`;
+    const server = http.createServer((req, res) => {
+      const got = readCallback(req.url || '', pkce.state);
+      if ('error' in got && got.error === 'not_callback') { res.writeHead(404); res.end(); return; }
+      if ('error' in got) {
+        res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(page(t('openrouter.page.failedTitle'), t('openrouter.page.failedBody')));
+        if (got.error === 'no_code') finish({ ok: false, reason: 'declined' });
+        return;
+      }
+      void postJson(OPENROUTER_KEYS_URL, exchangeBody(got.code, pkce), {}, 15000).then(({ status, body }) => {
+        const key = keyFromExchange(status, body);
+        res.writeHead(key ? 200 : 502, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(key ? page(t('openrouter.page.doneTitle'), t('openrouter.page.doneBody'))
+          : page(t('openrouter.page.failedTitle'), t('openrouter.page.failedBody')));
+        finish(key ? { ok: true, key } : { ok: false, reason: status ? `exchange_${status}` : 'network' });
+      });
+    });
+    const timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), SIGN_IN_TIMEOUT_MS);
+    function finish(result: { ok: boolean; key?: string; reason?: string }): void {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      server.close();
+      if (openRouterSignIn === current) openRouterSignIn = null;
+      if (result.ok && mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
+      resolve(result);
+    }
+    const current = { cancel: () => finish({ ok: false, reason: 'replaced' }) };
+    openRouterSignIn = current;
+    server.on('error', () => finish({ ok: false, reason: 'server' }));
+    // Loopback only: nothing else on the network can reach the callback.
+    server.listen(0, '127.0.0.1', () => {
+      const port = (server.address() as { port: number }).port;
+      void shell.openExternal(authUrl(port, pkce)).catch(() => finish({ ok: false, reason: 'browser' }));
+    });
+  });
+});
+
+ipcMain.handle('openrouter-sign-in-cancel', async () => { openRouterSignIn?.cancel(); });
+
 // What models an endpoint offers.
 //
 // Generalised from an Ollama-only lookup, which could not reach anything else:
@@ -3411,7 +3620,8 @@ ipcMain.handle('pty-start-on', async (
   args: string[] = [],
   profileId: string = '',
   cols: number = 100,
-  rows: number = 28
+  rows: number = 28,
+  unattended: boolean | null = null
 ): Promise<{ ok: boolean; error?: string }> => {
   // Sized from what the workspace measured, clamped so a bad measurement can
   // never ask a pty for zero or ten thousand columns.
@@ -3431,6 +3641,8 @@ ipcMain.handle('pty-start-on', async (
   // or report a turn, and said "not a session the Zeltro app started".
   if (!hostGuiActions.has(hostId)) await aiCapsOf(hostId).catch(() => null);
   if (hostGuiActions.get(hostId)) launch.env.ZELTRO_GUI_SESSION = sessionId;
+  // The project's "works without asking", for this run (an older CLI ignores it).
+  if (unattended !== null) launch.env.ZELTRO_AI_UNATTENDED = unattended ? '1' : '0';
 
   if (hostId === 'local') {
     const started = startLocalPty(event, sessionId, cwd, command, args, launch.env, c, r);
@@ -4532,6 +4744,8 @@ interface Executor {
   execStream(args: string[], onData: (chunk: string) => void, env?: CommandEnv): Promise<CommandResult>;
   /** A zeltro command whose stdin stays open for answers typed later (agent sign-in). */
   live?(args: string[], env?: CommandEnv): LiveProcess;
+  /** The same for a shell command, which must end in `exec <program> ...` (see livePidScript). */
+  liveShell?(command: string): LiveProcess;
   dispose(): void;
 }
 
@@ -4611,9 +4825,17 @@ class LocalExecutor implements Executor {
   live(args: string[], env: CommandEnv = {}): LiveProcess {
     assertEnvNames(env);
     const zeltro = resolveIfZeltro('zeltro', args);
+    return this.liveSpawn(zeltro.command, zeltro.args, env);
+  }
+
+  liveShell(command: string): LiveProcess {
+    return this.liveSpawn('sh', ['-c', command], {});
+  }
+
+  private liveSpawn(command: string, args: string[], env: CommandEnv): LiveProcess {
     // Its own process group, so a kill reaches the agent's sign-in under it:
     // a signal to the zeltro script alone leaves that running.
-    const child = spawn(zeltro.command, zeltro.args, {
+    const child = spawn(command, args, {
       cwd: os.homedir(),
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
@@ -4847,7 +5069,11 @@ class SshExecutor implements Executor {
   }
 
   live(args: string[], env: CommandEnv = {}): LiveProcess {
-    const command = livePidScript(this.zeltroCommand(args, env, true));
+    return this.liveShell(this.zeltroCommand(args, env, true));
+  }
+
+  liveShell(shellCommand: string): LiveProcess {
+    const command = livePidScript(shellCommand);
     return remoteLive((onChunk) => {
       let channel: any = null;
       const queued: string[] = [];
@@ -4972,7 +5198,11 @@ class WslExecutor implements Executor {
   }
 
   live(args: string[], env: CommandEnv = {}): LiveProcess {
-    const script = livePidScript(this.zeltroCommand(args, env, true));
+    return this.liveShell(this.zeltroCommand(args, env, true));
+  }
+
+  liveShell(command: string): LiveProcess {
+    const script = livePidScript(command);
     return remoteLive((onChunk) => {
       let child: ChildProcess | null = null;
       const done = new Promise<number>((resolve) => {
@@ -5060,6 +5290,14 @@ function wslStateFiles(): WslFiles {
   return wslFiles(app.getPath('userData'));
 }
 
+// What the per-machine installer did for WSL (packaging/windows-prepare.ps1),
+// written next to the app's resources. None for a copy installed before it
+// (per-user, up to beta.34), an update, or a run from source.
+function windowsPrepare(): WindowsPrepare | null {
+  if (process.platform !== 'win32') return null;
+  try { return parseWindowsPrepare(fs.readFileSync(path.join(process.resourcesPath, 'windows-prepare.json'), 'utf8')); } catch { return null; }
+}
+
 // Cached so connections are reused across calls. Rebuilt when a profile changes,
 // since host, user or key may all have moved.
 const executors = new Map<string, Executor>();
@@ -5121,7 +5359,7 @@ function disposeExecutors(): void {
 // Nothing is sent before they are accepted.
 // ---------------------------------------------------------------------------
 
-const TERMS_VERSION = '2026-09-29';
+const TERMS_VERSION = '2026-11-07';
 const COMMERCIAL_URL = 'https://zeltro.ai/commercial';
 const TERMS_URL = 'https://zeltro.ai/terms';
 const PRIVACY_URL = 'https://zeltro.ai/privacy';
@@ -5158,18 +5396,28 @@ function termsAccepted(): boolean {
 // This computer's CLI, updated automatically or not. An installed app keeps it
 // current by default, like its remotes; a run from source leaves it alone, since
 // there the CLI is usually a checkout someone is working in.
+// On by default everywhere (Shawn, Nov 2026: the CLI updates itself, no
+// prompt), source copies included: only a clean checkout that's purely
+// behind its upstream is ever pulled, so a checkout someone works in (edits,
+// commits not pushed) is left alone. Settings can still turn it off.
 ipcMain.handle('local-cli-auto', async () => {
   const set = readUiSettings().autoUpdateLocalCli;
-  return { on: typeof set === 'boolean' ? set : app.isPackaged, explicit: typeof set === 'boolean' };
+  return { on: typeof set === 'boolean' ? set : true, explicit: typeof set === 'boolean' };
 });
 ipcMain.handle('set-local-cli-auto', async (_event: IpcMainInvokeEvent, on: boolean) => {
   writeUiSettings({ autoUpdateLocalCli: on === true });
   return { on: on === true };
 });
 
-ipcMain.handle('terms-state', async () => ({
-  accepted: termsAccepted(), version: TERMS_VERSION, termsUrl: TERMS_URL, privacyUrl: PRIVACY_URL
-}));
+// `previous`: the version this install agreed to before, when the terms have
+// changed since. The screen then says they changed, and what changed.
+ipcMain.handle('terms-state', async () => {
+  const before = readUiSettings().termsAccepted;
+  return {
+    accepted: termsAccepted(), version: TERMS_VERSION, termsUrl: TERMS_URL, privacyUrl: PRIVACY_URL,
+    previous: before && before !== TERMS_VERSION ? before : ''
+  };
+});
 
 ipcMain.handle('terms-accept', async () => {
   writeUiSettings({ termsAccepted: TERMS_VERSION });
@@ -5179,6 +5427,85 @@ ipcMain.handle('terms-accept', async () => {
 ipcMain.handle('ai-setup-asked', async (_event: IpcMainInvokeEvent, mark = false) => {
   if (mark) writeUiSettings({ aiSetupAsked: true });
   return readUiSettings().aiSetupAsked === true;
+});
+
+// --- The free starter credit ("on us") ---------------------------------------
+//
+// Offered in the AI setup screens (Shawn, Nov 2026) for an AI that can run on
+// OpenRouter. Nothing is asked of the license server until the button is
+// clicked: until then, whether to offer it is known here (a server is set, and
+// this computer hasn't had it). The claim sends a hash of this computer's own
+// id, so one computer gets one claim however often Zeltro is reinstalled; the
+// server answers with a token for its proxy (never an OpenRouter key), which
+// is kept as an ordinary AI profile with an endpoint.
+function machineId(): string {
+  try {
+    if (process.platform === 'win32') {
+      const out = execSync('reg query HKLM\\SOFTWARE\\Microsoft\\Cryptography /v MachineGuid', { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+      return (out.match(/MachineGuid\s+REG_SZ\s+(\S+)/) || [])[1] || '';
+    }
+    if (process.platform === 'darwin') {
+      const out = execSync('ioreg -rd1 -c IOPlatformExpertDevice', { encoding: 'utf8', timeout: 5000 });
+      return (out.match(/"IOPlatformUUID" = "([^"]+)"/) || [])[1] || '';
+    }
+    for (const f of ['/etc/machine-id', '/var/lib/dbus/machine-id']) {
+      try { const id = fs.readFileSync(f, 'utf8').trim(); if (id) return id; } catch { /* next */ }
+    }
+  } catch { /* none */ }
+  return '';
+}
+const machineHash = () => {
+  const id = machineId();
+  return id ? crypto.createHash('sha256').update(`zeltro-starter:${id}`).digest('hex') : '';
+};
+
+ipcMain.handle('starter-status', async () => ({
+  available: !!services().starterUrl && readUiSettings().starterDone !== true
+}));
+
+ipcMain.handle('starter-claim', async (_event: IpcMainInvokeEvent, format: string):
+    Promise<{ ok: boolean; base?: string; token?: string; model?: string; reason?: string }> => {
+  const base = services().starterUrl.replace(/\/+$/, '');
+  if (!base) return { ok: false, reason: 'unconfigured' };
+  const machine = machineHash();
+  if (!machine) return { ok: false, reason: 'no_machine_id' };
+  const res = await postJson(`${base}/claim`, JSON.stringify({ machine, install_id: installId(), format }), {}, 15000);
+  let out: any = null;
+  try { out = JSON.parse(res.body); } catch { /* below */ }
+  if (res.status >= 200 && res.status < 300 && out?.token && out?.base_url) {
+    writeUiSettings({ starterDone: true });
+    return { ok: true, base: String(out.base_url), token: String(out.token), model: String(out.model || '') };
+  }
+  const reason = typeof out?.reason === 'string' ? out.reason : res.status ? `http_${res.status}` : 'network';
+  // Gone for good: this computer had it, or the pool is spent. Not offered again.
+  if (reason === 'used_up' || reason === 'pool_exhausted' || reason === 'claimed') writeUiSettings({ starterDone: true });
+  return { ok: false, reason };
+});
+
+// What's left on a profile that runs on Zeltro's key (the starter proxy's
+// address), from the proxy's own count. `gone`: used up, or a token the
+// server no longer knows; either way that AI can't do anything more.
+function isStarterBase(base: string): boolean {
+  return /\/api\/v1\/starter\//.test(String(base || ''));
+}
+
+ipcMain.handle('starter-balance', async (_event: IpcMainInvokeEvent, profileId: string) => {
+  const profile = readAiProfiles().profiles.find((p) => p.id === profileId);
+  if (!profile || !isStarterBase(profile.apiBase)) return { ok: false, reason: 'not_starter' };
+  const key = decryptSecret(profile.apiKey);
+  if (!key) return { ok: false, reason: 'no_key' };
+  const url = profile.apiBase.replace(/\/api\/v1\/starter\/.*$/, '/api/v1/starter/status');
+  const out = await fetchJson(url, { Authorization: `Bearer ${key}`, Accept: 'application/json' }, 8000);
+  if (out && typeof out.remaining_usd === 'number') {
+    return { ok: true, remaining: out.remaining_usd, gone: out.remaining_usd <= 0 };
+  }
+  const reason = typeof out?.reason === 'string' ? out.reason : 'network';
+  return { ok: false, reason, gone: reason === 'invalid_token' || reason === 'used_up' };
+});
+
+ipcMain.handle('starter-out-notified', async (_event: IpcMainInvokeEvent, mark = false) => {
+  if (mark) writeUiSettings({ starterOutNotified: true });
+  return readUiSettings().starterOutNotified === true;
 });
 
 ipcMain.handle('terms-decline', async () => {
@@ -5271,6 +5598,27 @@ ipcMain.on('telemetry-error', (_event, err: Partial<ErrorInfo> & { redact?: unkn
     stack: typeof err?.stack === 'string' ? err.stack : undefined, process: 'renderer',
     handled: err?.handled === true, level: err?.level === 'warning' ? 'warning' : 'error',
     details: typeof err?.details === 'string' ? err.details.slice(-20000) : undefined }, redact);
+});
+
+// "Report a problem" (Shawn, Nov 2026): the app's own form, for anyone, with
+// no GitHub account needed (the GUI's repository is private). It goes to
+// Bugsink beside the errors from the same install, scrubbed like them, and
+// isn't dropped as a repeat. The email, if one is given, is kept so the
+// report can be answered.
+ipcMain.handle('user-report', async (_event, report: { title?: string; details?: string; email?: string }) => {
+  const title = String(report?.title || '').trim().slice(0, 200);
+  if (!title) return { ok: false, reason: 'empty' };
+  if (!termsAccepted()) return { ok: false, reason: 'terms' };
+  const dsn = parseDsn(services().errorsDsn);
+  if (!dsn) return { ok: false, reason: 'off' };
+  const email = String(report?.email || '').trim();
+  const res = await postJson(dsn.endpoint, errorEnvelope({ type: 'UserReport', message: title, process: 'renderer', handled: true,
+    level: 'warning', details: String(report?.details || '').slice(0, 8000) || undefined, contact: email || undefined },
+    reportContext(), scrubOpts()), {
+    'Content-Type': 'application/x-sentry-envelope',
+    'X-Sentry-Auth': `Sentry sentry_version=7, sentry_key=${dsn.key}, sentry_client=zeltro-gui/${appVersion()}`
+  });
+  return res.status >= 200 && res.status < 300 ? { ok: true } : { ok: false, reason: res.status ? `http_${res.status}` : 'network' };
 });
 
 ipcMain.on('telemetry-event', (_event, name: string, data: Record<string, unknown>) => {
@@ -5634,7 +5982,7 @@ async function restartDistro(exec: WslExecutor): Promise<void> {
 interface WslSetupInput { gitName?: string; gitEmail?: string; }
 
 async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
-    Promise<{ ok: boolean; reboot?: boolean; error?: string }> {
+    Promise<{ ok: boolean; reboot?: boolean; adminAfterRestart?: boolean; error?: string }> {
   const files = wslStateFiles();
   const saved = readSetupState(files);
   const distro = saved?.distro || DEFAULT_DISTRO;
@@ -5693,8 +6041,30 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
     : t('wsl.check.ok', { edition: build.edition, build: build.build }));
 
   // 2. The Windows features. The one step that needs a restart.
+  //
+  // Normally the installer turned them on already (it runs as administrator).
+  // When it didn't — a copy installed before it did, or features turned off
+  // since — this asks for admin itself, ONCE for both the features and the WSL
+  // runtime: they used to be two prompts, sometimes with a restart in between,
+  // and each one showed as "Windows PowerShell", not Zeltro.
   step('features', 'running');
+  const prepPending = prepareStatus(windowsPrepare(), windowsBootedAt()).restartPending;
+  const runtimeCurrent = async () => (await wslManage(['--version'])).code === 0;
+  const updateLines = [
+    "$env:WSL_UTF8 = '1'",
+    '$o = (& wsl.exe --update 2>&1 | Out-String) -replace "`0", ""',
+    '$o | Out-File -Append -Encoding utf8 $out',
+    'if ($LASTEXITCODE -ne 0) { "EXIT=$LASTEXITCODE" | Out-File -Append -Encoding utf8 $out; exit $LASTEXITCODE }'
+  ];
+  // After a restart the runtime may still be old: the update, when it was
+  // tried before the restart, can fail until Windows has restarted.
+  let adminAfterRestart = false;
   if (saved && !rebootedSince(saved, windowsBootedAt())) {
+    step('features', 'done', t('wsl.setup.rebootBody'));
+    emit({ type: 'reboot' });
+    return { ok: false, reboot: true };
+  }
+  if (prepPending && !saved) {
     step('features', 'done', t('wsl.setup.rebootBody'));
     emit({ type: 'reboot' });
     return { ok: false, reboot: true };
@@ -5705,18 +6075,24 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   } else if (facts.wsl === 1 && facts.vmp === 1) {
     step('features', 'skipped');
   } else {
+    const alsoUpdate = !(await runtimeCurrent());
     const enabled = await powershellElevated([
       '$a = Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Windows-Subsystem-Linux -All -NoRestart -WarningAction SilentlyContinue',
       '$b = Enable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -All -NoRestart -WarningAction SilentlyContinue',
-      '"RESTART=$([bool]($a.RestartNeeded -or $b.RestartNeeded))" | Out-File -Encoding ascii $out'
+      '"RESTART=$([bool]($a.RestartNeeded -or $b.RestartNeeded))" | Out-File -Encoding ascii $out',
+      // The update in the same elevated run. Its failure isn't this step's: the
+      // runtime step below sees it and tries again.
+      ...(alsoUpdate ? ['try {', ...updateLines.slice(0, 3), '"UPDATE_EXIT=$LASTEXITCODE" | Out-File -Append -Encoding ascii $out', '} catch { }'] : [])
     ].join('\r\n'));
     if (enabled.declined) return fail('features', t('wsl.error.uacDeclined'), 'uac_declined');
     if (enabled.code !== 0) { log(enabled.output); return fail('features', t('wsl.error.exited', { code: enabled.code }), codeIn(enabled.output, `exit_${enabled.code}`)); }
+    if (alsoUpdate) log(enabled.output.replace(/^(RESTART|UPDATE_EXIT)=.*$/gm, '').trim() + '\n');
     if (/RESTART=True/i.test(enabled.output)) {
+      adminAfterRestart = alsoUpdate && !/UPDATE_EXIT=0\b/.test(enabled.output);
       writeSetupState(files, { stage: 'reboot', distro, user, gitName, gitEmail, bootedAt: windowsBootedAt() });
       step('features', 'done', t('wsl.setup.rebootBody'));
-      emit({ type: 'reboot' });
-      return { ok: false, reboot: true };
+      emit({ type: 'reboot', adminAfterRestart });
+      return { ok: false, reboot: true, adminAfterRestart };
     }
     step('features', 'done');
   }
@@ -5724,14 +6100,8 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
   // 3. The WSL runtime. The copy Windows ships is old — no --version, a weaker
   // localhost relay — and `wsl --update` replaces it with the current one.
   step('runtime', 'running');
-  const updateWsl = () => powershellElevated([
-    "$env:WSL_UTF8 = '1'",
-    '$o = (& wsl.exe --update 2>&1 | Out-String) -replace "`0", ""',
-    '$o | Out-File -Append -Encoding utf8 $out',
-    'if ($LASTEXITCODE -ne 0) { "EXIT=$LASTEXITCODE" | Out-File -Append -Encoding utf8 $out; exit $LASTEXITCODE }'
-  ].join('\r\n'));
-  const version = await wslManage(['--version']);
-  if (version.code === 0) {
+  const updateWsl = () => powershellElevated(updateLines.join('\r\n'));
+  if (await runtimeCurrent()) {
     step('runtime', 'skipped');
   } else {
     const updated = await updateWsl();
@@ -5860,11 +6230,15 @@ async function runWslSetup(sender: Electron.WebContents, input: WslSetupInput):
 ipcMain.handle('wsl-status', async () => {
   const files = wslStateFiles();
   const pending = wslSupported() ? readSetupState(files) : null;
+  const prep = prepareStatus(wslSupported() ? windowsPrepare() : null, windowsBootedAt());
   return {
     supported: wslSupported(),
     host: wslSupported() ? readWslHost(files) : null,
-    pendingReboot: !!pending,
+    // The installer's restart counts too: it turned the features on.
+    pendingReboot: !!pending || prep.restartPending,
     rebooted: !!pending && rebootedSince(pending, windowsBootedAt()),
+    // The installer did the admin-only part: setup asks nothing of Windows.
+    prepared: prep.prepared,
     running: wslSetupRunning,
     distro: pending?.distro || DEFAULT_DISTRO,
     afterFirmware: wslSupported() && readUiSettings().wslAfterFirmware === true,
@@ -5913,6 +6287,18 @@ ipcMain.handle('wsl-setup-run', async (event: IpcMainInvokeEvent, input: WslSetu
   } finally {
     wslSetupRunning = false;
   }
+});
+
+// What the installer's admin step found, once per install, for the usage
+// counts (sent only after the terms are accepted, like everything else).
+ipcMain.on('report-windows-prepare', () => {
+  const prep = windowsPrepare();
+  if (!prep || !termsAccepted() || readUiSettings().prepareReported === prep.at) return;
+  writeUiSettings({ prepareReported: prep.at });
+  void reportUsage('wsl_installer', {
+    features: prep.features, restart: prep.restart, wsl_update: prep.wslUpdate,
+    virtualization: prep.virtualization, ...(prep.error ? { error: prep.error } : {})
+  });
 });
 
 ipcMain.handle('wsl-restart-windows', async () => {

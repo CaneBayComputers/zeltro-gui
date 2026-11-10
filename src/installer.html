@@ -142,7 +142,8 @@
 
 
                     <div class="step-actions">
-                        <button class="btn btn-secondary" onclick="previousStep()" id="back-btn" data-i18n="setup.back">Back</button>
+                        <!-- No way back or out while setup runs; shown only if it fails. -->
+                        <button class="btn btn-secondary" onclick="previousStep()" id="back-btn" data-testid="install-back" style="display: none;" data-i18n="setup.back">Back</button>
                         <button class="btn btn-primary" onclick="nextStep()" id="finish-btn" disabled style="display: none;" data-i18n="common.continue">Continue</button>
                     </div>
                 </div>

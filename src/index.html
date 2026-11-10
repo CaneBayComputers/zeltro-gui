@@ -45,48 +45,53 @@
                      on screen that should never need hovering to identify. -->
                 <div class="header-actions">
                     <button class="btn btn-create" onclick="showCreateWithAI()" data-testid="create-ai" data-i18n="common.createWithAi">✨ Create with AI</button>
-                    <button class="icon-btn icon-lg icon-ok" data-icon="play-all" onclick="startAllProjects()" data-testid="start-all" title="Start all projects" aria-label="Start all projects" data-i18n-title="page.header.startAll" data-i18n-aria-label="page.header.startAll"></button>
-                    <button class="icon-btn icon-lg icon-warn" data-icon="stop-all" onclick="stopAllProjects()" data-testid="stop-all" title="Stop all projects" aria-label="Stop all projects" data-i18n-title="page.header.stopAll" data-i18n-aria-label="page.header.stopAll"></button>
-                    <button class="icon-btn icon-lg icon-primary" data-icon="plus" onclick="createNewProject()" data-testid="new-project" title="New project" aria-label="New project" data-i18n-title="page.header.newProject" data-i18n-aria-label="page.header.newProject"></button>
-                    <button class="icon-btn icon-lg icon-primary" data-icon="clone" onclick="cloneProject()" data-testid="clone-project" title="Clone a repository" aria-label="Clone a repository" data-i18n-title="page.header.cloneRepo" data-i18n-aria-label="page.header.cloneRepo"></button>
+                    <button class="icon-btn icon-lg icon-ok icon-labeled" data-icon="play-all" onclick="startAllProjects()" data-testid="start-all" title="Start all projects" data-i18n-title="page.header.startAll"><span data-i18n="page.header.startAllLabel">Start all</span></button>
+                    <button class="icon-btn icon-lg icon-warn icon-labeled" data-icon="stop-all" onclick="stopAllProjects()" data-testid="stop-all" title="Stop all projects" data-i18n-title="page.header.stopAll"><span data-i18n="page.header.stopAllLabel">Stop all</span></button>
+                    <!-- One way in for every kind of project, importing from
+                         GitHub included (Shawn, Nov 2026). -->
+                    <button class="btn btn-add-project" onclick="createNewProject()" data-testid="new-project" data-i18n="page.header.addProject">Add Project</button>
                     <button class="icon-btn icon-lg" data-icon="settings" onclick="showSettings('appearance')" data-testid="settings-open" title="Settings" aria-label="Settings" data-i18n-title="common.settings" data-i18n-aria-label="common.settings"></button>
                 </div>
             </div>
         </header>
 
         <!-- Main Content -->
+        <!-- Free for personal use; shown until a valid commercial key is in
+             (Shawn: always visible until licensed, no dismiss). Across the top,
+             under the header (Shawn, Nov 2026). -->
+        <div id="license-panel" class="license-panel license-bar" data-testid="license-panel" style="display: none;">
+            <strong class="license-panel-title" data-i18n="license.panel.title">🔑 Commercial use needs a license</strong>
+            <p data-i18n="license.panel.text">Free for personal use. Using Zeltro for work? A lifetime commercial license covers your whole business.</p>
+            <div class="license-panel-actions">
+                <button class="btn btn-primary btn-small" data-testid="license-buy"
+                        onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
+                <button class="btn btn-secondary btn-small" data-testid="license-enter"
+                        onclick="showSettings('license')" data-i18n="license.panel.enterKey">Enter key</button>
+            </div>
+        </div>
         <div id="update-banner" class="update-banner" data-testid="update-banner" style="display: none;"></div>
         <!--
-            Projects stacked down the left; the selected project's AI session
-            fills everything to the right, top to bottom and edge to edge. The
-            list is the tab strip — a row with a live session carries a
-            terminal badge, and selecting it brings that session up.
+            Tabs (Shawn, Nov 2026): Home, the grid of projects, whose buttons
+            only start or open a project; and one tab per open project, with
+            its app filling the tab and a dock beside it (right, bottom or its
+            own window, like Chrome's developer tools) holding the project's
+            details, its controls, the AI's terminal and the message box.
         -->
+        <nav id="app-tabs" class="app-tabs" role="tablist" data-testid="app-tabs"></nav>
         <main class="main-content workspace-layout">
-            <aside class="project-sidebar" data-testid="project-sidebar">
-                <!-- Free for personal use; shown until a valid commercial key is in
-                     (Shawn: always visible until licensed, no dismiss). -->
-                <div id="license-panel" class="license-panel" data-testid="license-panel" style="display: none;">
-                    <strong class="license-panel-title" data-i18n="license.panel.title">🔑 Commercial use needs a license</strong>
-                    <p data-i18n="license.panel.text">Free for personal use. Using Zeltro for work? A lifetime commercial license covers your whole business.</p>
-                    <div class="license-panel-actions">
-                        <button class="btn btn-primary btn-small" data-testid="license-buy"
-                                onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
-                        <button class="btn btn-secondary btn-small" data-testid="license-enter"
-                                onclick="showSettings('license')" data-i18n="license.panel.enterKey">Enter key</button>
+            <section id="home-view" class="home-view" data-testid="home-view">
+                <div class="home-toolbar">
+                    <!-- Outside #project-filters on purpose: that bar is rebuilt on every
+                         render, which would take the cursor out of the box mid-word. -->
+                    <div class="project-search">
+                        <input type="search" id="project-search" data-testid="project-search" autocomplete="off" spellcheck="false"
+                               placeholder="Search projects" aria-label="Search projects"
+                               data-i18n-placeholder="dash.filters.search" data-i18n-aria-label="dash.filters.search"
+                               oninput="setProjectSearch(this.value)" onkeydown="projectSearchKey(event)">
                     </div>
+                    <div id="project-filters" class="project-filters" data-testid="project-filters"></div>
                 </div>
-                <!-- Outside #project-filters on purpose: that bar is rebuilt on every
-                     render, which would take the cursor out of the box mid-word. -->
-                <div class="project-search">
-                    <input type="search" id="project-search" data-testid="project-search" autocomplete="off" spellcheck="false"
-                           placeholder="Search projects" aria-label="Search projects"
-                           data-i18n-placeholder="dash.filters.search" data-i18n-aria-label="dash.filters.search"
-                           oninput="setProjectSearch(this.value)" onkeydown="projectSearchKey(event)">
-                </div>
-                <div id="project-filters" class="project-filters" data-testid="project-filters"></div>
-
-                <div id="projects-grid" data-testid="projects-grid" class="project-list">
+                <div id="projects-grid" data-testid="projects-grid" class="project-grid">
                     <!-- Projects will be loaded here -->
                 </div>
 
@@ -102,14 +107,16 @@
                             <a href="#" data-testid="footer-terms" data-i18n="page.footer.terms" onclick="event.preventDefault(); openUrl('https://zeltro.ai/terms')">Terms</a>
                             &nbsp;·&nbsp;
                             <a href="#" data-testid="footer-commercial" data-i18n="page.footer.commercial" onclick="event.preventDefault(); openUrl('https://zeltro.ai/commercial')">Commercial license</a>
+                            &nbsp;·&nbsp;
+                            <a href="#" data-testid="footer-report" data-i18n="report.link" onclick="event.preventDefault(); showReportProblem()">Report a problem</a>
                             &nbsp;·&nbsp; © Shawn Welch
                         </p>
                     </div>
                 </footer>
-            </aside>
+            </section>
 
-            <!-- Session views are appended here by the renderer and never
-                 rebuilt, so a status poll cannot touch a running terminal. -->
+            <!-- Each open project's view is appended here by the renderer and
+                 never rebuilt, so a status poll cannot touch a running terminal. -->
             <section id="workspace" class="workspace" data-testid="workspace">
                 <div id="workspace-placeholder" class="workspace-placeholder"></div>
             </section>
@@ -119,7 +126,7 @@
         <div id="new-project-modal" class="modal">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h3 data-i18n="page.newProject.title">Create New Project</h3>
+                    <h3 data-i18n="page.newProject.title">Add Project</h3>
                     <button class="modal-close" onclick="closeModal()">&times;</button>
                 </div>
                 <div class="modal-body">
@@ -138,44 +145,99 @@
                     <div id="new-project-host" class="kind-choice" data-testid="new-project-host"
                          style="display: none;"></div>
 
-                    <div id="new-project-choice" class="kind-choice" data-testid="new-project-choice">
-                        <button type="button" class="btn btn-create kind-describe" onclick="describeInstead()"
-                                data-testid="kind-describe" data-i18n="panel.newProject.describe">✨ Not sure? Describe what you want</button>
-                        <button type="button" class="kind-option" onclick="chooseProjectKind('framework')"
-                                data-testid="kind-framework">
-                            <span class="kind-icon">🧱</span>
-                            <strong data-i18n="page.newProject.kind.framework.title">Start from a framework</strong>
-                            <span class="kind-note" data-i18n="page.newProject.kind.framework.note">Scaffold an empty project you write yourself — Laravel,
-                                WordPress, Drupal and the rest of the catalogue.</span>
-                        </button>
-                        <button type="button" class="kind-option" onclick="chooseProjectKind('app')"
-                                data-testid="kind-app">
-                            <span class="kind-icon">📦</span>
-                            <strong data-i18n="page.newProject.kind.app.title">Install a ready-made app</strong>
-                            <span class="kind-note" data-i18n="page.newProject.kind.app.note">Deploy finished software someone else wrote, already
-                                configured and ready to log into.</span>
-                        </button>
-                        <!-- A plain folder with AI sessions: no containers, no address
-                             (CLI #113). For scripts, tools, docs and data. -->
-                        <button type="button" class="kind-option" onclick="chooseProjectKind('folder')"
-                                data-testid="kind-folder">
-                            <span class="kind-icon">📁</span>
-                            <strong data-i18n="page.newProject.kind.folder.title">Just a folder</strong>
-                            <span class="kind-note" data-i18n="page.newProject.kind.folder.note">A folder with an AI session, for scripts, tools, docs
-                                and data. No web server or database.</span>
-                        </button>
-                        <button type="button" class="kind-option" onclick="chooseProjectKind('existing')"
-                                data-testid="kind-existing">
-                            <span class="kind-icon">📂</span>
-                            <strong data-i18n="page.newProject.kind.existing.title">Add an existing folder</strong>
-                            <span class="kind-note" data-i18n="page.newProject.kind.existing.note">Work on a folder you already have, with AI sessions.
-                                It stays where it is; nothing is copied or changed.</span>
-                        </button>
+                    <div id="new-project-choice" data-testid="new-project-choice">
+                        <!-- Six ways in, as a 3×2 grid (Shawn, Nov 2026). The first,
+                             and the easiest, is Create with AI, where the idea is
+                             written (a text box here confused). -->
+                        <div class="kind-choice kind-grid">
+                            <button type="button" class="kind-option kind-describe-card" onclick="describeInstead()"
+                                    data-testid="describe-hero">
+                                <span class="kind-icon">✨</span>
+                                <strong data-i18n="page.newProject.describe.title">Describe what you want</strong>
+                                <span class="kind-note" data-i18n="page.newProject.describe.text">Not sure where to start? Say it in your own words. The AI works out the right setup and builds it with you.</span>
+                            </button>
+                            <!-- Bringing a project in from GitHub: the way over from
+                                 Lovable, Bolt, v0 or anywhere else. -->
+                            <button type="button" class="kind-option" onclick="chooseProjectKind('import')"
+                                    data-testid="kind-import">
+                                <span class="kind-icon kind-icon-github"><svg viewBox="0 0 16 16" width="30" height="30" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></span>
+                                <strong data-i18n="page.newProject.kind.import.title">Import from GitHub</strong>
+                                <span class="kind-note" data-i18n="page.newProject.kind.import.note">Bring in a project from Lovable, Bolt, v0, or any GitHub repository.</span>
+                            </button>
+                            <button type="button" class="kind-option" onclick="chooseProjectKind('framework')"
+                                    data-testid="kind-framework">
+                                <span class="kind-icon">🧰</span>
+                                <strong data-i18n="page.newProject.kind.framework.title">Start from a framework</strong>
+                                <span class="kind-note" data-i18n="page.newProject.kind.framework.note">Scaffold an empty project you write yourself — Laravel,
+                                    WordPress, Drupal and the rest of the catalogue.</span>
+                            </button>
+                            <button type="button" class="kind-option" onclick="chooseProjectKind('app')"
+                                    data-testid="kind-app">
+                                <span class="kind-icon">📦</span>
+                                <strong data-i18n="page.newProject.kind.app.title">Install a ready-made app</strong>
+                                <span class="kind-note" data-i18n="page.newProject.kind.app.note">Deploy finished software someone else wrote, already
+                                    configured and ready to log into.</span>
+                            </button>
+                            <!-- A plain folder with AI sessions: no containers, no address
+                                 (CLI #113). For scripts, tools, docs and data. -->
+                            <button type="button" class="kind-option" onclick="chooseProjectKind('folder')"
+                                    data-testid="kind-folder">
+                                <span class="kind-icon">📁</span>
+                                <strong data-i18n="page.newProject.kind.folder.title">Just a folder</strong>
+                                <span class="kind-note" data-i18n="page.newProject.kind.folder.note">A folder with an AI session, for scripts, tools, docs
+                                    and data. No web server or database.</span>
+                            </button>
+                            <button type="button" class="kind-option" onclick="chooseProjectKind('existing')"
+                                    data-testid="kind-existing">
+                                <span class="kind-icon">📂</span>
+                                <strong data-i18n="page.newProject.kind.existing.title">Add an existing folder</strong>
+                                <span class="kind-note" data-i18n="page.newProject.kind.existing.note">Work on a folder you already have, with AI sessions.
+                                    It stays where it is; nothing is copied or changed.</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Importing: pick one of your GitHub repositories, or paste
+                         any Git link. Runs `zeltro clone` on the chosen host. -->
+                    <div id="import-form" data-testid="import-form" style="display: none;">
+                        <div class="form-group project-ai-profile" style="display: none;">
+                            <label for="import-ai-profile" data-i18n="page.createAi.profile">Which AI builds it</label>
+                            <select id="import-ai-profile" data-testid="import-ai-profile"></select>
+                        </div>
+                        <div id="import-github" data-testid="import-github"></div>
+                        <div class="form-group">
+                            <label for="import-url" data-i18n="page.import.url">Or paste a link to a Git repository</label>
+                            <input type="url" id="import-url" data-testid="import-url" spellcheck="false" placeholder="https://github.com/you/your-app"
+                                   oninput="importUrlTyped()">
+                            <span class="form-help" data-i18n="page.import.urlHelp">Any Git link works: GitHub, GitLab, Bitbucket and others.</span>
+                            <div class="field-error" id="import-url-error"></div>
+                        </div>
+                        <details class="import-more">
+                            <summary data-i18n="page.import.more">More options</summary>
+                            <div class="form-group">
+                                <label for="import-mode" data-i18n="page.import.mode">On GitHub</label>
+                                <select id="import-mode" data-testid="import-mode">
+                                    <option value="work-directly" selected data-i18n="page.import.modeWork">Keep working in this repository (your changes go back to it)</option>
+                                    <option value="fork" data-i18n="page.import.modeFork">Make my own copy on GitHub (a fork)</option>
+                                    <option value="new-repo" data-i18n="page.import.modeNew">Start a new GitHub repository for it</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="import-name" data-i18n="page.import.name">Project name</label>
+                                <input type="text" id="import-name" data-testid="import-name" maxlength="50">
+                                <span class="form-help" data-i18n="page.import.nameHelp">Leave it empty to use the repository's name.</span>
+                                <div class="field-error" id="import-name-error"></div>
+                            </div>
+                        </details>
+                        <div class="form-actions">
+                            <button class="btn btn-secondary" type="button" onclick="showProjectKindStep()" data-testid="import-back" data-i18n="common.back">← Back</button>
+                            <button class="btn btn-primary" type="button" onclick="submitImport()" data-testid="import-submit" data-i18n="page.import.submit">Import</button>
+                        </div>
                     </div>
 
                     <div id="new-folder-form" data-testid="new-folder-form" style="display: none;">
                         <div class="form-group project-ai-profile" style="display: none;">
-                            <label for="folder-ai-profile" data-i18n="page.newProject.aiProfile">AI profile</label>
+                            <label for="folder-ai-profile" data-i18n="page.createAi.profile">Which AI builds it</label>
                             <select id="folder-ai-profile" data-testid="folder-ai-profile"></select>
                         </div>
                         <div class="form-group">
@@ -198,7 +260,7 @@
 
                     <div id="add-folder-form" data-testid="add-folder-form" style="display: none;">
                         <div class="form-group project-ai-profile" style="display: none;">
-                            <label for="add-folder-ai-profile" data-i18n="page.newProject.aiProfile">AI profile</label>
+                            <label for="add-folder-ai-profile" data-i18n="page.createAi.profile">Which AI builds it</label>
                             <select id="add-folder-ai-profile" data-testid="add-folder-ai-profile"></select>
                         </div>
                         <div class="form-group">
@@ -226,7 +288,7 @@
 
                     <form id="new-project-form" style="display: none;">
                         <div class="form-group project-ai-profile" style="display: none;">
-                            <label for="project-ai-profile" data-i18n="page.newProject.aiProfile">AI profile</label>
+                            <label for="project-ai-profile" data-i18n="page.createAi.profile">Which AI builds it</label>
                             <select id="project-ai-profile" data-testid="project-ai-profile"></select>
                         </div>
                         <div class="form-group">
@@ -377,7 +439,7 @@
                         </div>
 
                         <div class="form-group project-ai-profile" style="display: none;">
-                            <label for="edit-ai-profile" data-i18n="page.newProject.aiProfile">AI profile</label>
+                            <label for="edit-ai-profile" data-i18n="page.createAi.profile">Which AI builds it</label>
                             <select id="edit-ai-profile" data-testid="edit-ai-profile"></select>
                             <small class="form-help" data-i18n="page.editProject.aiProfileHelp">The AI agent this project's sessions use.</small>
                         </div>
@@ -596,6 +658,9 @@
                         <label class="checkbox-row"><input type="checkbox" id="notify-input" data-testid="notify-input"
                                onchange="setNotifyPref('input', this.checked)" checked>
                             <span data-i18n="page.settings.general.notifyInput">Tell me when an agent needs my input</span></label>
+                        <label class="checkbox-row"><input type="checkbox" id="notify-ask" data-testid="notify-ask"
+                               onchange="setNotifyPref('ask', this.checked)" checked>
+                            <span data-i18n="page.settings.general.notifyAsk">Point it out when the AI is waiting for an answer in its terminal</span></label>
                         <label class="checkbox-row"><input type="checkbox" id="notify-build" data-testid="notify-build"
                                onchange="setNotifyPref('build', this.checked)" checked>
                             <span data-i18n="page.settings.general.notifyBuild">Tell me when a build finishes</span></label>
@@ -787,7 +852,7 @@
                         </p>
                         <div id="ai-profile-list" class="ai-profile-list" data-testid="ai-profile-list"></div>
                         <button class="btn btn-secondary btn-small" data-testid="ai-profile-add"
-                                onclick="editAiProfile('')" data-i18n="page.settings.ai.addProfile">+ Add a profile</button>
+                                onclick="openAiSetup(false)" data-i18n="page.settings.ai.addProfile">+ Add a profile</button>
                     </div>
 
                     <div id="ai-profile-editor" style="display: none;">
@@ -849,6 +914,13 @@
                         <label for="ai-api-key"><span data-i18n="page.settings.ai.apiKey">API Key</span> <span class="form-help" id="ai-key-req"></span></label>
                         <input type="password" id="ai-api-key" data-testid="ai-api-key" placeholder="Leave blank to use the agent's own sign-in" data-i18n-placeholder="page.settings.ai.apiKeyPlaceholder">
                         <span class="form-help" id="ai-key-note"></span>
+                        <!-- OpenRouter's own sign-in fills the key: a key on the person's
+                             own account, paid for on openrouter.ai, never through Zeltro. -->
+                        <div id="ai-openrouter-signin" class="ai-openrouter-signin" data-testid="ai-openrouter-signin" style="display: none;">
+                            <button type="button" class="btn btn-secondary btn-small" data-testid="ai-openrouter-signin-btn"
+                                    onclick="signInOpenRouter()" data-i18n="panel.aiEditor.openrouterSignIn">Sign in with OpenRouter</button>
+                            <span class="form-help" id="ai-openrouter-note" data-testid="ai-openrouter-note"></span>
+                        </div>
                         <div class="field-error" id="ai-api-key-error"></div>
                     </div>
 
@@ -956,7 +1028,6 @@
                             <button class="btn btn-secondary btn-small mic-button mic-button-off" type="button"
                                     data-testid="create-idea-mic" title="Dictate"
                                     disabled onclick="toggleDictation(this)">🎤 <span data-i18n="page.createAi.idea.dictate">Dictate</span></button>
-                            <span class="form-help" data-i18n="page.createAi.idea.help">Plain English. Zeltro works out the stack and builds it.</span>
                             <div class="field-error" id="create-idea-error"></div>
                         </div>
                         <!-- The same host and profile carry through all three
@@ -968,11 +1039,11 @@
                                 <select id="create-host" data-testid="create-host"
                                         onchange="setCreateHost(this.value)"></select>
                             </div>
-                            <div class="form-group">
-                                <label for="create-profile" data-i18n="page.createAi.profile">AI profile</label>
-                                <select id="create-profile" data-testid="create-profile"
-                                        onchange="setCreateProfile(this.value)"></select>
-                            </div>
+                        </div>
+                        <!-- Which AI builds it, as cards with each one's logo. -->
+                        <div class="form-group">
+                            <label data-i18n="page.createAi.profile">Which AI builds it</label>
+                            <div id="create-profiles" class="create-profile-list" role="radiogroup" data-testid="create-profiles"></div>
                         </div>
                         <div id="create-no-agent" class="agent-warning" data-testid="create-no-agent" style="display: none;"></div>
                     </div>
@@ -981,7 +1052,7 @@
                     <div id="create-stage-thinking" style="display: none;">
                         <div class="thinking-block">
                             <div class="loading-spinner"></div>
-                            <p data-i18n="page.createAi.thinking">Working out which stack fits…</p>
+                            <p data-i18n="page.createAi.thinking">Finding the best way to build it…</p>
                             <p class="form-help" data-i18n="page.createAi.thinkingHelp">This asks the AI agent and usually takes under a minute.</p>
                         </div>
                     </div>
@@ -1027,7 +1098,7 @@
                 <div class="form-actions">
                     <button class="btn btn-secondary" onclick="closeModal()" id="create-cancel-btn">Cancel</button>
                     <button class="btn btn-primary" onclick="handleClassifyIdea()" id="create-classify-btn"
-                            data-testid="create-classify" data-i18n="page.createAi.classify">Work out the stack</button>
+                            data-testid="create-classify" data-i18n="page.createAi.classify">Continue</button>
                     <button class="btn btn-primary" onclick="handleCreateFromChoice()" id="create-confirm-btn"
                             data-testid="create-confirm" style="display: none;" disabled>Create it</button>
                 </div>
@@ -1067,10 +1138,18 @@
             <div class="modal-content" style="max-width: 640px;">
                 <div class="modal-header">
                     <h3 data-i18n="wsl.setup.title">Set up Zeltro on this PC</h3>
-                    <button class="modal-close" onclick="closeModal()">&times;</button>
+                    <button class="modal-close" id="wsl-setup-x" onclick="closeWslSetup()">&times;</button>
                 </div>
                 <div class="modal-body">
-                    <p id="wsl-setup-intro" class="form-help" data-testid="wsl-setup-intro" data-i18n="wsl.setup.intro">Setup turns on WSL in Windows, installs Ubuntu, then installs Zeltro in it. It takes 10 to 30 minutes and may need one restart. Windows will ask for administrator permission to turn on and update WSL: choose Yes.</p>
+                    <!-- Just the steps, from the start. The admin note shows only when
+                         this PC will see a prompt (not after the installer did it). -->
+                    <div id="wsl-setup-intro" data-testid="wsl-setup-intro">
+                        <p id="wsl-setup-admin" class="form-help" data-testid="wsl-setup-admin" data-i18n="wsl.setup.adminNote">Windows will ask for permission once: choose Yes.</p>
+                        <details class="wsl-what" data-testid="wsl-setup-what">
+                            <summary data-i18n="wsl.setup.whatTitle">What happens</summary>
+                            <p class="form-help" data-i18n="wsl.setup.whatBody">Zeltro runs your projects in Ubuntu, a Linux system that Windows runs alongside itself (WSL2). Setup turns that on in Windows, installs Ubuntu, then installs Zeltro inside it. Your own files and programs aren't touched. Windows may need one restart.</p>
+                        </details>
+                    </div>
                     <ol id="wsl-setup-steps" class="wsl-steps" data-testid="wsl-setup-steps"></ol>
                     <div id="wsl-setup-message" class="agent-warning" data-testid="wsl-setup-message" style="display: none;"></div>
                     <div id="wsl-bios-help" class="wsl-bios" data-testid="wsl-bios-help" style="display: none;"></div>
@@ -1080,10 +1159,10 @@
                     </details>
                 </div>
                 <div class="form-actions">
-                    <button class="btn btn-secondary" data-testid="wsl-setup-close"
-                            onclick="closeModal()" data-i18n="common.close">Close</button>
+                    <button class="btn btn-secondary" id="wsl-setup-close" data-testid="wsl-setup-close"
+                            onclick="closeWslSetup()" data-i18n="common.close">Close</button>
                     <button class="btn btn-secondary" id="wsl-remote-instead" data-testid="wsl-remote-instead"
-                            onclick="closeModal(); showSettings('hosts')" data-i18n="wsl.setup.remoteInstead">Use a remote host instead</button>
+                            onclick="wslRemoteInstead()" data-i18n="wsl.setup.remoteInstead">Use a remote host instead</button>
                     <button class="btn btn-secondary" id="wsl-restart-btn" data-testid="wsl-restart"
                             onclick="restartForWsl()" style="display: none;" data-i18n="wsl.card.restartNow">Restart now</button>
                     <button class="btn btn-primary" id="wsl-setup-start" data-testid="wsl-setup-start"
@@ -1116,16 +1195,19 @@
         <!-- First run, and whenever the terms change: agree or quit. Usage
              counts and error reports are part of the terms, not a setting. -->
         <div id="terms-modal" class="modal" data-testid="terms-modal">
-            <div class="modal-content" style="max-width: 600px;">
+            <div class="modal-content fixed-footer" style="max-width: 600px;">
                 <div class="modal-header">
-                    <h3 data-i18n="terms.title">Before you start</h3>
+                    <h3 id="terms-title" data-testid="terms-title" data-i18n="terms.title">Before you start</h3>
                 </div>
                 <div class="modal-body">
+                    <!-- Only when this install agreed to an earlier version. -->
+                    <p id="terms-whats-new" class="terms-whats-new" data-testid="terms-whats-new" style="display: none;"
+                       data-i18n="terms.whatsNew"></p>
                     <ul class="terms-points">
                         <li data-i18n="terms.personal">Zeltro is free for personal use.</li>
                         <li data-i18n="terms.commercial">Using it for a business, or for paid work, needs a lifetime commercial license: one per business, paid once.</li>
                         <li data-i18n="terms.telemetry">The app sends usage counts (which features are used) and error reports, with a random ID made for this install, so problems get found and fixed; our servers also record the IP address they come from. This is required and can't be switched off.</li>
-                        <li data-i18n="terms.never">Your code, prompts, files, project names and keys never go to Zeltro. Error reports have paths, usernames, computer names and tokens removed before they leave your computer.</li>
+                        <li data-i18n="terms.never">Your code, prompts, files, project names and keys never go to Zeltro. The one exception is the optional free starter credit: its AI runs through Zeltro's server, which passes your prompts on and doesn't keep them. Error reports have paths, usernames, computer names and tokens removed before they leave your computer.</li>
                     </ul>
                     <p class="settings-note">
                         <a href="#" data-testid="terms-read" onclick="event.preventDefault(); openUrl('https://zeltro.ai/terms')" data-i18n="terms.readTerms">Read the full terms</a>
@@ -1156,6 +1238,34 @@
                             onclick="closeLicenseNag(); showSettings('license')" data-i18n="license.panel.enterKey">Enter key</button>
                     <button class="btn btn-primary" data-testid="license-nag-buy"
                             onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Setting up an AI: first run, right after the license screen, and
+             Settings → AI → Add (Shawn, Nov 2026). Pick the AI, then (where it
+             can run on OpenRouter and this computer's free credit is there)
+             "on us" or your own, then a subscription sign-in or a key. People
+             didn't know a "CLI" from a subscription from a key, so the screens
+             never say CLI, and each step asks one thing. -->
+        <div id="ai-setup-modal" class="modal" data-testid="ai-setup-modal">
+            <div class="modal-content ai-setup fixed-footer" style="max-width: 600px;">
+                <div class="modal-header">
+                    <h3 id="ai-setup-title" data-testid="ai-setup-title"></h3>
+                    <button class="modal-close" data-testid="ai-setup-close" onclick="closeAiSetup()">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p id="ai-setup-intro" class="stage-intro" data-testid="ai-setup-intro"></p>
+                    <div id="ai-setup-step" data-testid="ai-setup-step"></div>
+                    <div class="field-error" id="ai-setup-error" data-testid="ai-setup-error"></div>
+                </div>
+                <div class="form-actions">
+                    <button class="btn btn-secondary" id="ai-setup-back" data-testid="ai-setup-back"
+                            onclick="aiSetupBack()" data-i18n="aiSetup.back">Back</button>
+                    <button class="btn btn-secondary" id="ai-setup-skip" data-testid="ai-setup-skip"
+                            onclick="closeAiSetup()" data-i18n="aiSetup.skip">Skip for now</button>
+                    <button class="btn btn-primary" id="ai-setup-save" data-testid="ai-setup-continue"
+                            onclick="aiSetupContinue()" data-i18n="aiSetup.continue">Continue</button>
                 </div>
             </div>
         </div>
@@ -1321,7 +1431,7 @@
                         </div>
 
                         <div class="form-group project-ai-profile" style="display: none;">
-                            <label for="install-ai-profile" data-i18n="page.newProject.aiProfile">AI profile</label>
+                            <label for="install-ai-profile" data-i18n="page.createAi.profile">Which AI builds it</label>
                             <select id="install-ai-profile" data-testid="install-ai-profile"></select>
                         </div>
                         <div class="form-group">
@@ -1348,52 +1458,64 @@
                          the wrong kind has to be one click to undo. -->
                     <button class="btn btn-secondary" onclick="backToProjectKind()" id="install-back-btn"
                             data-testid="install-back" data-i18n="common.back">← Back</button>
-                    <button class="btn btn-secondary" onclick="closeModal()" id="install-cancel-btn" data-testid="install-cancel">Cancel</button>
+                    <button class="btn btn-secondary hide-when-busy" onclick="closeModal()" id="install-cancel-btn" data-testid="install-cancel">Cancel</button>
                     <button class="btn btn-primary" onclick="handleInstallApp()" id="install-submit-btn"
                             data-testid="install-submit" disabled>Install</button>
                 </div>
             </div>
         </div>
 
-        <div id="clone-project-modal" class="modal">
-            <div class="modal-content">
+        <!-- Zeltro's key used up (Shawn, Nov 2026): said once per computer, then
+             on to connecting the person's own AI. -->
+        <div id="starter-out-modal" class="modal" data-testid="starter-out-modal">
+            <div class="modal-content" style="max-width: 540px;">
                 <div class="modal-header">
-                    <h3 data-i18n="page.clone.title">📥 Clone Project</h3>
+                    <h3 data-i18n="starterOut.title">Zeltro's key is used up</h3>
                     <button class="modal-close" onclick="closeModal()">&times;</button>
                 </div>
                 <div class="modal-body">
-                    <form id="clone-project-form">
-                        <div class="form-group project-ai-profile" style="display: none;">
-                            <label for="clone-ai-profile" data-i18n="page.newProject.aiProfile">AI profile</label>
-                            <select id="clone-ai-profile" data-testid="clone-ai-profile"></select>
-                        </div>
-                        <div class="form-group">
-                            <label for="clone-repo-url" data-i18n="page.clone.url">Git Repository URL:</label>
-                            <input type="url" id="clone-repo-url" data-testid="clone-repo-url" name="repoUrl" required placeholder="https://github.com/user/repo.git">
-                            <span class="form-help" data-i18n="page.clone.urlHelp">Enter the full Git repository URL to clone</span>
-                            <div class="field-error" id="clone-repo-url-error"></div>
-                        </div>
-                        <div class="form-group">
-                            <label for="clone-mode" data-i18n="page.clone.mode">How should this repo be handled?</label>
-                            <select id="clone-mode" name="cloneMode" data-testid="clone-mode">
-                                <option value="work-directly" selected data-i18n="page.clone.modeWorkDirectly">Work directly &mdash; keep the original as upstream</option>
-                                <option value="fork" data-i18n="page.clone.modeFork">Fork &mdash; fork to your GitHub account and work from the fork</option>
-                                <option value="new-repo" data-i18n="page.clone.modeNewRepo">New repo &mdash; create a fresh GitHub repo for this project</option>
-                            </select>
-                            <span class="form-help" data-i18n-html="page.clone.modeHelp_html">Required by <code>zeltro clone</code>. Fork and new-repo need the GitHub CLI to be authenticated.</span>
-                            <div class="field-error" id="clone-mode-error"></div>
-                        </div>
-                        <div class="form-group">
-                            <label for="clone-project-name" data-i18n="page.clone.name">Local Project Name (optional):</label>
-                            <input type="text" id="clone-project-name" name="projectName" maxlength="50" placeholder="Leave empty to use repository name" data-i18n-placeholder="page.clone.namePlaceholder" data-testid="clone-project-name">
-                            <span class="form-help" data-i18n="page.clone.nameHelp">If empty, will use the repository name</span>
-                            <div class="field-error" id="clone-project-name-error"></div>
-                        </div>
-                        <div class="form-actions">
-                            <button type="button" onclick="closeModal()" data-i18n="common.cancel">Cancel</button>
-                            <button type="submit" data-testid="clone-submit" data-i18n="page.clone.submit">📥 Clone Project</button>
-                        </div>
-                    </form>
+                    <div class="starter-out" data-testid="starter-out">
+                        <div class="starter-out-art" aria-hidden="true">🚀</div>
+                        <h4 data-i18n="starterOut.headline">Hope you enjoyed building!</h4>
+                        <p data-i18n="starterOut.body">Your try-out on Zeltro's key has run out. To keep going, connect your own AI: a subscription you already have, or a key.</p>
+                        <p class="starter-out-kept" data-i18n="starterOut.kept">Your projects are all still here, just as you left them.</p>
+                    </div>
+                </div>
+                <div class="form-actions">
+                    <button class="btn btn-secondary" onclick="closeModal()" data-testid="starter-out-later" data-i18n="starterOut.later">Later</button>
+                    <button class="btn btn-primary" onclick="connectAfterStarter()" data-testid="starter-out-connect" data-i18n="starterOut.connect">Connect my AI</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Report a problem: to Bugsink, no account needed (main.ts, user-report). -->
+        <div id="report-modal" class="modal" data-testid="report-modal">
+            <div class="modal-content" style="max-width: 560px;">
+                <div class="modal-header">
+                    <h3 data-i18n="report.title">Report a problem</h3>
+                    <button class="modal-close" onclick="closeModal()">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label for="report-title" data-i18n="report.what">What went wrong?</label>
+                        <input type="text" id="report-title" data-testid="report-title" maxlength="200" oninput="clearFieldErrors()">
+                        <div class="field-error" id="report-title-error"></div>
+                    </div>
+                    <div class="form-group">
+                        <label for="report-details" data-i18n="report.details">Tell us more (optional)</label>
+                        <textarea id="report-details" data-testid="report-details" rows="5"
+                                  placeholder="What you were doing, what you expected, what happened instead"
+                                  data-i18n-placeholder="report.detailsPlaceholder"></textarea>
+                    </div>
+                    <div class="form-group">
+                        <label for="report-email" data-i18n="report.email">Your email, if you'd like a reply (optional)</label>
+                        <input type="email" id="report-email" data-testid="report-email" autocomplete="email">
+                    </div>
+                    <p class="form-help" data-i18n="report.note">Sent to Zeltro with the app's version and your operating system. File paths, computer names and keys are taken out first.</p>
+                </div>
+                <div class="form-actions">
+                    <button class="btn btn-secondary" onclick="closeModal()" data-i18n="common.cancel">Cancel</button>
+                    <button class="btn btn-primary" id="report-send" data-testid="report-send" onclick="sendReportProblem()" data-i18n="report.send">Send</button>
                 </div>
             </div>
         </div>

@@ -28,6 +28,12 @@ export interface Services {
   usageUrl: string;
   /** Umami website id for the app. */
   usageSite: string;
+  /**
+   * The free starter credit's API on the license server: the app POSTs
+   * {starterUrl}/claim, and the answer names the proxy's address for the AI's
+   * format. Empty: the "on us" screen isn't offered.
+   */
+  starterUrl: string;
 }
 
 const PRODUCTION: Services = {
@@ -39,7 +45,10 @@ const PRODUCTION: Services = {
   licensePublicKey: 'ygP7E6vb5aekoHiI3nOvLqJF8EzTwc2DbCW1JvofvLk=',
   errorsDsn: 'https://dcb5b430b231412ea62cfb37607ffc32@errors.zeltro.ai/1',
   usageUrl: 'https://stats.zeltro.ai',
-  usageSite: '4fe14e02-aee7-48e4-8074-8ec99256ac90'
+  usageSite: '4fe14e02-aee7-48e4-8074-8ec99256ac90',
+  // zeltro-license 892bd5f (Nov 2026). Its own switch decides whether a claim is
+  // granted; while it's off, claims answer 503 "disabled" and the app moves on.
+  starterUrl: 'https://license.zeltro.ai/api/v1/starter'
 };
 
 const ENV: Record<keyof Services, string> = {
@@ -47,7 +56,8 @@ const ENV: Record<keyof Services, string> = {
   licensePublicKey: 'ZELTRO_LICENSE_PUBLIC_KEY',
   errorsDsn: 'ZELTRO_ERRORS_DSN',
   usageUrl: 'ZELTRO_USAGE_URL',
-  usageSite: 'ZELTRO_USAGE_SITE'
+  usageSite: 'ZELTRO_USAGE_SITE',
+  starterUrl: 'ZELTRO_STARTER_URL'
 };
 
 export function loadServices(userData: string, env: NodeJS.ProcessEnv = process.env, packaged = false): Services {
@@ -58,7 +68,7 @@ export function loadServices(userData: string, env: NodeJS.ProcessEnv = process.
   // list; it reports nowhere unless pointed somewhere by env or services.json.
   const out: Services = packaged
     ? { ...PRODUCTION }
-    : { licenseUrl: '', licensePublicKey: PRODUCTION.licensePublicKey, errorsDsn: '', usageUrl: '', usageSite: '' };
+    : { licenseUrl: '', licensePublicKey: PRODUCTION.licensePublicKey, errorsDsn: '', usageUrl: '', usageSite: '', starterUrl: '' };
   for (const k of Object.keys(ENV) as Array<keyof Services>) {
     if (k === 'licensePublicKey' && packaged) continue;
     const v = env[ENV[k]] ?? (typeof file[k] === 'string' ? file[k] : undefined);
