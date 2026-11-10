@@ -5108,6 +5108,11 @@ async function run() {
         /ipcMain\.handle\('starter-balance'/.test(mainA) && /starter credit is used up\|starter token is not valid/.test(rendA)
         && /if \(await ipcRenderer\.invoke\('starter-out-notified'\)/.test(rendA) && /showModal\('starter-out-modal'\)/.test(rendA)
         && /await openAiSetup\(false, true\)/.test(rendA) && /if \(s\.replaceStarter\) void replaceStarterProfiles\(result\.id\)/.test(rendA));
+      check('setup work can\'t be closed mid-way (Create with AI building, an app installing), and Buy a license opens on top of it, and of the overlay',
+        /setModalBusy\('create-ai-modal', stage === 'building'\)/.test(rendA) && /setModalBusy\('install-app-modal', true\)/.test(rendA)
+        && /if \(m\.id === 'terms-modal' \|\| modalLocked\(m\)\) return;/.test(rendA)
+        && /overlay\.style\.display !== 'none' && modalZ < 2001\) modalZ = 2001/.test(rendA));
+      check('Home always has its Add Project button, projects or not', /grid\.innerHTML = homeAddProject\(\) \+ hostBanner/.test(rendA));
       check('a used-up or spent free start is never offered again',
         /reason === 'used_up' \|\| reason === 'pool_exhausted'[^\n]*starterDone: true/.test(mainA));
     }

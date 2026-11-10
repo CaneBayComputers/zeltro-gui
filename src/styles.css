@@ -4090,3 +4090,7 @@ body.popout-body { margin: 0; height: 100vh; overflow: hidden; display: flex; fl
 .starter-out h4 { margin: 0 0 0.5rem; font-size: 1.3rem; }
 .starter-out p { margin: 0 auto 0.6rem; max-width: 28rem; color: var(--text-secondary); line-height: 1.5; }
 .starter-out-kept { font-size: 0.9rem; color: var(--text-muted) !important; }
+
+/* A window doing setup work (setModalBusy): nothing to close it with. */
+.modal.busy-lock .modal-close,
+.modal.busy-lock .hide-when-busy { display: none !important; }

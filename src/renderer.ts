@@ -2238,6 +2238,16 @@ async function openProjectUrl(url: string, hostId: string): Promise<void> {
         : tr('dash.projects.urlUnreachable', { url, host: label }));
 }
 
+// Home's Add Project, always there at the top left (Shawn, Nov 2026): with no
+// projects it's the only thing on Home, and it stays once there are some.
+function homeAddProject(): string {
+    return `
+        <div class="project-card placeholder empty-add">
+            <button class="btn btn-add-project btn-add-project-lg" data-testid="home-add-project"
+                    onclick="createNewProject()">${tr('page.header.addProject')}</button>
+        </div>`;
+}
+
 function renderProjects(): void {
     const grid: HTMLElement | null = document.getElementById('projects-grid');
     if (!grid) return;
@@ -2265,12 +2275,7 @@ function renderProjects(): void {
                 <button class="btn ${platformCaps?.wslSupported ? 'btn-secondary' : 'btn-primary'}" onclick="showSettings('hosts')">${tr('dash.projects.addHost')}</button>
             </div>`
             : `
-            <div class="project-card placeholder empty-add">
-                <!-- No projects yet: just the way in (Shawn, Nov 2026: the
-                     "create your first project" card was confusing). -->
-                <button class="btn btn-add-project btn-add-project-lg" data-testid="empty-add-project"
-                        onclick="createNewProject()">${tr('page.header.addProject')}</button>
-            </div>`;
+            ${homeAddProject()}`;
         renderWorkspace();
         return;
     }
@@ -2289,7 +2294,7 @@ function renderProjects(): void {
     if (shown.length === 0) {
         // Distinguish "no projects" from "your filter hid them all" — otherwise
         // a filter looks like data loss.
-        grid.innerHTML = `
+        grid.innerHTML = `${homeAddProject()}
             <div class="project-card placeholder" data-testid="no-matches">
                 <div class="project-icon">🔍</div>
                 <h3>${tr('dash.projects.noneMatch')}</h3>
@@ -2301,7 +2306,7 @@ function renderProjects(): void {
         return;
     }
 
-    grid.innerHTML = hostBanner + shown.map((parsed: Project) => {
+    grid.innerHTML = homeAddProject() + hostBanner + shown.map((parsed: Project) => {
         // Apply cached display metadata here rather than trusting the parsed
         // object — display fields arrive on it directly from status now.
         const project = withMetadata(parsed);
@@ -3429,9 +3434,25 @@ let modalZ = 1000;
 function showModal(modalId: string): void {
     const modal: HTMLElement | null = document.getElementById(modalId);
     if (modal) {
+        // Above the full-screen "creating your project" overlay when it's up:
+        // the license window its reminder opens went under it, unseen.
+        const overlay = document.getElementById('loading-overlay');
+        if (overlay && overlay.style.display !== 'none' && modalZ < 2001) modalZ = 2001;
         modal.style.zIndex = String(++modalZ);
         modal.classList.add('show');
     }
+}
+
+// A window doing setup work can't be closed until it's done (Shawn, Nov
+// 2026): no ×, no Close, and closeModal / closeAllModals pass it by. Closing
+// only hid the progress while the work went on. The license window its
+// reminder opens goes on top of it instead.
+function setModalBusy(modalId: string, busy: boolean): void {
+    document.getElementById(modalId)?.classList.toggle('busy-lock', busy);
+}
+
+function modalLocked(m: Element): boolean {
+    return m.classList.contains('busy-lock') || (m.id === 'wsl-setup-modal' && wslPhase === 'running');
 }
 
 // Make showModal available globally immediately
@@ -7245,6 +7266,7 @@ function setCreateStage(stage: 'idea' | 'thinking' | 'choose' | 'building'): voi
         if (el) el.style.display = name === stage ? (name === 'building' ? 'flex' : 'block') : 'none';
     }
     document.getElementById('create-ai-modal')?.classList.toggle('building', stage === 'building');
+    setModalBusy('create-ai-modal', stage === 'building');
 
     const classifyBtn = document.getElementById('create-classify-btn') as HTMLButtonElement;
     const confirmBtn = document.getElementById('create-confirm-btn') as HTMLButtonElement;
@@ -7271,6 +7293,7 @@ function setCreateStage(stage: 'idea' | 'thinking' | 'choose' | 'building'): voi
 function createDone(): void {
     const cancelBtn = document.getElementById('create-cancel-btn') as HTMLButtonElement | null;
     if (cancelBtn) cancelBtn.style.display = '';
+    setModalBusy('create-ai-modal', false);
 }
 
 async function handleClassifyIdea(): Promise<void> {
@@ -7558,6 +7581,9 @@ async function handleCreateFromChoice(): Promise<void> {
             const starting = document.getElementById('create-starting');
             if (createOutput) createOutput.style.display = 'none';
             if (starting) starting.style.display = '';
+            // The setup is done: the window may close now, as the session
+            // opening does.
+            setModalBusy('create-ai-modal', false);
             await openBuildTerminal(sanitized, idea, host, profileId);
         } else {
             if (title) title.textContent = tr('panel.createAi.installedTitle', { app: candidate.display, name: sanitized });
@@ -9859,6 +9885,7 @@ async function handleInstallApp(): Promise<void> {
     const target = projectName || app.slug;
 
     installInProgress = true;
+    setModalBusy('install-app-modal', true);
     installStreamActive = true;
     createStreamActive = false;
     streamSkip['install-output'] = 0;
@@ -9882,6 +9909,7 @@ async function handleInstallApp(): Promise<void> {
         const result = await ipcRenderer.invoke('execute-command-stream', 'zeltro', args);
 
         installInProgress = false;
+        setModalBusy('install-app-modal', false);
         stopInstallClock();
         // The result carries the complete captured output, so use it to close
         // any gap the stream left. Belt and braces with the flag change above:
@@ -9927,6 +9955,7 @@ async function handleInstallApp(): Promise<void> {
         loadServices();
     } catch (error) {
         installInProgress = false;
+        setModalBusy('install-app-modal', false);
         stopInstallClock();
         showError(tr('flow.install.error', { error: (error as Error).message }));
     }
@@ -10197,8 +10226,8 @@ async function submitImport(): Promise<void> {
 // Close button also shut the Settings window it was opened from.
 function closeModal(): void {
     const open = [...document.querySelectorAll<HTMLElement>('.modal.show')].filter((m) => m.id !== 'terms-modal'
-        // Setting up the PC can't be closed while it runs.
-        && !(m.id === 'wsl-setup-modal' && wslPhase === 'running'));
+        // Setup work in progress can't be closed (setModalBusy).
+        && !modalLocked(m));
     if (open.length === 0) return;
     const z = (el: HTMLElement) => Number(el.style.zIndex) || 1000;
     open.reduce((top, el) => (z(el) >= z(top) ? el : top)).classList.remove('show');
@@ -10209,7 +10238,7 @@ function closeModal(): void {
 
 function closeAllModals(): void {
     document.querySelectorAll('.modal.show').forEach((m) => {
-        if (m.id === 'terms-modal' || (m.id === 'wsl-setup-modal' && wslPhase === 'running')) return;
+        if (m.id === 'terms-modal' || modalLocked(m)) return;
         m.classList.remove('show');
     });
     agentReadyClosed();
