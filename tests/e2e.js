@@ -5076,6 +5076,9 @@ async function run() {
           && G.parseGhAuthJson('{"hosts":{"github.com":[{"login":"a","active":true,"state":"success","scopes":"repo, gist"}]}}').login === 'a'
           && /account = parseGhAuthText\(/.test(mainA));
       }
+      check('Report a problem goes to Bugsink as a UserReport, scrubbed, the reply email kept, from the footer and the Help menu',
+        /ipcMain\.handle\('user-report'/.test(mainA) && /type: 'UserReport'/.test(mainA) && /contact: email \|\| undefined/.test(mainA)
+        && /L\('reportProblem'\)/.test(mainA) && /showReportProblem\(\)/.test(fsA.readFileSync(pathA.join(R, 'src/index.html'), 'utf8')));
       check('a used-up or spent free start is never offered again',
         /reason === 'used_up' \|\| reason === 'pool_exhausted'[^\n]*starterDone: true/.test(mainA));
     }

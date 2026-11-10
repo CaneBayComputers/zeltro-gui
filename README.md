@@ -91,7 +91,7 @@ Versions up to and including 1.0.0-beta.2 were released under the MIT License. [
 ## Support
 
 - 📧 canebaycomputers@gmail.com
-- 🐛 [Issues](https://github.com/CaneBayComputers/zeltro-gui/issues)
+- 🐛 Problems: **Report a problem** in the app (Help menu, or the link at the bottom of Home); no account needed
 - 📖 [Zeltro documentation](https://zeltro.ai/guide/)
 
 ---

@@ -644,6 +644,7 @@ function buildAppMenu(): void {
       label: L('help'),
       submenu: [
         { label: L('about'), click: () => { mainWindow?.webContents.executeJavaScript('openAboutModal()'); } },
+        { label: L('reportProblem'), click: () => { mainWindow?.webContents.executeJavaScript('showReportProblem()'); } },
         { type: 'separator' },
         { label: L('buyLicense'), click: () => { mainWindow?.webContents.executeJavaScript('showBuyLicense()'); } },
         { label: L('enterKey'), click: () => { mainWindow?.webContents.executeJavaScript("showSettings('license')"); } },
@@ -5461,6 +5462,27 @@ ipcMain.on('telemetry-error', (_event, err: Partial<ErrorInfo> & { redact?: unkn
     stack: typeof err?.stack === 'string' ? err.stack : undefined, process: 'renderer',
     handled: err?.handled === true, level: err?.level === 'warning' ? 'warning' : 'error',
     details: typeof err?.details === 'string' ? err.details.slice(-20000) : undefined }, redact);
+});
+
+// "Report a problem" (Shawn, Nov 2026): the app's own form, for anyone, with
+// no GitHub account needed (the GUI's repository is private). It goes to
+// Bugsink beside the errors from the same install, scrubbed like them, and
+// isn't dropped as a repeat. The email, if one is given, is kept so the
+// report can be answered.
+ipcMain.handle('user-report', async (_event, report: { title?: string; details?: string; email?: string }) => {
+  const title = String(report?.title || '').trim().slice(0, 200);
+  if (!title) return { ok: false, reason: 'empty' };
+  if (!termsAccepted()) return { ok: false, reason: 'terms' };
+  const dsn = parseDsn(services().errorsDsn);
+  if (!dsn) return { ok: false, reason: 'off' };
+  const email = String(report?.email || '').trim();
+  const res = await postJson(dsn.endpoint, errorEnvelope({ type: 'UserReport', message: title, process: 'renderer', handled: true,
+    level: 'warning', details: String(report?.details || '').slice(0, 8000) || undefined, contact: email || undefined },
+    reportContext(), scrubOpts()), {
+    'Content-Type': 'application/x-sentry-envelope',
+    'X-Sentry-Auth': `Sentry sentry_version=7, sentry_key=${dsn.key}, sentry_client=zeltro-gui/${appVersion()}`
+  });
+  return res.status >= 200 && res.status < 300 ? { ok: true } : { ok: false, reason: res.status ? `http_${res.status}` : 'network' };
 });
 
 ipcMain.on('telemetry-event', (_event, name: string, data: Record<string, unknown>) => {

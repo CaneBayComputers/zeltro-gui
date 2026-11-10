@@ -12181,6 +12181,37 @@ function closeLicenseNag(): void {
     void afterLicenseStep();
 }
 
+// --- Report a problem ------------------------------------------------------------
+
+function showReportProblem(): void {
+    for (const id of ['report-title', 'report-details']) {
+        const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
+        if (el) el.value = '';
+    }
+    clearFieldErrors();
+    showModal('report-modal');
+    track('report_shown', {});
+    setTimeout(() => (document.getElementById('report-title') as HTMLInputElement | null)?.focus(), 50);
+}
+
+async function sendReportProblem(): Promise<void> {
+    const val = (id: string) => (document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null)?.value.trim() || '';
+    const title = val('report-title');
+    if (!title) { showFieldError('report-title', tr('report.needTitle')); return; }
+    const send = document.getElementById('report-send') as HTMLButtonElement | null;
+    send?.classList.add('busy');
+    const r = await ipcRenderer.invoke('user-report', { title, details: val('report-details'), email: val('report-email') })
+        .catch(() => ({ ok: false, reason: 'network' }));
+    send?.classList.remove('busy');
+    track('report_sent', { result: r.ok ? 'ok' : 'failed', reason: r.ok ? '' : String(r.reason || '') });
+    if (!r.ok) {
+        showError(tr(r.reason === 'off' ? 'report.off' : r.reason === 'terms' ? 'report.terms' : 'report.failed'));
+        return;
+    }
+    closeModal();
+    showSuccess(tr('report.thanks'));
+}
+
 function copyInstallId(): void {
     if (licenseInfo?.installId) void navigator.clipboard.writeText(licenseInfo.installId);
 }

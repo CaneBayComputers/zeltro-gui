@@ -107,6 +107,8 @@
                             <a href="#" data-testid="footer-terms" data-i18n="page.footer.terms" onclick="event.preventDefault(); openUrl('https://zeltro.ai/terms')">Terms</a>
                             &nbsp;·&nbsp;
                             <a href="#" data-testid="footer-commercial" data-i18n="page.footer.commercial" onclick="event.preventDefault(); openUrl('https://zeltro.ai/commercial')">Commercial license</a>
+                            &nbsp;·&nbsp;
+                            <a href="#" data-testid="footer-report" data-i18n="report.link" onclick="event.preventDefault(); showReportProblem()">Report a problem</a>
                             &nbsp;·&nbsp; © Shawn Welch
                         </p>
                     </div>
@@ -1472,6 +1474,38 @@
                     <button class="btn btn-secondary" onclick="closeModal()" id="install-cancel-btn" data-testid="install-cancel">Cancel</button>
                     <button class="btn btn-primary" onclick="handleInstallApp()" id="install-submit-btn"
                             data-testid="install-submit" disabled>Install</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Report a problem: to Bugsink, no account needed (main.ts, user-report). -->
+        <div id="report-modal" class="modal" data-testid="report-modal">
+            <div class="modal-content" style="max-width: 560px;">
+                <div class="modal-header">
+                    <h3 data-i18n="report.title">Report a problem</h3>
+                    <button class="modal-close" onclick="closeModal()">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label for="report-title" data-i18n="report.what">What went wrong?</label>
+                        <input type="text" id="report-title" data-testid="report-title" maxlength="200" oninput="clearFieldErrors()">
+                        <div class="field-error" id="report-title-error"></div>
+                    </div>
+                    <div class="form-group">
+                        <label for="report-details" data-i18n="report.details">Tell us more (optional)</label>
+                        <textarea id="report-details" data-testid="report-details" rows="5"
+                                  placeholder="What you were doing, what you expected, what happened instead"
+                                  data-i18n-placeholder="report.detailsPlaceholder"></textarea>
+                    </div>
+                    <div class="form-group">
+                        <label for="report-email" data-i18n="report.email">Your email, if you'd like a reply (optional)</label>
+                        <input type="email" id="report-email" data-testid="report-email" autocomplete="email">
+                    </div>
+                    <p class="form-help" data-i18n="report.note">Sent to Zeltro with the app's version and your operating system. File paths, computer names and keys are taken out first.</p>
+                </div>
+                <div class="form-actions">
+                    <button class="btn btn-secondary" onclick="closeModal()" data-i18n="common.cancel">Cancel</button>
+                    <button class="btn btn-primary" id="report-send" data-testid="report-send" onclick="sendReportProblem()" data-i18n="report.send">Send</button>
                 </div>
             </div>
         </div>
