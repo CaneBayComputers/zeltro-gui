@@ -946,8 +946,6 @@
   "flow.gui.settingsBanner": "Der Agent von {project} hat diese Seite geöffnet: {reason}",
   "flow.gui.settingsBannerNoReason": "Der Agent von {project} hat diese Seite geöffnet.",
   "flow.gui.secretAsk": "Gib {name} ein. Zeltro speichert es in {file} in {project}; der Agent erfährt nur, dass es gespeichert wurde, nie den Wert.",
-  "flow.gui.askOther": "Oder schreib deine eigene Antwort",
-  "flow.gui.askAnswer": "Deine Antwort",
   "flow.gui.openAsk": "{url} im Browser öffnen?",
   "flow.gui.open": "Öffnen",
   "flow.gui.needsInputTitle": "{project}: Der Agent braucht dich",
@@ -1194,5 +1192,14 @@
   "panel.dock.unattended": "Arbeitet ohne Nachfragen",
   "panel.dock.unattendedHelp": "Die KI ändert Dateien und führt Befehle in diesem Projekt aus, ohne vorher zu fragen. Schalten Sie es aus, um jeden Schritt im Terminal zu bestätigen.",
   "panel.dock.unattendedNext": "Gilt ab dem nächsten Start der KI in diesem Projekt.",
-  "panel.dock.unattendedNoAsk": "{agent} lässt sich von Zeltro aus nicht zum Nachfragen bringen: Seine eigene Einstellung entscheidet."
+  "panel.dock.unattendedNoAsk": "{agent} lässt sich von Zeltro aus nicht zum Nachfragen bringen: Seine eigene Einstellung entscheidet.",
+  "panel.session.asking": "Die KI fragt Sie etwas in ihrem Terminal. Klicken Sie ins Terminal und antworten Sie dort: Pfeiltasten und Enter oder y / n.",
+  "panel.session.answerInTerminal": "Im Terminal antworten",
+  "panel.dock.terminal": "Terminal",
+  "panel.dock.notices": "Hinweise",
+  "panel.dock.noticesClear": "Leeren",
+  "panel.dock.noticesEmpty": "Noch nichts. Was die KI Ihnen mitteilt (etwa ein eingerichtetes Login), wird hier gesammelt.",
+  "panel.dock.noticeCopy": "Kopieren",
+  "panel.dock.noticeCopied": "Kopiert",
+  "page.settings.general.notifyAsk": "Hinweisen, wenn die KI im Terminal auf eine Antwort wartet"
 }

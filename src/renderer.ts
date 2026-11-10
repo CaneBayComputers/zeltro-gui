@@ -1042,11 +1042,26 @@ function buildProjectTabView(tab: ProjectTab): void {
             </div>
         </div>
         <div class="dock-controls"></div>
-        <div class="dock-session"></div>`;
+        <div class="dock-tabs" role="tablist">
+            <button type="button" class="dock-tab active" role="tab" data-pane="terminal" data-testid="dock-tab-terminal-${project}"
+                    onclick="setDockPane(this.closest('.tab-dock'), 'terminal')">${icon('terminal')}<span data-i18n="panel.dock.terminal">${tr('panel.dock.terminal')}</span></button>
+            <button type="button" class="dock-tab" role="tab" data-pane="notices" data-testid="dock-tab-notices-${project}"
+                    onclick="setDockPane(this.closest('.tab-dock'), 'notices')"><span data-i18n="panel.dock.notices">${tr('panel.dock.notices')}</span><span class="dock-tab-count"></span></button>
+        </div>
+        <div class="dock-session"></div>
+        <div class="dock-notices" data-testid="notices-${project}" style="display: none;">
+            <div class="notices-head">
+                <button type="button" class="btn btn-secondary btn-small" data-testid="notices-clear-${project}"
+                        onclick="clearProjectNotices('${escapeHtml(tab.key)}')" data-i18n="panel.dock.noticesClear">${tr('panel.dock.noticesClear')}</button>
+            </div>
+            <ol class="notices-list"></ol>
+        </div>`;
+    dock.dataset.key = tab.key;
     (view as any).__dock = dock;
     view.querySelector('.tab-body')!.insertBefore(dock, view.querySelector('.popout-note'));
     wireDockSplitter(view.querySelector('.dock-splitter') as HTMLElement);
     renderDockIdle(tab);
+    renderProjectNotices(tab.key);
     applyI18n(view);
 }
 
@@ -1234,6 +1249,76 @@ function closeProjectTab(key: string): void {
     } else {
         renderTabStrip();
     }
+}
+
+// --- Notices: what the agent told the person, kept per project ------------------
+//
+// Shawn, Nov 2026: `zeltro gui notify` (info, success, warning, danger) shows
+// as a pop-up and goes into the project's Notices list in its panel, a
+// running log like Chrome's developer tools, so a default login the agent
+// set up can be found again. Newest first; kept while Zeltro runs.
+interface ProjectNotice { level: GuiLevel; title: string; message: string; at: number; }
+const projectNotices = new Map<string, ProjectNotice[]>();
+const noticesUnread = new Map<string, number>();
+
+function addProjectNotice(key: string, level: GuiLevel, title: string, message: string): void {
+    const list = projectNotices.get(key) || [];
+    list.unshift({ level, title, message, at: Date.now() });
+    projectNotices.set(key, list.slice(0, 200));
+    const tab = projectTabs.get(key);
+    const seen = tab && activeTabKey === key && tab.dock.dataset.pane === 'notices';
+    if (!seen) noticesUnread.set(key, (noticesUnread.get(key) || 0) + 1);
+    renderProjectNotices(key);
+}
+
+function clearProjectNotices(key: string): void {
+    projectNotices.delete(key);
+    noticesUnread.delete(key);
+    renderProjectNotices(key);
+}
+
+const NOTICE_ICONS: Record<GuiLevel, string> = { info: 'ℹ', success: '✓', warning: '⚠', danger: '✕' };
+
+function renderProjectNotices(key: string): void {
+    const tab = projectTabs.get(key);
+    if (!tab) return;
+    const list = projectNotices.get(key) || [];
+    const ol = tab.dock.querySelector('.notices-list') as HTMLElement | null;
+    if (ol) {
+        ol.innerHTML = list.length ? list.map((n, i) => `
+            <li class="notice notice-${n.level}" data-testid="notice-${n.level}">
+                <span class="notice-icon" aria-hidden="true">${NOTICE_ICONS[n.level]}</span>
+                <div class="notice-body">
+                    <strong>${escapeHtml(n.title)}</strong>
+                    ${n.message ? `<pre class="notice-message">${escapeHtml(n.message)}</pre>` : ''}
+                    <time>${new Date(n.at).toLocaleTimeString(i18n.intlLocale(), { hour: 'numeric', minute: '2-digit' })}</time>
+                </div>
+                ${n.message ? `<button type="button" class="icon-btn notice-copy" title="${escapeHtml(tr('panel.dock.noticeCopy'))}"
+                        aria-label="${escapeHtml(tr('panel.dock.noticeCopy'))}" onclick="copyProjectNotice('${escapeHtml(key)}', ${i})">⧉</button>` : ''}
+            </li>`).join('') : `<li class="notices-empty">${tr('panel.dock.noticesEmpty')}</li>`;
+    }
+    const count = tab.dock.querySelector('.dock-tab-count') as HTMLElement | null;
+    const unread = noticesUnread.get(key) || 0;
+    if (count) { count.textContent = unread ? String(unread) : ''; count.style.display = unread ? '' : 'none'; }
+}
+
+function copyProjectNotice(key: string, i: number): void {
+    const n = projectNotices.get(key)?.[i];
+    if (!n) return;
+    void navigator.clipboard.writeText(n.message ? `${n.title}\n${n.message}` : n.title);
+    showSuccess(tr('panel.dock.noticeCopied'));
+}
+
+// The dock's Terminal / Notices tabs.
+function setDockPane(dock: HTMLElement | null, pane: 'terminal' | 'notices'): void {
+    if (!dock) return;
+    dock.dataset.pane = pane;
+    dock.querySelectorAll<HTMLElement>('.dock-tab').forEach((b) => b.classList.toggle('active', b.dataset.pane === pane));
+    (dock.querySelector('.dock-session') as HTMLElement).style.display = pane === 'terminal' ? '' : 'none';
+    (dock.querySelector('.dock-notices') as HTMLElement).style.display = pane === 'notices' ? '' : 'none';
+    const key = dock.dataset.key || '';
+    if (pane === 'notices' && key) { noticesUnread.delete(key); renderProjectNotices(key); }
+    if (pane === 'terminal') refitActive();
 }
 
 // --- Where the dock goes -------------------------------------------------------
@@ -7515,6 +7600,8 @@ interface TerminalSession {
     agent: string;
     /** The profile it was opened with ('' for none). */
     profileId?: string;
+    /** The agent said it needs the person (needs-input), until they type in its terminal. */
+    askEvent?: boolean;
     startedAt: string;
     view: HTMLElement;
     /** When the pty last printed: the "working" sign under the App tab. */
@@ -7751,6 +7838,12 @@ function buildSessionView(session: TerminalSession): HTMLElement {
     const compose = document.createElement('div');
     compose.className = 'tile-compose';
     compose.innerHTML = `
+        <div class="ask-banner" data-testid="ask-banner-${project}" role="status" aria-live="polite">
+            <span class="ask-banner-icon" aria-hidden="true">⌨</span>
+            <span class="ask-banner-text" data-i18n="panel.session.asking">${tr('panel.session.asking')}</span>
+            <button type="button" class="btn btn-primary btn-small" data-testid="ask-answer-${project}"
+                    onclick="answerInTerminal('${project}')" data-i18n="panel.session.answerInTerminal">${tr('panel.session.answerInTerminal')}</button>
+        </div>
         <div class="compose-bar" data-testid="compose-bar-${project}"
              title="${tr('panel.session.composeBarTitle')}" data-i18n-title="panel.session.composeBarTitle">
             <button class="compose-toggle" data-testid="compose-toggle-${project}"
@@ -8705,6 +8798,8 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
     term.textarea?.setAttribute('data-i18n-aria-label', 'panel.session.terminalInput');
     term.textarea?.setAttribute('aria-label', tr('panel.session.terminalInput'));
     term.onData((data: string) => {
+        // Answered (or being answered) in the terminal: the banner goes.
+        if (session.askEvent) { session.askEvent = false; checkTerminalQuestion(session); }
         if (data.includes('\r')) noteTurnStarted(id);
         ipcRenderer.invoke('pty-input', id, data);
     });
@@ -9441,6 +9536,7 @@ ipcRenderer.on('pty-data', (_event: any, payload: { sessionId: string; data: str
     if (session) {
         session.term.write(payload.data);
         session.lastOutputAt = Date.now();
+        checkTerminalQuestion(session);
         // The proxy's own words when Zeltro's key has run out (or its token
         // is gone): the agent prints them.
         if (session.profileId && /starter credit is used up|starter token is not valid/i.test(payload.data)
@@ -11551,7 +11647,9 @@ const NOTIFY_KEYS = {
     turn: 'zeltro-gui-notify-turn',
     input: 'zeltro-gui-notify-input',
     build: 'zeltro-gui-notify-build',
-    os: 'zeltro-gui-notify-os'
+    os: 'zeltro-gui-notify-os',
+    // The "the AI is asking you something" banner over the message box.
+    ask: 'zeltro-gui-notify-ask'
 } as const;
 type NotifyPref = keyof typeof NOTIFY_KEYS;
 
@@ -11697,7 +11795,7 @@ function guiDialog(spec: GuiDialogSpec, requestId = ''): Promise<{ value: string
 
 // --- Notifications ----------------------------------------------------------
 
-type GuiLevel = 'info' | 'warning' | 'danger';
+type GuiLevel = 'info' | 'success' | 'warning' | 'danger';
 
 function agentToast(level: GuiLevel, title: string, message: string, key: string): void {
     const host = document.getElementById('agent-toasts');
@@ -11781,6 +11879,7 @@ function handleGuiEvent(src: { session?: TerminalSession | undefined; project: s
     if (event === 'turn-done') {
         if (notifyPref('turn')) markAttention(src.key, 'turn');
     } else if (event === 'needs-input') {
+        if (src.session) { src.session.askEvent = true; checkTerminalQuestion(src.session); }
         if (!notifyPref('input')) return;
         markAttention(src.key, 'input');
         notifyFromAgent('warning', tr('flow.gui.needsInputTitle', { project: src.project }), '', src.key);
@@ -11820,27 +11919,9 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
             return;
         }
         case 'ask': {
-            const options = (Array.isArray(a.options) ? a.options : []).map(String).filter(Boolean).slice(0, 6);
-            // A typed answer as well as (or instead of) the options: what an
-            // agent's own question tool offers as "Other", here as a text box,
-            // so nobody has to answer in the terminal (Shawn, Oct 2026).
-            const allowText = a.allow_text === true || options.length === 0;
-            if (!a.question) { await refuse('ask needs a question.'); return; }
-            const TYPED = '\u0000typed';
-            const choice = await guiDialog({
-                project: src.project, text: String(a.question),
-                ...(allowText ? { input: { label: options.length ? tr('flow.gui.askOther') : tr('flow.gui.askAnswer'), plain: true } } : {}),
-                buttons: [
-                    { label: tr('common.dismiss'), value: '' },
-                    ...options.map((o: string) => ({ label: o, value: o, primary: !allowText && o === a.default })),
-                    ...(allowText ? [{ label: tr('common.send'), value: TYPED, primary: true }] : [])
-                ]
-            }, req.id);
-            if (choice && 'withdrawn' in choice) return;
-            const answer = !choice ? '' : choice.value === TYPED ? choice.input.trim() : choice.value;
-            await (answer
-                ? guiReply(hostId, req.id, 'ok', { result: { answer, typed: choice?.value === TYPED } })
-                : guiReply(hostId, req.id, 'declined'));
+            // Retired (Shawn, Nov 2026): a pop-up question was clunky and only
+            // some agents used it. Questions belong in the chat.
+            await refuse('Ask the person in the chat instead.');
             return;
         }
         case 'secret': {
@@ -11861,9 +11942,12 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
             return;
         }
         case 'notify': {
-            const level: GuiLevel = ['info', 'warning', 'danger'].includes(a.level) ? a.level : 'info';
+            const level: GuiLevel = ['info', 'success', 'warning', 'danger'].includes(a.level) ? a.level : 'info';
             const title = String(a.title || '').slice(0, 200) || tr('flow.gui.fromAgent', { project: src.project });
-            notifyFromAgent(level, `${src.project}: ${title}`, String(a.message || '').slice(0, 1000), src.key);
+            const message = String(a.message || '').slice(0, 2000);
+            // Kept in the project's Notices list (logins especially), and shown.
+            addProjectNotice(src.key, level, title, message);
+            notifyFromAgent(level, `${src.project}: ${title}`, message, src.key);
             return;
         }
         case 'open': {
@@ -12159,6 +12243,61 @@ async function maybeShowLicenseNag(): Promise<void> {
 function closeLicenseNag(): void {
     document.getElementById('license-nag-modal')?.classList.remove('show');
     void afterLicenseStep();
+}
+
+// --- "The AI is asking you something" -------------------------------------------------
+//
+// Shawn, Nov 2026: no pop-up questions; when an agent asks in its terminal
+// (y/n, a numbered or arrow-key menu, "Do you want to…"), a banner over the
+// message box says to click the terminal and answer there. Read from the
+// bottom of the terminal's screen, so it works for every agent, and also
+// raised by the agent's own needs-input event.
+// A question waits on the last line (the cursor's): y/n, "Do you want to…?".
+// A menu is redrawn by the agent's screen and cleared once answered, so it
+// counts anywhere near the bottom.
+const LINE_QUESTION = new RegExp([
+    '\\((y\\/n|Y\\/n|y\\/N|yes\\/no)\\)', '\\[(y\\/n|Y\\/n|y\\/N)\\]',
+    '\\bDo you want to\\b.*\\?', '\\bWould you like to\\b.*\\?', '\\b(Continue|Proceed)\\?\\s*$'
+].join('|'), 'i');
+const MENU_QUESTION = new RegExp([
+    '\\b(Enter to (confirm|select|continue|submit)|Press Enter to|Use arrow keys|esc to cancel)\\b',
+    '^\\s*[❯›>▶●]\\s*\\d+[.)]\\s', '\\bAllow (once|always|this)\\b', '\\b(Trust|trust) (this|the) folder',
+    '\\b(Select|Choose) an? (option|action)\\b'
+].join('|'), 'i');
+const questionChecks = new Map<string, ReturnType<typeof setTimeout>>();
+
+function terminalAsking(session: TerminalSession): boolean {
+    const buf = session.term.buffer.active;
+    for (let i = buf.length - 1, seen = 0; i >= 0 && seen < 14; i--) {
+        const line = buf.getLine(i)?.translateToString(true) || '';
+        if (!line.trim()) continue;
+        if (seen === 0 && LINE_QUESTION.test(line)) return true;
+        seen++;
+        if (MENU_QUESTION.test(line)) return true;
+    }
+    return false;
+}
+
+function checkTerminalQuestion(session: TerminalSession): void {
+    clearTimeout(questionChecks.get(session.id));
+    questionChecks.set(session.id, setTimeout(() => {
+        const asking = !session.exited && notifyPref('ask') && (!!session.askEvent || terminalAsking(session));
+        const was = session.view.classList.contains('asking');
+        session.view.classList.toggle('asking', asking);
+        dockOfView(session.view)?.classList.toggle('asking', asking);
+        if (asking && !was) {
+            track('terminal_question_shown', {});
+            // Not looking at it: the project's tab says it needs them.
+            if (activeTabKey !== projectKey(session.hostId, session.project)) markAttention(projectKey(session.hostId, session.project), 'input');
+        }
+    }, 350));
+}
+
+function answerInTerminal(project: string): void {
+    const session = sessionForProject(hostOf(project), project);
+    if (!session) return;
+    setDockPane(dockOfView(session.view), 'terminal');
+    session.term.focus();
 }
 
 // --- Checking the preview after the agent's turn ---------------------------------------

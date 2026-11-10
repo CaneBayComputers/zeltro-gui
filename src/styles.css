@@ -4096,3 +4096,37 @@ body.popout-body { margin: 0; height: 100vh; overflow: hidden; display: flex; fl
 /* The project's "works without asking" switch, in its panel. */
 .dock-toggle { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.82rem; color: var(--text-secondary); cursor: pointer; }
 .dock-toggle input { accent-color: var(--neon-cyan); }
+
+/* "The AI is asking you something": over the message box while it waits. */
+.ask-banner { display: none; align-items: center; gap: 0.6rem; margin: 0.4rem 0.5rem 0; padding: 0.5rem 0.7rem;
+    border-radius: 8px; border: 1px solid #f59e0b; background: color-mix(in srgb, var(--bg-secondary) 85%, #f59e0b);
+    color: var(--text-primary); font-size: 0.86rem; }
+.tab-dock.asking .ask-banner, .session-view.asking .ask-banner { display: flex; }
+.ask-banner-icon { font-size: 1.2rem; }
+.ask-banner-text { flex: 1 1 auto; min-width: 0; }
+.ask-banner .btn { white-space: nowrap; }
+
+/* The dock's Terminal / Notices tabs, and the Notices list. */
+.dock-tabs { flex: 0 0 auto; display: flex; gap: 0.2rem; padding: 0.3rem 0.5rem 0; border-bottom: 1px solid var(--border-subtle); }
+.dock-tab { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.3rem 0.75rem; border: 1px solid transparent; border-bottom: none;
+    border-radius: 7px 7px 0 0; background: none; color: var(--text-muted); font: inherit; font-size: 0.8rem; cursor: pointer; position: relative; top: 1px; }
+.dock-tab .icon { width: 14px; height: 14px; }
+.dock-tab.active { color: var(--text-primary); background: var(--bg-primary); border-color: var(--border-subtle); }
+.dock-tab-count { display: none; min-width: 1.2rem; padding: 0 0.3rem; border-radius: 999px; background: var(--neon-pink); color: #fff;
+    font-size: 0.7rem; font-weight: 700; text-align: center; }
+.dock-notices { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0.4rem 0.6rem 0.8rem; }
+.notices-head { display: flex; justify-content: flex-end; margin-bottom: 0.4rem; }
+.notices-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+.notices-empty { color: var(--text-muted); font-size: 0.85rem; padding: 1rem 0; text-align: center; }
+.notice { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.55rem 0.7rem; border-radius: 8px;
+    background: var(--card-bg); border: 1px solid var(--border-subtle); border-left: 4px solid #38bdf8; }
+.notice-success { border-left-color: #22c55e; }
+.notice-warning { border-left-color: #f59e0b; }
+.notice-danger { border-left-color: #ef4444; }
+.notice-icon { font-size: 1rem; line-height: 1.3; width: 1.2rem; text-align: center; }
+.notice-info .notice-icon { color: #38bdf8; } .notice-success .notice-icon { color: #22c55e; }
+.notice-warning .notice-icon { color: #f59e0b; } .notice-danger .notice-icon { color: #ef4444; }
+.notice-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.86rem; }
+.notice-message { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 0.8rem/1.4 'JetBrains Mono', ui-monospace, monospace; color: var(--text-secondary); }
+.notice-body time { font-size: 0.72rem; color: var(--text-muted); }
+.agent-toast-success { border-left-color: #22c55e; }

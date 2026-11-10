@@ -4800,8 +4800,6 @@ async function run() {
           && /EXCLUDE_UPLOADS_SCRIPT\(`\$\{projectsDir\}\/\$\{projectName\}`\)/.test(mainP));
         check('a session opened before the first capability check still gets ZELTRO_GUI_SESSION',
           /if \(!hostGuiActions\.has\(hostId\)\) await aiCapsOf\(hostId\)/.test(mainP));
-        check('an agent\'s question can be answered by typing, not only by its options',
-          /const allowText = a\.allow_text === true \|\| options\.length === 0;/.test(rendP));
         // "Chat about element": the picker runs in a world of its own inside
         // the page, only in a preview this window owns, and freezes the page.
         const P = require(pathW.join(R, 'dist/element-picker.js'));
@@ -5117,6 +5115,12 @@ async function run() {
       check('"works without asking" is per project, on by default, passed to each session; no per-host switches',
         /ipcMain\.handle\('set-project-unattended'/.test(mainA) && /launch\.env\.ZELTRO_AI_UNATTENDED = unattended \? '1' : '0'/.test(mainA)
         && /term\.cols, term\.rows, projectUnattended\(hostId, project\)\)/.test(rendA) && !/autonomyBlock\(/.test(rendA));
+      check('agent notices (info/success/warning/danger) pop up and stay in the project\'s Notices list; gui ask is retired',
+        /addProjectNotice\(src\.key, level, title, message\)/.test(rendA) && /\['info', 'success', 'warning', 'danger'\]/.test(rendA)
+        && /case 'ask': \{[^}]*refuse\('Ask the person in the chat instead\.'\)/.test(rendA));
+      check('a question in any agent\'s terminal raises "answer in the terminal", unless switched off in Settings',
+        /notifyPref\('ask'\) && \(!!session\.askEvent \|\| terminalAsking\(session\)\)/.test(rendA)
+        && /if \(seen === 0 && LINE_QUESTION\.test\(line\)\) return true;/.test(rendA));
       check('a used-up or spent free start is never offered again',
         /reason === 'used_up' \|\| reason === 'pool_exhausted'[^\n]*starterDone: true/.test(mainA));
     }

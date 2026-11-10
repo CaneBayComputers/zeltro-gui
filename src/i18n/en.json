@@ -946,8 +946,6 @@
   "flow.gui.settingsBanner": "{project}'s agent opened this page: {reason}",
   "flow.gui.settingsBannerNoReason": "{project}'s agent opened this page.",
   "flow.gui.secretAsk": "Enter {name}. Zeltro saves it to {file} in {project}; the agent is only told that it was saved, never the value.",
-  "flow.gui.askOther": "Or type your own answer",
-  "flow.gui.askAnswer": "Your answer",
   "flow.gui.openAsk": "Open {url} in your browser?",
   "flow.gui.open": "Open",
   "flow.gui.needsInputTitle": "{project}: the agent needs you",
@@ -1194,5 +1192,14 @@
   "panel.dock.unattended": "Works without asking",
   "panel.dock.unattendedHelp": "The AI makes changes and runs commands in this project without stopping to ask first. Turn it off to approve each step in its terminal.",
   "panel.dock.unattendedNext": "Applies the next time the AI starts in this project.",
-  "panel.dock.unattendedNoAsk": "{agent} can't be made to ask before each step from Zeltro: its own setting decides."
+  "panel.dock.unattendedNoAsk": "{agent} can't be made to ask before each step from Zeltro: its own setting decides.",
+  "panel.session.asking": "The AI is asking you something in its terminal. Click the terminal and answer there: arrow keys and Enter, or y / n.",
+  "panel.session.answerInTerminal": "Answer in the terminal",
+  "panel.dock.terminal": "Terminal",
+  "panel.dock.notices": "Notices",
+  "panel.dock.noticesClear": "Clear",
+  "panel.dock.noticesEmpty": "Nothing yet. What the AI tells you (like a login it set up) is kept here.",
+  "panel.dock.noticeCopy": "Copy",
+  "panel.dock.noticeCopied": "Copied",
+  "page.settings.general.notifyAsk": "Point it out when the AI is waiting for an answer in its terminal"
 }

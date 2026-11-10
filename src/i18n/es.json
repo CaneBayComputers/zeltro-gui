@@ -962,8 +962,6 @@
   "flow.gui.settingsBanner": "El agente de {project} abrió esta página: {reason}",
   "flow.gui.settingsBannerNoReason": "El agente de {project} abrió esta página.",
   "flow.gui.secretAsk": "Escribe {name}. Zeltro lo guarda en {file} dentro de {project}; al agente solo se le dice que se guardó, nunca el valor.",
-  "flow.gui.askOther": "O escribe tu propia respuesta",
-  "flow.gui.askAnswer": "Tu respuesta",
   "flow.gui.openAsk": "¿Abrir {url} en el navegador?",
   "flow.gui.open": "Abrir",
   "flow.gui.needsInputTitle": "{project}: el agente te necesita",
@@ -1210,5 +1208,14 @@
   "panel.dock.unattended": "Trabaja sin preguntar",
   "panel.dock.unattendedHelp": "La IA hace cambios y ejecuta comandos en este proyecto sin detenerse a preguntar. Desactívalo para aprobar cada paso en su terminal.",
   "panel.dock.unattendedNext": "Se aplica la próxima vez que la IA arranque en este proyecto.",
-  "panel.dock.unattendedNoAsk": "{agent} no puede preguntar antes de cada paso desde Zeltro: decide su propia configuración."
+  "panel.dock.unattendedNoAsk": "{agent} no puede preguntar antes de cada paso desde Zeltro: decide su propia configuración.",
+  "panel.session.asking": "La IA te está preguntando algo en su terminal. Haz clic en el terminal y responde allí: flechas y Enter, o y / n.",
+  "panel.session.answerInTerminal": "Responder en el terminal",
+  "panel.dock.terminal": "Terminal",
+  "panel.dock.notices": "Avisos",
+  "panel.dock.noticesClear": "Borrar",
+  "panel.dock.noticesEmpty": "Nada todavía. Lo que la IA te diga (como un acceso que haya creado) se guarda aquí.",
+  "panel.dock.noticeCopy": "Copiar",
+  "panel.dock.noticeCopied": "Copiado",
+  "page.settings.general.notifyAsk": "Avisarme cuando la IA espera una respuesta en su terminal"
 }

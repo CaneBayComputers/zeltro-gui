@@ -930,8 +930,6 @@
   "flow.gui.settingsBanner": "{project} のエージェントがこのページを開きました: {reason}",
   "flow.gui.settingsBannerNoReason": "{project} のエージェントがこのページを開きました。",
   "flow.gui.secretAsk": "{name} を入力してください。Zeltro が {project} の {file} に保存します。エージェントには保存したことだけが伝わり、値は伝わりません。",
-  "flow.gui.askOther": "または自分で回答を入力",
-  "flow.gui.askAnswer": "あなたの回答",
   "flow.gui.openAsk": "{url} をブラウザーで開きますか？",
   "flow.gui.open": "開く",
   "flow.gui.needsInputTitle": "{project}: エージェントがあなたを待っています",
@@ -1178,5 +1176,14 @@
   "panel.dock.unattended": "確認なしで作業",
   "panel.dock.unattendedHelp": "このプロジェクトでは、AI が確認せずに変更やコマンドを実行します。オフにすると、ターミナルで各ステップを承認します。",
   "panel.dock.unattendedNext": "このプロジェクトで次に AI を起動したときから適用されます。",
-  "panel.dock.unattendedNoAsk": "{agent} は Zeltro から各ステップの確認を求めるようにできません。自身の設定に従います。"
+  "panel.dock.unattendedNoAsk": "{agent} は Zeltro から各ステップの確認を求めるようにできません。自身の設定に従います。",
+  "panel.session.asking": "AI がターミナルで質問しています。ターミナルをクリックして回答してください（矢印キーと Enter、または y / n）。",
+  "panel.session.answerInTerminal": "ターミナルで回答",
+  "panel.dock.terminal": "ターミナル",
+  "panel.dock.notices": "通知",
+  "panel.dock.noticesClear": "クリア",
+  "panel.dock.noticesEmpty": "まだありません。AI からの知らせ（作成したログイン情報など）はここに残ります。",
+  "panel.dock.noticeCopy": "コピー",
+  "panel.dock.noticeCopied": "コピーしました",
+  "page.settings.general.notifyAsk": "AI がターミナルで回答を待っているときに知らせる"
 }
