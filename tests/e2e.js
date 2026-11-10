@@ -5036,7 +5036,10 @@ async function run() {
         && /async function finishAiSetup[\s\S]{0,500}maybeOfferGithub\(\)[\s\S]{0,200}if \(firstRun\) void maybeResumeWslSetup\(\)/.test(rendA)
         && /async function finishGithubSetup[\s\S]{0,600}maybeResumeWslSetup\(\)/.test(rendA));
       check('GitHub waits for a host: offered after the Windows setup when there was none',
-        /if \(!host\) return false;/.test(rendA) && /wslPhase = 'done';[\s\S]{0,200}offerGithubWhenFree\(\)/.test(rendA));
+        /if \(!host\) return false;/.test(rendA) && /wslPhase = 'done';[\s\S]{0,250}afterSetupSteps\(\)/.test(rendA));
+      check('a first run ends on Add Project, after GitHub and the PC\'s setup, when there are no projects yet',
+        /async function afterSetupSteps[\s\S]{0,600}maybeOfferGithub\(\)[\s\S]{0,300}if \(!dashboardHosts\.length \|\| projects\.length\) return;[\s\S]{0,120}createNewProject\(\)/.test(rendA)
+        && /if \(firstLaunch\) \{ setSetupCurtain\(true\); firstRunActive = true; \}/.test(rendA));
       check('connecting GitHub is gh\'s browser sign-in on the host: code copied, GitHub opened here, git set up after',
         /gh auth login --web /.test(mainA) && /clipboard\.writeText\(code\)/.test(mainA)
         && /shell\.openExternal\(GITHUB_DEVICE_URL\)/.test(mainA) && /gh auth setup-git/.test(mainA));

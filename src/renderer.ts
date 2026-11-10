@@ -286,7 +286,7 @@ document.addEventListener('DOMContentLoaded', (): void => {
             // A first run is a run of windows, one after another: one dark
             // backdrop under all of them, so the app doesn't flash through
             // between two, or while the next one is getting ready.
-            if (firstLaunch) setSetupCurtain(true);
+            if (firstLaunch) { setSetupCurtain(true); firstRunActive = true; }
             maybeAskLanguage();
             if (i18nState.chosen) void maybeAskTerms();
         }, 1000);
@@ -5350,8 +5350,9 @@ async function startWslSetup(auto = false): Promise<void> {
         wslPhase = 'done';
         wslMessage = tr('wsl.setup.done');
         await loadProjects();
-        // GitHub waited for this computer to be ready.
-        void offerGithubWhenFree();
+        // GitHub waited for this computer to be ready; then, on a first run,
+        // Add Project.
+        void afterSetupSteps();
     } else if (result.reboot) {
         wslPhase = 'reboot';
         // Said now, so the prompt after the restart isn't a surprise.
@@ -5398,6 +5399,32 @@ async function forgetWsl(): Promise<void> {
 // first run on Windows.
 async function maybeResumeWslSetup(): Promise<void> {
     try { await resumeWslSetup(); } finally { setSetupCurtain(false); }
+    void afterSetupSteps();
+}
+
+// The end of the setup chain: GitHub if it waited for this computer to be
+// ready (Windows), then, closing a first run, Add Project (Shawn, Nov 2026),
+// so a new person goes straight on to making something. Only with no
+// projects yet: an install walked through the first run again by a release
+// (FIRST_RUN_VERSION) already has some. Once, and one run at a time: the
+// end of Windows setup and the end of the chain can both arrive here.
+let firstRunActive = false;
+let afterSetupRunning = false;
+async function afterSetupSteps(): Promise<void> {
+    if (afterSetupRunning) return;
+    afterSetupRunning = true;
+    try {
+        while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 300));
+        // Its own finish comes back here, through maybeResumeWslSetup.
+        if (await maybeOfferGithub().catch(() => false)) return;
+        if (!firstRunActive) return;
+        firstRunActive = false;
+        if (!dashboardHosts.length || projects.length) return;
+        track('first_run_add_project', {});
+        await createNewProject();
+    } finally {
+        afterSetupRunning = false;
+    }
 }
 
 async function resumeWslSetup(): Promise<void> {
@@ -6551,12 +6578,6 @@ async function maybeOfferGithub(): Promise<boolean> {
     renderAiSetup();
     showModal('ai-setup-modal');
     return true;
-}
-
-// The same offer once a new host is there (Windows, after its setup).
-async function offerGithubWhenFree(): Promise<void> {
-    while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 500));
-    await maybeOfferGithub().catch(() => false);
 }
 
 function githubSetupButton(): string {
