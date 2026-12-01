@@ -38,7 +38,7 @@
                     </div>
                     <span id="debug-indicator" class="debug-indicator" data-i18n="page.debugIndicator" style="display: none;">DEBUG MODE - F5 to refresh</span>
                 </div>
-                <!-- Actions only. Help and the license links live in the footer so the
+                <!-- Actions only. Help and the source links live in the footer so the
                      header carries just the things you actually do. -->
                 <!-- Icons, with the words in title and aria-label. Create with
                      AI keeps its label: it is the flagship, and the one thing
@@ -56,19 +56,6 @@
         </header>
 
         <!-- Main Content -->
-        <!-- Free for personal use; shown until a valid commercial key is in
-             (Shawn: always visible until licensed, no dismiss). Across the top,
-             under the header (Shawn, Nov 2026). -->
-        <div id="license-panel" class="license-panel license-bar" data-testid="license-panel" style="display: none;">
-            <strong class="license-panel-title" data-i18n="license.panel.title">🔑 Commercial use needs a license</strong>
-            <p data-i18n="license.panel.text">Free for personal use. Using Zeltro for work? A lifetime commercial license covers your whole business.</p>
-            <div class="license-panel-actions">
-                <button class="btn btn-primary btn-small" data-testid="license-buy"
-                        onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
-                <button class="btn btn-secondary btn-small" data-testid="license-enter"
-                        onclick="showSettings('license')" data-i18n="license.panel.enterKey">Enter key</button>
-            </div>
-        </div>
         <div id="update-banner" class="update-banner" data-testid="update-banner" style="display: none;"></div>
         <!--
             Tabs (Shawn, Nov 2026): Home, the grid of projects, whose buttons
@@ -104,12 +91,10 @@
                                 id="update-badge" class="update-badge" data-testid="update-badge"
                                 style="display: none;"></span></button>
                         <p class="footer-note">
-                            <a href="#" data-testid="footer-terms" data-i18n="page.footer.terms" onclick="event.preventDefault(); openUrl('https://zeltro.ai/terms')">Terms</a>
-                            &nbsp;·&nbsp;
-                            <a href="#" data-testid="footer-commercial" data-i18n="page.footer.commercial" onclick="event.preventDefault(); openUrl('https://zeltro.ai/commercial')">Commercial license</a>
+                            <a href="#" data-testid="footer-source" data-i18n="page.footer.source" onclick="event.preventDefault(); openUrl('https://github.com/CaneBayComputers/zeltro-gui')">Open source (MIT)</a>
                             &nbsp;·&nbsp;
                             <a href="#" data-testid="footer-report" data-i18n="report.link" onclick="event.preventDefault(); showReportProblem()">Report a problem</a>
-                            &nbsp;·&nbsp; © Shawn Welch
+                            &nbsp;·&nbsp; © Cane Bay Computers
                         </p>
                     </div>
                 </footer>
@@ -537,9 +522,6 @@
                     <button class="settings-tab" data-settings-tab="ai"
                             data-testid="settings-tab-ai"
                             onclick="switchSettingsTab('ai')" data-i18n="page.settings.tabs.ai">🤖 AI Profiles</button>
-                    <button class="settings-tab" data-settings-tab="license"
-                            data-testid="settings-tab-license"
-                            onclick="switchSettingsTab('license')" data-i18n="page.settings.tabs.license">🔑 License</button>
                     <button class="settings-tab" data-settings-tab="github"
                             data-testid="settings-tab-github"
                             onclick="showSettings('github')"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg> GitHub</button>
@@ -759,8 +741,6 @@
                     </div>
 
                     <div data-remotes-panel="hosts">
-                        <!-- Windows only: Zeltro in WSL2 on this PC. Filled by renderWslCard. -->
-                        <div id="wsl-host-card" style="display: none;"></div>
                         <!-- Linux and macOS: this computer as a host, for its own switches. -->
                         <div id="local-host-card" style="display: none;"></div>
                         <div id="ssh-profile-list" data-testid="ssh-profile-list"></div>
@@ -810,39 +790,6 @@
 
                 
 
-                <div class="modal-body" data-settings-panel="license" style="display: none;">
-                    <p class="stage-intro" data-i18n="license.settings.intro">Zeltro is free for personal use. Using it for a business, or for paid work, needs a lifetime commercial license: one per business, paid once, covering everyone in it and every future version.</p>
-                    <p id="license-status" class="license-status" data-testid="license-status"></p>
-                    <div class="form-group">
-                        <label for="license-key" data-i18n="license.settings.keyLabel">License key</label>
-                        <input type="text" id="license-key" data-testid="license-key" autocomplete="off" spellcheck="false"
-                               placeholder="zeltro-gui-key-…" data-no-i18n>
-                    </div>
-                    <div class="ssh-actions">
-                        <button class="btn btn-primary btn-small" id="license-activate" data-testid="license-activate"
-                                onclick="activateLicense()" data-i18n="license.settings.activate">Activate</button>
-                        <button class="btn btn-danger btn-small" id="license-remove" data-testid="license-remove" style="display: none;"
-                                onclick="removeLicense()" data-i18n="license.settings.remove">Remove key</button>
-                        <button class="btn btn-secondary btn-small" data-testid="license-buy-settings"
-                                onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
-                    </div>
-                    <div id="license-pending" class="license-pending" data-testid="license-pending" style="display: none;">
-                        <p id="license-pending-text"></p>
-                        <button class="btn btn-secondary btn-small" data-testid="license-check-key"
-                                onclick="checkForKey()" data-i18n="license.pending.check">Check for my key</button>
-                    </div>
-                    <div class="license-meta">
-                        <span data-i18n="license.settings.installId">Install ID</span>
-                        <code id="license-install-id" data-testid="license-install-id" data-no-i18n></code>
-                        <button class="btn btn-secondary btn-small" data-testid="license-copy-id"
-                                onclick="copyInstallId()" data-i18n="license.settings.copy">Copy</button>
-                    </div>
-                    <p class="settings-note">
-                        <a href="#" onclick="event.preventDefault(); openUrl('https://zeltro.ai/terms')" data-i18n="license.settings.terms">Terms</a>
-                        &nbsp;·&nbsp;
-                        <a href="#" onclick="event.preventDefault(); openUrl('https://zeltro.ai/privacy')" data-i18n="license.settings.privacy">Privacy</a>
-                    </p>
-                </div>
 
                 <div class="modal-body" data-settings-panel="ai" style="display: none;">
                     <div id="ai-profiles-view">
@@ -883,6 +830,7 @@
                             <option value="aider">Aider</option>
                             <option value="opencode">OpenCode</option>
                             <option value="hermes">Hermes Agent</option>
+                            <option value="cline">Cline</option>
                             <!-- Deprecated (zeltro-cli ecef49e): shown only for a profile that already uses it. -->
                             <option value="gemini" data-i18n="page.settings.ai.geminiDeprecated">Gemini CLI (deprecated)</option>
                         </select>
@@ -1083,11 +1031,6 @@
                     <!-- Stage 4: building -->
                     <div id="create-stage-building" style="display: none;">
                         <p id="create-build-title">Creating…</p>
-                        <div class="license-nag" data-license-nag style="display: none;">
-                            <strong data-i18n="license.nag.title">Building this for work?</strong>
-                            <span data-i18n="license.nag.text">Zeltro is free for personal use. For a business, or paid work, get a lifetime commercial license: paid once, for your whole business.</span>
-                            <button class="btn btn-primary btn-small" onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
-                        </div>
                         <pre id="create-output" class="install-output" data-testid="create-output"></pre>
                         <div id="create-starting" class="thinking-block" data-testid="create-starting" style="display: none;">
                             <div class="loading-spinner"></div>
@@ -1130,48 +1073,6 @@
             </div>
         </div>
 
-        <!--
-            Windows: put Ubuntu in WSL2 and Zeltro in it. The steps run in the
-            main process (runWslSetup); this lists them as they report in.
-        -->
-        <div id="wsl-setup-modal" class="modal" data-testid="wsl-setup-modal">
-            <div class="modal-content" style="max-width: 640px;">
-                <div class="modal-header">
-                    <h3 data-i18n="wsl.setup.title">Set up Zeltro on this PC</h3>
-                    <button class="modal-close" id="wsl-setup-x" onclick="closeWslSetup()">&times;</button>
-                </div>
-                <div class="modal-body">
-                    <!-- Just the steps, from the start. The admin note shows only when
-                         this PC will see a prompt (not after the installer did it). -->
-                    <div id="wsl-setup-intro" data-testid="wsl-setup-intro">
-                        <p id="wsl-setup-admin" class="form-help" data-testid="wsl-setup-admin" data-i18n="wsl.setup.adminNote">Windows will ask for permission once: choose Yes.</p>
-                        <details class="wsl-what" data-testid="wsl-setup-what">
-                            <summary data-i18n="wsl.setup.whatTitle">What happens</summary>
-                            <p class="form-help" data-i18n="wsl.setup.whatBody">Zeltro runs your projects in Ubuntu, a Linux system that Windows runs alongside itself (WSL2). Setup turns that on in Windows, installs Ubuntu, then installs Zeltro inside it. Your own files and programs aren't touched. Windows may need one restart.</p>
-                        </details>
-                    </div>
-                    <ol id="wsl-setup-steps" class="wsl-steps" data-testid="wsl-setup-steps"></ol>
-                    <div id="wsl-setup-message" class="agent-warning" data-testid="wsl-setup-message" style="display: none;"></div>
-                    <div id="wsl-bios-help" class="wsl-bios" data-testid="wsl-bios-help" style="display: none;"></div>
-                    <details class="wsl-log">
-                        <summary data-i18n="wsl.setup.details">Details</summary>
-                        <pre id="wsl-setup-log" class="install-output" data-testid="wsl-setup-log" data-no-i18n></pre>
-                    </details>
-                </div>
-                <div class="form-actions">
-                    <button class="btn btn-secondary" id="wsl-setup-close" data-testid="wsl-setup-close"
-                            onclick="closeWslSetup()" data-i18n="common.close">Close</button>
-                    <button class="btn btn-secondary" id="wsl-remote-instead" data-testid="wsl-remote-instead"
-                            onclick="wslRemoteInstead()" data-i18n="wsl.setup.remoteInstead">Use a remote host instead</button>
-                    <button class="btn btn-secondary" id="wsl-restart-btn" data-testid="wsl-restart"
-                            onclick="restartForWsl()" style="display: none;" data-i18n="wsl.card.restartNow">Restart now</button>
-                    <button class="btn btn-primary" id="wsl-setup-start" data-testid="wsl-setup-start"
-                            onclick="startWslSetup()" data-i18n="wsl.setup.start">Start setup</button>
-                    <button class="btn btn-primary" id="wsl-first-project" data-testid="wsl-first-project"
-                            onclick="closeModal(); showCreateProject()" style="display: none;" data-i18n="wsl.setup.firstProject">Create your first project</button>
-                </div>
-            </div>
-        </div>
 
         <!-- An agent asking something through `zeltro gui` (ask, secret, open).
              Filled by guiDialog; the text is the agent's, so it is not translated. -->
@@ -1192,60 +1093,11 @@
             </div>
         </div>
 
-        <!-- First run, and whenever the terms change: agree or quit. Usage
-             counts and error reports are part of the terms, not a setting. -->
-        <div id="terms-modal" class="modal" data-testid="terms-modal">
-            <div class="modal-content fixed-footer" style="max-width: 600px;">
-                <div class="modal-header">
-                    <h3 id="terms-title" data-testid="terms-title" data-i18n="terms.title">Before you start</h3>
-                </div>
-                <div class="modal-body">
-                    <!-- Only when this install agreed to an earlier version. -->
-                    <p id="terms-whats-new" class="terms-whats-new" data-testid="terms-whats-new" style="display: none;"
-                       data-i18n="terms.whatsNew"></p>
-                    <ul class="terms-points">
-                        <li data-i18n="terms.personal">Zeltro is free for personal use.</li>
-                        <li data-i18n="terms.commercial">Using it for a business, or for paid work, needs a lifetime commercial license: one per business, paid once.</li>
-                        <li data-i18n="terms.telemetry">The app sends usage counts (which features are used) and error reports, with a random ID made for this install, so problems get found and fixed; our servers also record the IP address they come from. This is required and can't be switched off.</li>
-                        <li data-i18n="terms.never">Your code, prompts, files, project names and keys never go to Zeltro. The one exception is the optional free starter credit: its AI runs through Zeltro's server, which passes your prompts on and doesn't keep them. Error reports have paths, usernames, computer names and tokens removed before they leave your computer.</li>
-                    </ul>
-                    <p class="settings-note">
-                        <a href="#" data-testid="terms-read" onclick="event.preventDefault(); openUrl('https://zeltro.ai/terms')" data-i18n="terms.readTerms">Read the full terms</a>
-                        &nbsp;·&nbsp;
-                        <a href="#" onclick="event.preventDefault(); openUrl('https://zeltro.ai/privacy')" data-i18n="terms.readPrivacy">Read the privacy policy</a>
-                    </p>
-                </div>
-                <div class="form-actions">
-                    <button class="btn btn-secondary" data-testid="terms-decline" onclick="declineTerms()" data-i18n="terms.quit">Quit</button>
-                    <button class="btn btn-primary" data-testid="terms-accept" onclick="acceptTerms()" data-i18n="terms.agree">I agree</button>
-                </div>
-            </div>
-        </div>
 
-        <!-- Once per launch, for copies with no license: one click to go on. -->
-        <div id="license-nag-modal" class="modal" data-testid="license-nag-modal">
-            <div class="modal-content" style="max-width: 540px;">
-                <div class="modal-header">
-                    <h3 data-i18n="license.startup.title">🔑 Using Zeltro for work?</h3>
-                </div>
-                <div class="modal-body">
-                    <p class="stage-intro" data-i18n="license.startup.text">Zeltro is free for personal use. If you use it in a business, or for paid work, please get a lifetime commercial license: paid once, for everyone in your business and every future version.</p>
-                </div>
-                <div class="form-actions">
-                    <button class="btn btn-secondary" data-testid="license-nag-continue"
-                            onclick="closeLicenseNag()" data-i18n="license.startup.personal">Continue for personal use</button>
-                    <button class="btn btn-secondary" data-testid="license-nag-key"
-                            onclick="closeLicenseNag(); showSettings('license')" data-i18n="license.panel.enterKey">Enter key</button>
-                    <button class="btn btn-primary" data-testid="license-nag-buy"
-                            onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
-                </div>
-            </div>
-        </div>
 
-        <!-- Setting up an AI: first run, right after the license screen, and
-             Settings → AI → Add (Shawn, Nov 2026). Pick the AI, then (where it
-             can run on OpenRouter and this computer's free credit is there)
-             "on us" or your own, then a subscription sign-in or a key. People
+        <!-- Setting up an AI: first run, right after the language, and
+             Settings → AI → Add (Shawn, Nov 2026). Pick the AI, then a
+             subscription sign-in or a key. People
              didn't know a "CLI" from a subscription from a key, so the screens
              never say CLI, and each step asks one thing. -->
         <div id="ai-setup-modal" class="modal" data-testid="ai-setup-modal">
@@ -1270,53 +1122,6 @@
             </div>
         </div>
 
-        <!-- Buying a license happens here (Shawn, 2026-09-29/30). The app asks
-             for the business name only; the license server records the order
-             and starts a ValorPay payment page, and hands this app a claim code.
-             Once ValorPay confirms the payment the app collects and activates
-             the key itself; it is also emailed to the address typed on the
-             payment page. The price is on the payment page, not here. If the
-             server can't start it, zeltro.ai/buy is the manual path. -->
-        <div id="buy-license-modal" class="modal" data-testid="buy-license-modal">
-            <div class="modal-content" style="max-width: 560px;">
-                <div class="modal-header">
-                    <h3 data-i18n="license.buy.title">🔑 Buy a commercial license</h3>
-                    <button class="modal-close" onclick="closeModal()">&times;</button>
-                </div>
-                <div class="modal-body">
-                    <div id="buy-form" data-testid="buy-form">
-                        <p class="stage-intro" data-i18n="license.buy.intro">Your license is issued in your business's name. Pay in your browser, and Zeltro activates itself as soon as the payment goes through. The price is shown on the payment page.</p>
-                        <div class="form-group">
-                            <label for="buy-business" data-i18n="license.buy.businessLabel">Business name</label>
-                            <input type="text" id="buy-business" data-testid="buy-business" maxlength="120" autocomplete="organization">
-                            <div class="field-error" id="buy-business-error"></div>
-                        </div>
-                        <p class="buy-message buy-note" id="buy-note" data-testid="buy-note" style="display: none;"></p>
-                        <p class="form-help" data-i18n="license.buy.invoice">Need an invoice? Email canebaycomputers@gmail.com.</p>
-                    </div>
-                    <div id="buy-opened" data-testid="buy-opened" style="display: none;">
-                        <p class="buy-message" id="buy-opened-text"></p>
-                        <p class="buy-waiting" id="buy-waiting" data-testid="buy-waiting"><span class="spinner-inline"></span> <span data-i18n="license.buy.waiting">Waiting for the payment…</span></p>
-                        <button class="btn btn-secondary btn-small" data-testid="buy-open-again"
-                                onclick="openUrl(buyPaymentUrl)" data-i18n="license.buy.openAgain">Open the payment page again</button>
-                    </div>
-                    <div id="buy-fallback" data-testid="buy-fallback" style="display: none;">
-                        <p class="buy-message" data-i18n="license.buy.failed">The payment couldn't be started here. You can still pay on our payment page, then email canebaycomputers@gmail.com with your business name, and we'll send your key.</p>
-                        <button class="btn btn-primary btn-small" data-testid="buy-open-fallback"
-                                onclick="openUrl(BUY_URL)" data-i18n="license.buy.openFallback">Open the payment page</button>
-                    </div>
-                    <a href="#" class="buy-whatis" data-testid="buy-license-whatis"
-                       onclick="event.preventDefault(); openUrl('https://zeltro.ai/commercial')" data-i18n="license.buy.whatIs">What's a commercial license?</a>
-                </div>
-                <div class="form-actions">
-                    <button class="btn btn-secondary" id="buy-cancel" onclick="closeModal()" data-i18n="common.cancel">Cancel</button>
-                    <button class="btn btn-secondary" id="buy-enter-key" style="display: none;"
-                            onclick="closeModal(); showSettings('license')" data-i18n="license.panel.enterKey">Enter key</button>
-                    <button class="btn btn-primary" id="buy-continue" data-testid="buy-license-continue"
-                            onclick="continueToPayment()" data-i18n="license.buy.continue">Continue to payment</button>
-                </div>
-            </div>
-        </div>
 
         <!-- A host's sudo password, for installing Zeltro there. Used once by
              the main process for a short-lived grant; never stored. -->
@@ -1444,11 +1249,6 @@
                     </div>
 
                     <div id="install-progress" style="display: none;">
-                        <div class="license-nag" data-license-nag style="display: none;">
-                            <strong data-i18n="license.nag.title">Building this for work?</strong>
-                            <span data-i18n="license.nag.text">Zeltro is free for personal use. For a business, or paid work, get a lifetime commercial license: paid once, for your whole business.</span>
-                            <button class="btn btn-primary btn-small" onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
-                        </div>
                         <p id="install-progress-title">Installing…</p>
                         <pre id="install-output" class="install-output" data-testid="install-output"></pre>
                     </div>
@@ -1465,60 +1265,7 @@
             </div>
         </div>
 
-        <!-- Zeltro's key used up (Shawn, Nov 2026): said once per computer, then
-             on to connecting the person's own AI. -->
-        <div id="starter-out-modal" class="modal" data-testid="starter-out-modal">
-            <div class="modal-content" style="max-width: 540px;">
-                <div class="modal-header">
-                    <h3 data-i18n="starterOut.title">Zeltro's key is used up</h3>
-                    <button class="modal-close" onclick="closeModal()">&times;</button>
-                </div>
-                <div class="modal-body">
-                    <div class="starter-out" data-testid="starter-out">
-                        <div class="starter-out-art" aria-hidden="true">🚀</div>
-                        <h4 data-i18n="starterOut.headline">Hope you enjoyed building!</h4>
-                        <p data-i18n="starterOut.body">Your try-out on Zeltro's key has run out. To keep going, connect your own AI: a subscription you already have, or a key.</p>
-                        <p class="starter-out-kept" data-i18n="starterOut.kept">Your projects are all still here, just as you left them.</p>
-                    </div>
-                </div>
-                <div class="form-actions">
-                    <button class="btn btn-secondary" onclick="closeModal()" data-testid="starter-out-later" data-i18n="starterOut.later">Later</button>
-                    <button class="btn btn-primary" onclick="connectAfterStarter()" data-testid="starter-out-connect" data-i18n="starterOut.connect">Connect my AI</button>
-                </div>
-            </div>
-        </div>
 
-        <!-- Report a problem: to Bugsink, no account needed (main.ts, user-report). -->
-        <div id="report-modal" class="modal" data-testid="report-modal">
-            <div class="modal-content" style="max-width: 560px;">
-                <div class="modal-header">
-                    <h3 data-i18n="report.title">Report a problem</h3>
-                    <button class="modal-close" onclick="closeModal()">&times;</button>
-                </div>
-                <div class="modal-body">
-                    <div class="form-group">
-                        <label for="report-title" data-i18n="report.what">What went wrong?</label>
-                        <input type="text" id="report-title" data-testid="report-title" maxlength="200" oninput="clearFieldErrors()">
-                        <div class="field-error" id="report-title-error"></div>
-                    </div>
-                    <div class="form-group">
-                        <label for="report-details" data-i18n="report.details">Tell us more (optional)</label>
-                        <textarea id="report-details" data-testid="report-details" rows="5"
-                                  placeholder="What you were doing, what you expected, what happened instead"
-                                  data-i18n-placeholder="report.detailsPlaceholder"></textarea>
-                    </div>
-                    <div class="form-group">
-                        <label for="report-email" data-i18n="report.email">Your email, if you'd like a reply (optional)</label>
-                        <input type="email" id="report-email" data-testid="report-email" autocomplete="email">
-                    </div>
-                    <p class="form-help" data-i18n="report.note">Sent to Zeltro with the app's version and your operating system. File paths, computer names and keys are taken out first.</p>
-                </div>
-                <div class="form-actions">
-                    <button class="btn btn-secondary" onclick="closeModal()" data-i18n="common.cancel">Cancel</button>
-                    <button class="btn btn-primary" id="report-send" data-testid="report-send" onclick="sendReportProblem()" data-i18n="report.send">Send</button>
-                </div>
-            </div>
-        </div>
 
         <!-- Loading Overlay -->
         <div id="loading-overlay" class="loading-overlay" style="display: none;">
@@ -1526,12 +1273,6 @@
                 <div class="loading-spinner"></div>
                 <h3 id="loading-message">Please wait...</h3>
                 <p id="loading-details">Processing your request</p>
-                <!-- While a project is being created: the wait is the moment. -->
-                <div class="license-nag" data-license-nag style="display: none;">
-                    <strong data-i18n="license.nag.title">Building this for work?</strong>
-                    <span data-i18n="license.nag.text">Zeltro is free for personal use. For a business, or paid work, get a lifetime commercial license: paid once, for your whole business.</span>
-                    <button class="btn btn-primary btn-small" onclick="showBuyLicense()" data-i18n="license.panel.buy">Buy a license</button>
-                </div>
                 <!-- Live CLI output for long operations. Hidden unless the
                      caller streams something, so short actions stay clean. -->
                 <pre id="loading-output" class="loading-output" data-testid="loading-output" style="display: none;"></pre>

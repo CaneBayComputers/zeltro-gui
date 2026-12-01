@@ -14,8 +14,8 @@
 # Docker (from the CLI installer), Xvfb for the GUI's test suite, and the
 # packaging tools scripts/release.sh uses.
 #
-# This is not how people install Zeltro. They download the app (deb, rpm,
-# pacman, dmg, Windows installer), and the app installs the CLI itself. The
+# This is not how people install Zeltro. They install the app (deb, rpm or
+# pacman package), and the app installs the CLI itself. The
 # old per-platform GUI installers (install-ubuntu.sh and friends), which built
 # the app from source for end users, were removed in Nov 2026 for that reason;
 # this replaced install-ubuntu.sh.

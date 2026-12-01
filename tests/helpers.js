@@ -42,15 +42,11 @@ async function launchApp(options = {}) {
   // that window removes this file itself.
   const uiSettings = path.join(TEST_USER_DATA, 'ui-settings.json');
   if (!fs.existsSync(uiSettings) && !options.firstRun) {
-    // The terms too: they open over everything until agreed to. The version is
-    // read from main.ts so a new terms version cannot silently block the suite.
-    const terms = (fs.readFileSync(path.join(ROOT, 'src', 'main.ts'), 'utf8')
-      .match(/const TERMS_VERSION = '([^']+)'/) || [])[1];
-    // And the release's forced first run (FIRST_RUN_VERSION), which would
-    // otherwise clear all of this at launch.
+    // The release's forced first run (FIRST_RUN_VERSION) would otherwise
+    // clear all of this at launch.
     const firstRunVersion = (fs.readFileSync(path.join(ROOT, 'src', 'main.ts'), 'utf8')
       .match(/const FIRST_RUN_VERSION = '([^']+)'/) || [])[1];
-    fs.writeFileSync(uiSettings, JSON.stringify({ language: 'en', languageChosen: true, termsAccepted: terms,
+    fs.writeFileSync(uiSettings, JSON.stringify({ language: 'en', languageChosen: true,
       // The optional first-run AI and GitHub steps would open over everything too.
       aiSetupAsked: !options.firstRun, githubSetupAsked: !options.firstRun, firstRunVersion }));
   }

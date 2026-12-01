@@ -148,11 +148,10 @@ not create the confusion.
 
 ## 3. Installing: packages for people, `setup-dev.sh` for developers
 
-**People install the packaged app** (deb, rpm, pacman, dmg, the Windows installer),
-and the app puts the CLI on whichever computer needs it, using the CLI's own
-installers. The GUI's per-platform source installers (`install-ubuntu.sh`,
-`install-fedora.sh`, `install-arch.sh`, `install-mac.sh`, `scripts/install-windows.*`)
-were removed in Nov 2026: nothing called them any more.
+**People install the packaged app** (deb, rpm, pacman), and the app puts the CLI
+on whichever computer needs it, using the CLI's own installers. Zeltro is
+Linux-only since Dec 2026: the Windows (WSL2) and macOS builds, their updaters
+and their setup screens are gone. Remote hosts are Linux servers over SSH.
 
 **`setup-dev.sh` sets up a development machine** (Ubuntu, Debian, Mint) the way the
 main workstation is. Clone this repo, then run it from the checkout:
@@ -272,30 +271,6 @@ streamed output for long operations, and the framework picker driven from
 buttons, checked over HTTP, then removed — zero failures. That run found eight
 CLI bugs, two of which were only ever reproducible through the GUI.
 
-### Windows: Zeltro in WSL2, owned by the GUI
-
-Decided 2026-09-28 with the CLI session: **the GUI sets up WSL2 on Windows**,
-and the CLI stays Linux/macOS only. Its `install-windows.ps1` is retired once
-the GUI's setup has passed on real hardware. `src/wsl.ts` holds the logic,
-`runWslSetup` in main.ts the steps.
-
-- The distro is a host, id `wsl`, labelled "This PC (WSL)". `WslExecutor`
-  matches `SshExecutor` method for method, so every "remote host" path —
-  terminals, AI profile key files, the agent bus, GitHub — works on it
-  unchanged. Anything new that runs on a remote host must work on both.
-- Commands go through `wsl.exe -d <distro> -u <user> --exec bash -c` with the
-  script base64'd in (`wslArgs`). **Environment variables do not cross
-  wsl.exe**: write them into the command, as over SSH.
-- wsl.exe's own messages are UTF-16LE. Decode with `decodeWslOutput` /
-  `WslStreamDecoder` before matching anything, or no regex ever fires.
-- WSL stops the VM, containers included, a minute after nothing runs in it.
-  The app holds `sleep infinity` open in the distro while it runs.
-- Container IPs are not reachable from Windows; published ports are, on
-  `localhost`.
-- The suite drives all of this through `tests/fake-wsl.sh` (`ZELTRO_WSL_EXE`).
-  Windows itself — features, UAC, the reboot — only a real machine can test,
-  and WSL2 does **not** run inside the VirtualBox Windows VM (no nested SLAT).
-
 ---
 
 ## 7. Things that will bite you
@@ -412,23 +387,19 @@ changed and why it is safe — the commit list is already on the PR page.
 - **`gh api .../branches/master/protection` returns 404 here.** That endpoint is
   for *classic* protection; this repo uses a **ruleset**. A 404 there does not
   mean unprotected.
-- **Closed source (Shawn, 2026-09-28).** This repo is private, and `LICENSE` is
-  a proprietary EULA: free for personal use, and a Lifetime Commercial License
-  (paid once, per business) for commercial use. **The price lives only on
-  zeltro.ai/commercial**: never put it in the app, LICENSE or READMEs
-  (Shawn, 2026-09-28), so a price change is a website change. `package.json` says
-  `SEE LICENSE IN LICENSE`. Releases up to 1.0.0-beta.2 were MIT; zeltro-cli
-  stays MIT.
-  - **Releases are built on our own machines, not by a CI service.**
-    `scripts/release.sh vX.Y.Z-pre` builds Linux where it runs, macOS (arm64,
-    and x64 under Rosetta) and Windows over ssh, then publishes everything
-    below. The builders and the signing key are named in
+- **Open source, MIT (Shawn, Dec 2026).** The repo is public. There are no
+  license keys, no terms to accept, no usage counts and no error reports: the
+  servers they used are gone. Never add a call home; the README's "What it
+  sends, and where" lists every place the app talks to, and must stay true.
+  - **Releases are built on our own machine, not by a CI service.**
+    `scripts/release.sh vX.Y.Z-pre` builds the deb, rpm and Arch packages
+    where it runs and publishes them. The signing key is named in
     `~/.config/zeltro-release.env` (see the script's header); `--build` builds
     only, into `release-out/<tag>/`, and `--publish` publishes that. Flow: merge
     dev into master, tag the merge, push the tag, run the script.
-  - **Public downloads** live in `CaneBayComputers/zeltro-releases` (binaries,
-    release notes and user installers only). The release script publishes
-    there, and electron-updater reads from there.
+  - **Downloads** live in `CaneBayComputers/zeltro-releases` (packages,
+    `latest.yml` and the user installers). Installed copies read `latest.yml`
+    there to see a newer version, so every release must carry it.
   - **Linux package repositories** at `packages.zeltro.ai` (apt, dnf,
     pacman; S3 bucket `zeltro-packages` behind an EC2 nginx 302), signed with
     the Zeltro Packages key (`packaging/repo/zeltro.asc`). The release
@@ -437,29 +408,5 @@ changed and why it is safe — the commit list is already on the PR page.
     zeltro-releases adds it on Arch too. That script REPLACES
     electron-builder's own, so it must keep the chrome-sandbox setuid and the
     /usr/bin link, and use no `${word}` other than electron-builder's macros.
-  - **Never ship source.** `npm run protect` runs in every packaging script:
-    obfuscation for all code, plus V8 bytecode (bytenode) for the main process.
-    Each platform's `files` list repeats the source exclusions, because a
-    platform list replaces the top-level one. Add a new main-process module
-    to `MAIN_PROCESS` in `scripts/protect.js`.
-  - **License keys** (`src/license.ts`): `zeltro-gui-key-` + 32 characters,
-    checked against the license server (CaneBayComputers/zeltro-license) and
-    trusted offline through its Ed25519-signed answer. Honor system: an
-    unlicensed copy loses nothing except the license panel above the projects,
-    which Shawn wants always visible until licensed.
-  - **Terms, telemetry and error reports** (`src/telemetry.ts`, main.ts): the
-    terms are agreed on first run and include usage counts and error reports,
-    required and not a setting. Nothing is sent before agreement. Everything
-    passes `scrub()`, and usage fields are an allowlist. Addresses come from
-    `src/services.ts` (empty until production, overridable by env or
-    `services.json` in the settings folder).
-  - **Production services** (EC2, `/opt/zeltro-telemetry`, Docker compose):
-    Umami at `stats.zeltro.ai`, Bugsink at `errors.zeltro.ai`. nginx
-    in front logs client IPs, kept 14 days by logrotate, and passes the real
-    IP to Umami for location. Umami and Bugsink store no IP themselves. That
-    is what /privacy says (Shawn, 2026-09-29): change the policy with the
-    servers, never one without the other. The license server is at
-    `license.zeltro.ai` (Laravel in `/var/www/zeltro-license`, from the
-    zeltro-license repo); its nginx logs IPs the same way.
   - `private: true` stays in package.json. It blocks an accidental
-    `npm publish` and has nothing to do with the licence.
+    `npm publish` and has nothing to do with the license.

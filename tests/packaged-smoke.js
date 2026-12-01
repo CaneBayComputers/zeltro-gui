@@ -98,7 +98,7 @@ async function run() {
     check('xterm stylesheet is packaged', xtermCss);
 
     console.log('\nui');
-    for (const id of ['new-project', 'clone-project', 'settings-open', 'license-panel', 'project-filters']) {
+    for (const id of ['new-project', 'clone-project', 'settings-open', 'project-filters']) {
       check(`"${id}" present in the packaged build`,
         await win.locator(`[data-testid="${id}"]`).count() === 1);
     }
