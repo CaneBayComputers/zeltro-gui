@@ -6,7 +6,9 @@ Each project runs in its own container, with an AI already set up to build in it
 
 This is the desktop app. It sits on top of [Zeltro CLI](https://github.com/CaneBayComputers/zeltro-cli), which does the work; the app makes it visible and clickable. Same projects, same containers and the same addresses either way, so you can switch between the two freely.
 
-![Zeltro in the Zeltro theme](docs/screenshot-zeltro-theme.png)
+![Zeltro: your projects](docs/screenshots/01-dashboard.png)
+
+![A project's tab: the live app, notes pinned on it for the AI, and the project's panel](docs/screenshots/30-preview-notes.png)
 
 ---
 
