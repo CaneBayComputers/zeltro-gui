@@ -1,7 +1,7 @@
 {
   "name": "zeltro-gui",
   "version": "1.0.0-beta.1",
-  "description": "Professional GUI for Zeltro PHP Development Platform",
+  "description": "Desktop app for Zeltro: a home for all your projects on your Linux box or server, each in its own container with an AI set up to build in it.",
   "homepage": "https://zeltro.ai",
   "main": "dist/main.js",
   "scripts": {
@@ -9,20 +9,16 @@
     "watch-ts": "tsc --watch",
     "start": "npm run build-ts && electron dist/main.js",
     "dev": "npm run build-ts && electron dist/main.js --dev",
-    "build": "npm run build-ts && npm run protect && electron-builder",
-    "build-mac": "npm run build-ts && npm run protect && electron-builder --mac",
-    "build-win": "npm run build-ts && npm run protect && electron-builder --win",
-    "build-linux": "npm run build-ts && npm run protect && electron-builder --linux",
-    "pack": "npm run build-ts && npm run protect && electron-builder --dir",
-    "dist": "npm run build-ts && npm run protect && electron-builder --publish=never",
+    "build": "npm run build-ts && electron-builder --linux",
+    "build-linux": "npm run build-ts && electron-builder --linux",
+    "pack": "npm run build-ts && electron-builder --dir",
+    "dist": "npm run build-ts && electron-builder --publish=never",
     "clean": "rm -rf dist release",
     "rebuild": "npm run clean && npm run build-ts",
     "test:e2e": "npm run build-ts && node tests/e2e.js",
     "test:packaged": "npm run pack && node tests/packaged-smoke.js",
     "test": "npm run test:e2e",
-    "dist:linux": "npm run clean && npm run build-ts && npm run protect && electron-builder --linux deb rpm pacman",
-    "dist:mac": "npm run clean && npm run build-ts && electron-builder --mac dmg",
-    "protect": "node scripts/protect.js"
+    "dist:linux": "npm run clean && npm run build-ts && electron-builder --linux deb rpm pacman"
   },
   "keywords": [
     "php",
@@ -33,12 +29,18 @@
     "gui"
   ],
   "author": "Cane Bay Computers",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CaneBayComputers/zeltro-gui.git"
+  },
+  "bugs": {
+    "url": "https://github.com/CaneBayComputers/zeltro-gui/issues"
+  },
   "devDependencies": {
     "@types/node": "^20.19.11",
     "electron": "^28.0.0",
     "electron-builder": "^24.0.0",
-    "javascript-obfuscator": "^4.2.2",
     "playwright": "^1.62.1",
     "typescript": "^5.9.2"
   },
@@ -47,8 +49,6 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "ansi-to-html": "^0.7.2",
-    "bytenode": "^1.7.0",
-    "electron-updater": "^6.8.10",
     "node-pty": "^1.1.0",
     "ssh2": "^1.17.0"
   },
@@ -78,35 +78,6 @@
       "!install-*.sh",
       "!release/**"
     ],
-    "mac": {
-      "category": "public.app-category.developer-tools",
-      "target": [
-        "zip"
-      ],
-      "icon": "assets/icon.png",
-      "files": [
-        "dist/**/*",
-        "src/**/*",
-        "*.html",
-        "*.css",
-        "assets/**/*",
-        "node_modules/**/*",
-        "!src/**/*.ts",
-        "!**/*.map",
-        "!**/*.d.ts",
-        "!tests/**",
-        "!scripts/**",
-        "!debug/**",
-        "!tsconfig.json",
-        "!packaging/**",
-        "!*.md",
-        "!install-*.sh",
-        "!release/**"
-      ],
-      "identity": null,
-      "hardenedRuntime": false,
-      "artifactName": "Zeltro-${version}-mac-${arch}.${ext}"
-    },
     "linux": {
       "target": [
         "deb",
@@ -237,86 +208,11 @@
       ],
       "afterInstall": "packaging/after-install.sh"
     },
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "icon": "assets/icon.ico",
-      "legalTrademarks": "Zeltro",
-      "sign": "scripts/azure-sign.js",
-      "signingHashAlgorithms": [
-        "sha256"
-      ],
-      "files": [
-        "dist/**/*",
-        "src/**/*",
-        "*.html",
-        "*.css",
-        "assets/**/*",
-        "node_modules/**/*",
-        "!src/**/*.ts",
-        "!**/*.map",
-        "!**/*.d.ts",
-        "!tests/**",
-        "!scripts/**",
-        "!debug/**",
-        "!tsconfig.json",
-        "!packaging/**",
-        "!*.md",
-        "!install-*.sh",
-        "!release/**",
-        "!node_modules/onnxruntime-node/bin/napi-v6/linux/**",
-        "!node_modules/onnxruntime-node/bin/napi-v6/darwin/**",
-        "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**",
-        "!node_modules/node-pty/prebuilds/darwin-*/**",
-        "!node_modules/node-pty/prebuilds/win32-arm64/**"
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": true,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "Zeltro",
-      "runAfterFinish": true,
-      "deleteAppDataOnUninstall": false,
-      "multiLanguageInstaller": true,
-      "displayLanguageSelector": true,
-      "installerLanguages": [
-        "en_US",
-        "es_ES",
-        "pt_BR",
-        "fr_FR",
-        "de_DE",
-        "zh_CN",
-        "ja_JP"
-      ],
-      "include": "packaging/installer.nsh",
-      "installerIcon": "assets/icon.ico",
-      "uninstallerIcon": "assets/icon.ico",
-      "installerSidebar": "packaging/installer-sidebar.bmp",
-      "uninstallerSidebar": "packaging/installer-sidebar.bmp",
-      "artifactName": "Zeltro-Setup-${version}.${ext}"
-    },
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "CaneBayComputers",
-        "repo": "zeltro-releases"
-      }
-    ],
     "asarUnpack": [
       "node_modules/sharp/**",
       "node_modules/@img/**",
       "node_modules/onnxruntime-node/**"
-    ],
-    "afterPack": "scripts/after-pack.js"
+    ]
   },
   "private": true
 }

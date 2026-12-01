@@ -1,7 +1,0 @@
-{
-  "_comment": "Azure Artifact Signing for the Windows build (scripts/azure-sign.js). Empty means unsigned. publisherName is the certificate's full subject DN, e.g. \"CN=..., O=..., L=..., S=..., C=US\". The service principal's AZURE_* secrets never go here.",
-  "endpoint": "https://eus.codesigning.azure.net/",
-  "codeSigningAccountName": "canebaycomputers",
-  "certificateProfileName": "",
-  "publisherName": ""
-}

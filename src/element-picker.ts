@@ -7,8 +7,9 @@
 //
 // "Chat about element": the page is frozen (clicks do nothing there, scrolling
 // still works) and the next left-click picks. No hover highlight: the clicked
-// thing gets a box outline, which stays while the person writes about it and
-// goes when the message is sent (clearMarkScript).
+// thing gets a numbered box outline, which stays while the person writes about
+// it in the note pinned beside it (Dec 2026: several at once, one per pick),
+// and goes when the notes are sent or that note is removed.
 //
 // What a click lands on is the point of the design: things a person can SEE
 // and name, never the stack of layout <div>s around them. A click on content
@@ -42,7 +43,12 @@ export interface PickedElement {
 export interface PickerLabels {
     /** Shown at the top of the frozen page, e.g. "Click what you want to talk about · Esc to cancel". */
     hint: string;
+    /** The number the pick's outline carries, matching its note in the app. */
+    n?: number;
 }
+
+/** Where each numbered outline's element is now, in the page's viewport (CSS px); null when it's gone. */
+export type MarkRects = Record<string, { x: number; y: number; width: number; height: number; vw: number; vh: number } | null>;
 
 // Turned into source with toString() and run in the page, so it must stand
 // alone: nothing from this module's scope, and nothing the compiler would
@@ -50,7 +56,8 @@ export interface PickerLabels {
 function runPicker(labels: PickerLabels): Promise<PickedElement | null> {
     const w = window as any;
     if (w.__zeltroPick) w.__zeltroPick.cancel();
-    if (w.__zeltroMark) w.__zeltroMark.remove();
+    w.__zeltroMarks = w.__zeltroMarks || {};
+    const n = labels.n || 1;
 
     const CONTENT = new Set(['IMG', 'SVG', 'PICTURE', 'VIDEO', 'AUDIO', 'CANVAS', 'IFRAME', 'BUTTON', 'A', 'INPUT',
         'SELECT', 'TEXTAREA', 'LABEL', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'P', 'LI', 'DT', 'DD', 'TD', 'TH',
@@ -150,6 +157,9 @@ function runPicker(labels: PickerLabels): Promise<PickedElement | null> {
         shadow.innerHTML = '<style>'
             + '.b{position:fixed;box-sizing:border-box;border:2px solid #22d3ee;border-radius:3px;'
             + 'box-shadow:0 0 0 1px rgba(11,18,32,.55),0 0 0 4px rgba(34,211,238,.25)}'
+            + '.n{position:absolute;top:-11px;left:-11px;min-width:20px;height:20px;padding:0 5px;box-sizing:border-box;'
+            + 'border-radius:999px;background:#22d3ee;color:#0b1220;font:700 12px/20px system-ui,sans-serif;text-align:center;'
+            + 'box-shadow:0 1px 4px rgba(0,0,0,.4)}'
             + '.t{position:fixed;top:8px;left:50%;transform:translateX(-50%);padding:5px 12px;border-radius:999px;'
             + 'background:#0b1220;color:#e2f8fc;font:13px/1.4 system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.35)}'
             + '</style>';
@@ -163,12 +173,18 @@ function runPicker(labels: PickerLabels): Promise<PickedElement | null> {
     tip.textContent = labels.hint;
     frozen.shadow.appendChild(tip);
 
-    // The outline left on the pick, kept in place as the page scrolls or
-    // reflows, until the message about it is sent.
+    // The numbered outline left on the pick, kept in place as the page
+    // scrolls or reflows, until its note is sent or removed. The app asks
+    // where each one is (marksScript) to keep the notes beside them.
     const mark = (el: Element) => {
+        if (w.__zeltroMarks[n]) w.__zeltroMarks[n].remove();
         const { host, shadow } = overlay();
         const box = document.createElement('div');
         box.className = 'b';
+        const badge = document.createElement('div');
+        badge.className = 'n';
+        badge.textContent = String(n);
+        box.appendChild(badge);
         shadow.appendChild(box);
         const place = () => {
             const r = el.getBoundingClientRect();
@@ -178,12 +194,19 @@ function runPicker(labels: PickerLabels): Promise<PickedElement | null> {
         place();
         window.addEventListener('scroll', place, true);
         window.addEventListener('resize', place);
-        w.__zeltroMark = { remove: () => {
-            window.removeEventListener('scroll', place, true);
-            window.removeEventListener('resize', place);
-            host.remove();
-            delete w.__zeltroMark;
-        } };
+        w.__zeltroMarks[n] = {
+            rect: () => {
+                if (!el.isConnected) return null;
+                const r = el.getBoundingClientRect();
+                return { x: r.left, y: r.top, width: r.width, height: r.height, vw: innerWidth, vh: innerHeight };
+            },
+            remove: () => {
+                window.removeEventListener('scroll', place, true);
+                window.removeEventListener('resize', place);
+                host.remove();
+                delete w.__zeltroMarks[n];
+            }
+        };
     };
 
     const blockEvent = (e: Event) => { e.preventDefault(); e.stopImmediatePropagation(); };
@@ -242,7 +265,14 @@ export function pickerScript(labels: PickerLabels): string {
 }
 
 export const cancelPickScript = 'window.__zeltroPick && window.__zeltroPick.cancel(); null';
-export const clearMarkScript = 'window.__zeltroMark && window.__zeltroMark.remove(); null';
+/** Every outline taken off. */
+export const clearMarkScript = 'Object.values(window.__zeltroMarks || {}).forEach((m) => m.remove()); null';
+/** Where each outline's element is now (MarkRects). */
+export const marksScript = '(() => { const m = window.__zeltroMarks || {}; const o = {}; for (const k of Object.keys(m)) o[k] = m[k].rect(); return o; })()';
+/** One outline taken off. */
+export function removeMarkScript(n: number): string {
+    return `(() => { const m = (window.__zeltroMarks || {})[${Number(n) || 0}]; if (m) m.remove(); return null; })()`;
+}
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string;
 

@@ -109,8 +109,8 @@ async function confirmFirstLanguage(): Promise<void> {
     const sel = document.getElementById('first-language') as HTMLSelectElement | null;
     await setUiLanguage(sel?.value || i18nState.suggested);
     closeModal();
-    // Language first, so the terms that follow are in it.
-    await maybeAskTerms();
+    // Language first, so the windows that follow are in it.
+    afterLanguage();
 }
 
 // Preview as the list is browsed: choosing a language you cannot read the
@@ -226,8 +226,7 @@ document.addEventListener('DOMContentLoaded', (): void => {
         () => renderProjects(), () => renderFilterBar(), () => renderWorkspace(),
         () => renderThemePicker(), () => renderFontSizeControls(), () => applyUiZoom(),
         () => renderServices(), () => renderServiceManager(), () => renderDictationStatus(),
-        () => applyComposeLayout(), () => renderWslSetup(),
-        () => { if (document.getElementById('settings-modal')?.classList.contains('show')) void renderWslCard(); },
+        () => applyComposeLayout(),
         () => { if (document.getElementById('settings-modal')?.classList.contains('show')) void renderAiProfileList(); }
     );
     loadFilterState();
@@ -288,7 +287,7 @@ document.addEventListener('DOMContentLoaded', (): void => {
             // between two, or while the next one is getting ready.
             if (firstLaunch) { setSetupCurtain(true); firstRunActive = true; }
             maybeAskLanguage();
-            if (i18nState.chosen) void maybeAskTerms();
+            if (i18nState.chosen) afterLanguage();
         }, 1000);
     }).catch((error) => {
         console.error('Failed to initialize app:', error);
@@ -503,7 +502,7 @@ function toggleVersionGroups(): void {
 let dashboardHosts: Array<{ id: string; label: string }> = [];
 // Read once and kept, because rendering needs it synchronously — an empty state
 // that says the wrong thing for a second is worse than one that waits.
-let platformCaps: { platform: string; localZeltro: boolean; remoteOnly: boolean; wslSupported: boolean; wsl: boolean } | null = null;
+let platformCaps: { platform: string; localZeltro: boolean } | null = null;
 // Hosts that failed their last poll, so a tile-less host is distinguishable
 // from a host that is simply empty.
 let hostErrors: Record<string, string> = {};
@@ -515,7 +514,6 @@ async function refreshDashboardHosts(): Promise<void> {
 
     dashboardHosts = [];
     if (caps.localZeltro) dashboardHosts.push({ id: 'local', label: tr('common.thisComputer') });
-    if (caps.wsl) dashboardHosts.push({ id: WSL_HOST, label: tr('wsl.hostLabel') });
     for (const p of sshProfiles) {
         if (p.host) dashboardHosts.push({ id: p.id, label: p.label || p.host });
     }
@@ -1218,7 +1216,6 @@ async function openProject(key: string): Promise<void> {
     const parsed = findProject(hostId, name);
     if (!parsed) return;
     selectProject(key);
-    track('project_opened', { running: parsed.status === 'running' });
     if (!isFolder(parsed) && !isDisabled(parsed) && parsed.status === 'stopped') void startProject(name);
     const live = sessionForProject(hostId, name);
     if (isDisabled(parsed) || (live && !live.exited)) return;
@@ -1242,7 +1239,6 @@ function closeProjectTab(key: string): void {
     const order = [...projectTabs.keys()];
     const at = order.indexOf(key);
     projectTabs.delete(key);
-    track('project_tab_closed', {});
     if (activeTabKey === key) {
         const next = order[at + 1] || order[at - 1] || '';
         selectProject(next === key ? '' : next);
@@ -1346,7 +1342,6 @@ function setDockPlace(place: DockPlace): void {
     if (was === 'popout') closePopout();
     applyDockPlace();
     if (place === 'popout' && !openPopout()) { dockPlace = was === 'popout' ? 'right' : was; applyDockPlace(); return; }
-    track('dock_place', { place });
     refitActive();
 }
 
@@ -1533,7 +1528,6 @@ function previewUrlFor(hostId: string, name: string): string | null {
     if (isFolder(project)) return null;
     if (project.status === 'stopped') return '';
     if (hostId === 'local') return project.localUrl || (project.portMapped ? project.lanUrl : '') || '';
-    if (hostId === WSL_HOST) return project.port ? `http://localhost:${project.port}` : '';
     const profile = sshProfiles.find((p) => p.id === hostId);
     return profile && project.port ? `http://${profile.host}:${project.port}` : '';
 }
@@ -1681,17 +1675,19 @@ function previewGo(project: string, typed: string): void {
     if (!/^https?:\/\//i.test(url)) return;
     const page = session.view.querySelector('webview') as any;
     // A failed load is shown by did-fail-load; the promise's rejection is the
-    // same news, and uncaught it went to Bugsink as a crash (Oct 2026).
+    // same news.
     if (page) page.loadURL(url).catch(() => { /* shown in the preview */ });
     else showPreviewPage(session, url);
 }
 
 // "Chat about element": the page freezes, and the next left-click picks what
-// was clicked and outlines it. The pick becomes a note in the message box
-// (what it is, what it says, where it is) with a screenshot of it attached, and
-// the person writes what to change underneath. Pressed again while frozen, the
-// button cancels. See element-picker.ts for what a click can land on: content,
-// cards and named sections, never the layout divs around them.
+// was clicked and outlines it, numbered. Each pick gets a note pinned beside
+// it in the preview, where the person writes what to change there; several
+// can be open at once, each tied to its outline by its number, and "Send all"
+// hands every note to the project's AI as one request (Shawn, Dec 2026: not
+// reference text pasted into the prompt). Pressed again while frozen, the
+// button cancels. See element-picker.ts for what a click can land on:
+// content, cards and named sections, never the layout divs around them.
 async function previewPick(project: string): Promise<void> {
     const session = tabForName(project);
     const page = session?.view.querySelector('webview') as any;
@@ -1703,38 +1699,242 @@ async function previewPick(project: string): Promise<void> {
         return;
     }
 
+    const notes = notesFor(session.key);
+    const n = notes.reduce((m, x) => Math.max(m, x.n), 0) + 1;
     button.setAttribute('aria-pressed', 'true');
     session.view.classList.add('preview-picking');
     page.focus();
     let pick: any = null;
     try {
-        pick = await ipcRenderer.invoke('preview-pick', contentsId, { hint: tr('panel.preview.pickHint') });
+        pick = await ipcRenderer.invoke('preview-pick', contentsId, { hint: tr('panel.preview.pickHint'), n });
     } finally {
         button.setAttribute('aria-pressed', 'false');
         session.view.classList.remove('preview-picking');
     }
     if (!pick) return;
-    track('preview_pick', {});
+
+    const note: PickNote = { n, pick, screenshot: '', text: '' };
+    notes.push(note);
+    renderPickNotes(session);
+    (session.view.querySelector(`.pick-note[data-n="${n}"] textarea`) as HTMLTextAreaElement | null)?.focus();
 
     // Best effort: the note is useful without it.
-    let screenshot = '';
     const file = await pickScreenshot(page, pick).catch(() => '');
     if (file) {
         const result = await ipcRenderer.invoke('attach-files', session.hostId, session.project, [file]).catch(() => null);
-        if (result?.ok) screenshot = result.attached[0] || '';
+        if (result?.ok) note.screenshot = result.attached[0] || '';
         try { require('fs').unlinkSync(file); } catch { /* temp file */ }
     }
+}
 
-    // The note goes in the message box, which needs the AI's session.
-    if (!sessionForProject(session.hostId, session.project)) await modifyWithAI(session.project);
-    const box = sq<HTMLTextAreaElement>(session, '.tile-compose-input');
-    if (!box) return;
-    if (composeLayout.collapsed) setComposeCollapsed(false);
-    const lead = box.value.trim() ? `${box.value.replace(/\s*$/, '')}\n\n` : '';
-    box.value = `${lead}${describePick(pick, tr, screenshot)}\n\n`;
-    box.focus();
-    box.setSelectionRange(box.value.length, box.value.length);
-    box.scrollTop = box.scrollHeight;
+// --- Notes pinned on the preview -----------------------------------------------------
+
+interface PickNote { n: number; pick: any; screenshot: string; text: string; }
+/** Each tab's notes, by tab key, in the order they were made. */
+const pickNotes = new Map<string, PickNote[]>();
+
+function notesFor(key: string): PickNote[] {
+    let list = pickNotes.get(key);
+    if (!list) { list = []; pickNotes.set(key, list); }
+    return list;
+}
+
+// The notes over the preview, made or removed to match the list. A note that's
+// already there keeps its element, so what's being typed isn't lost.
+function renderPickNotes(tab: ProjectTab): void {
+    const body = tab.view.querySelector('.preview-body') as HTMLElement | null;
+    if (!body) return;
+    const notes = pickNotes.get(tab.key) || [];
+    let layer = body.querySelector('.pick-layer') as HTMLElement | null;
+    if (!notes.length) { layer?.remove(); return; }
+    if (!layer) {
+        layer = document.createElement('div');
+        layer.className = 'pick-layer';
+        layer.dataset.testid = `pick-layer-${tab.project}`;
+        body.appendChild(layer);
+    }
+    const existing = new Map([...layer.querySelectorAll<HTMLElement>('.pick-note')].map((el) => [Number(el.dataset.n), el]));
+    const key = escapeHtml(tab.key);
+    for (const note of notes) {
+        if (existing.delete(note.n)) continue;
+        const el = document.createElement('div');
+        el.className = 'pick-note';
+        el.dataset.n = String(note.n);
+        el.dataset.testid = `pick-note-${note.n}`;
+        // What it says, or for a field or an image with nothing to say, just what it is.
+        const what = String(note.pick.text || `<${(String(note.pick.tag || '').match(/^<([\w-]+)/) || [])[1] || '?'}>`);
+        el.innerHTML = `
+            <div class="pick-note-head">
+                <span class="pick-note-n">${note.n}</span>
+                <span class="pick-note-what" title="${escapeHtml(what)}">${escapeHtml(what)}</span>
+                <button class="icon-btn pick-note-remove" data-testid="pick-note-remove-${note.n}" onclick="removePickNote('${key}', ${note.n})"
+                        title="${tr('panel.preview.noteRemove')}" aria-label="${tr('panel.preview.noteRemove')}">${icon('close')}</button>
+            </div>
+            <textarea class="pick-note-text" rows="2" spellcheck="true" data-testid="pick-note-text-${note.n}"
+                      placeholder="${tr('panel.preview.notePlaceholder')}"></textarea>`;
+        const box = el.querySelector('textarea')!;
+        box.value = note.text;
+        box.addEventListener('input', () => { note.text = box.value; renderPickSendBar(tab); });
+        // Ctrl+Enter sends them all, as the message box does.
+        box.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void sendPickNotes(tab.key); }
+            if (e.key === 'Escape') box.blur();
+        });
+        layer.appendChild(el);
+    }
+    existing.forEach((el) => el.remove());
+    renderPickSendBar(tab);
+    void placePickNotes(tab);
+    trackPickNotes();
+}
+
+// "Send all" with how many there are, and Clear. Sending needs at least one
+// note with something written in it.
+function renderPickSendBar(tab: ProjectTab): void {
+    const layer = tab.view.querySelector('.pick-layer') as HTMLElement | null;
+    if (!layer) return;
+    const notes = pickNotes.get(tab.key) || [];
+    const written = notes.filter((x) => x.text.trim()).length;
+    let bar = layer.querySelector('.pick-send') as HTMLElement | null;
+    if (!bar) {
+        bar = document.createElement('div');
+        bar.className = 'pick-send';
+        const key = escapeHtml(tab.key);
+        bar.innerHTML = `
+            <span class="pick-send-count" data-testid="pick-send-count"></span>
+            <button class="btn btn-secondary btn-small" data-testid="pick-clear" onclick="clearPickNotes('${key}')">${tr('panel.preview.notesClear')}</button>
+            <button class="btn btn-primary btn-small" data-testid="pick-send-all" onclick="sendPickNotes('${key}')">${tr('panel.preview.notesSend')}</button>`;
+        layer.appendChild(bar);
+    }
+    bar.querySelector('.pick-send-count')!.textContent = tr('panel.preview.notesCount', { count: notes.length });
+    (bar.querySelector('[data-testid="pick-send-all"]') as HTMLButtonElement).disabled = written === 0;
+}
+
+// Each note beside its outline: below the element, or above it when there's
+// no room below, kept inside the preview. One whose element is off screen, or
+// gone (the page changed), waits in a column at the side, still numbered.
+async function placePickNotes(tab: ProjectTab): Promise<void> {
+    const layer = tab.view.querySelector('.pick-layer') as HTMLElement | null;
+    // Not while a pick is waiting in the page: a second script in the picker's
+    // world while its first is still running crashed Electron (Dec 2026).
+    if (!layer || !layer.offsetParent || tab.view.classList.contains('preview-picking')) return;
+    const page = tab.view.querySelector('webview') as any;
+    let rects: Record<string, any> = {};
+    if (page) {
+        try { rects = await ipcRenderer.invoke('preview-marks', page.getWebContentsId()) || {}; } catch { rects = {}; }
+    }
+    const zoom = page?.getZoomFactor?.() || 1;
+    const lw = layer.clientWidth;
+    const lh = layer.clientHeight - 44;   // the send bar along the bottom
+    const pageBox = page?.getBoundingClientRect();
+    const layerBox = layer.getBoundingClientRect();
+    const ox = (pageBox?.left ?? layerBox.left) - layerBox.left;
+    const oy = (pageBox?.top ?? layerBox.top) - layerBox.top;
+    let docked = 0;
+    // Two notes on the same or neighbouring parts mustn't cover each other
+    // (the later one hid the first one's ×): each goes below the ones already
+    // placed where they'd overlap.
+    const placed: Array<{ x: number; y: number; w: number; h: number }> = [];
+    const overlaps = (x: number, y: number, w: number, h: number) =>
+        placed.find((p) => x < p.x + p.w + 6 && x + w + 6 > p.x && y < p.y + p.h + 6 && y + h + 6 > p.y);
+    layer.querySelectorAll<HTMLElement>('.pick-note').forEach((el) => {
+        const r = rects[el.dataset.n || ''];
+        const w = el.offsetWidth;
+        const h = el.offsetHeight;
+        const onScreen = !!r && r.y + r.height > 0 && r.y < r.vh && r.x + r.width > 0 && r.x < r.vw;
+        el.classList.toggle('docked', !onScreen);
+        if (!onScreen) {
+            el.style.left = `${Math.max(6, lw - w - 10)}px`;
+            el.style.top = `${10 + docked * (h + 8)}px`;
+            docked++;
+            return;
+        }
+        let x = Math.max(6, Math.min(ox + r.x * zoom, lw - w - 6));
+        let y = oy + (r.y + r.height) * zoom + 10;
+        if (y + h > lh) y = oy + r.y * zoom - h - 10;
+        y = Math.max(6, Math.min(y, lh - h));
+        for (let hit = overlaps(x, y, w, h), tries = 0; hit && tries < 8; hit = overlaps(x, y, w, h), tries++) {
+            y = hit.y + hit.h + 8;
+            if (y + h > lh) { y = Math.max(6, hit.y - h - 8); x = Math.max(6, Math.min(x + 24, lw - w - 6)); }
+        }
+        placed.push({ x, y, w, h });
+        el.style.left = `${x}px`;
+        el.style.top = `${y}px`;
+    });
+}
+
+// The notes follow their elements as the page scrolls or changes, while there
+// are any; nothing runs when there are none.
+let pickTracker: ReturnType<typeof setInterval> | null = null;
+function trackPickNotes(): void {
+    const any = [...pickNotes.values()].some((l) => l.length);
+    if (!any) { if (pickTracker) { clearInterval(pickTracker); pickTracker = null; } return; }
+    if (pickTracker) return;
+    pickTracker = setInterval(() => {
+        let left = false;
+        for (const [key, list] of pickNotes) {
+            if (!list.length) continue;
+            left = true;
+            const tab = projectTabs.get(key);
+            if (tab) void placePickNotes(tab);
+        }
+        if (!left && pickTracker) { clearInterval(pickTracker); pickTracker = null; }
+    }, 350);
+}
+
+function removePickNote(key: string, n: number): void {
+    const tab = projectTabs.get(key);
+    const list = pickNotes.get(key) || [];
+    const i = list.findIndex((x) => x.n === n);
+    if (i >= 0) list.splice(i, 1);
+    const page = tab?.view.querySelector('webview') as any;
+    if (page) void ipcRenderer.invoke('preview-mark-remove', page.getWebContentsId(), n).catch(() => null);
+    if (tab) renderPickNotes(tab);
+    trackPickNotes();
+}
+
+function clearPickNotes(key: string): void {
+    const tab = projectTabs.get(key);
+    pickNotes.delete(key);
+    const page = tab?.view.querySelector('webview') as any;
+    if (page) void ipcRenderer.invoke('preview-pick-clear', page.getWebContentsId()).catch(() => null);
+    if (tab) renderPickNotes(tab);
+    trackPickNotes();
+}
+
+// Every note with something written in it, as one request: what to do, then
+// where (the element's reference, as the picker found it, and its screenshot).
+function pickNotesPrompt(notes: PickNote[]): string {
+    const items = notes.map((x, i) => {
+        const where = describePick(x.pick, tr, x.screenshot).split('\n').map((l: string) => `   ${l}`).join('\n');
+        return `${i + 1}. ${x.text.trim()}\n${where}`;
+    });
+    return `${tr(notes.length === 1 ? 'flow.pick.oneLead' : 'flow.pick.allLead', { count: notes.length })}\n\n${items.join('\n\n')}`;
+}
+
+// Sent to the project's AI. With no session running yet, one is started and
+// the request waits in its message box, sent with the box's own Send once the
+// AI is up; typed into a session that isn't ready, it would be lost.
+async function sendPickNotes(key: string): Promise<void> {
+    const tab = projectTabs.get(key);
+    if (!tab) return;
+    const notes = (pickNotes.get(key) || []).filter((x) => x.text.trim());
+    if (!notes.length) return;
+    const text = pickNotesPrompt(notes);
+    let session = sessionForProject(tab.hostId, tab.project);
+    if (!session || session.exited) {
+        await modifyWithAI(tab.project);
+        session = sessionForProject(tab.hostId, tab.project);
+        const box = session ? sq<HTMLTextAreaElement>(tab, '.tile-compose-input') : null;
+        if (!box) { showError(tr('flow.compose.sessionEnded')); return; }
+        if (composeLayout.collapsed) setComposeCollapsed(false);
+        box.value = text;
+        box.focus();
+    } else {
+        typeIntoSession(session, text);
+        noteTurnStarted(session.id);
+    }
+    clearPickNotes(key);
 }
 
 // The picked element as the page shows it, a few pixels around it, cut to
@@ -2234,9 +2434,6 @@ function projectUrls(project: Project): string {
         ].join('');
     }
 
-    // WSL forwards a published port to Windows' own localhost. The distro's
-    // address changes on every WSL restart, so it is never the one to use.
-    if (hostId === WSL_HOST) return project.port ? link(`http://localhost:${project.port}`) : '';
 
     const profile = sshProfiles.find((p) => p.id === hostId);
     if (!profile || !project.port) return '';
@@ -2318,11 +2515,8 @@ function renderProjects(): void {
             <div class="project-card placeholder" data-testid="no-hosts-placeholder">
                 <div class="project-icon">🖧</div>
                 <h3>${tr('dash.projects.noHostsTitle')}</h3>
-                <p>${platformCaps?.wslSupported ? tr('wsl.empty.body') : tr('dash.projects.noHostsBody')}</p>
-                ${platformCaps?.wslSupported
-                    ? `<button class="btn btn-primary" data-testid="wsl-setup-empty" onclick="showWslSetup('empty')">${tr('wsl.card.setUp')}</button>`
-                    : ''}
-                <button class="btn ${platformCaps?.wslSupported ? 'btn-secondary' : 'btn-primary'}" onclick="showSettings('hosts')">${tr('dash.projects.addHost')}</button>
+                <p>${tr('dash.projects.noHostsBody')}</p>
+                <button class="btn btn-primary" onclick="showSettings('hosts')">${tr('dash.projects.addHost')}</button>
             </div>`
             : `
             ${homeAddProject()}`;
@@ -2921,7 +3115,6 @@ async function createFolderProject(): Promise<void> {
     await ipcRenderer.invoke('update-project-metadata', projectName, {
         display_name: sanitizeMetadata(name), description: description ? sanitizeMetadata(description) : '', emoji: '📁'
     }, host);
-    track('project_created', { method: 'folder' });
     await projectCreatedWith(host, projectName, selectedProfile('folder-ai-profile'));
     closeModal();
     showSuccess(tr('flow.newProject.folderCreated', { name }));
@@ -2963,7 +3156,6 @@ async function addExistingFolder(): Promise<void> {
         return;
     }
     const projectName = String(out.project_name || name);
-    track('project_created', { method: 'add_folder' });
     await projectCreatedWith(newProjectHost, projectName, selectedProfile('add-folder-ai-profile'));
     closeModal();
     showSuccess(tr('flow.newProject.folderAdded', { name: projectName }));
@@ -3147,127 +3339,6 @@ function openUrl(url: string): void {
     shell.openExternal(url);
 }
 
-// Buying a license starts here. The license server records the order and
-// returns a ValorPay payment page, which opens in the browser. While this window
-// is open the app asks every few seconds whether the order is paid, and
-// activates the key itself when it is; the main process keeps asking in the
-// background after that. zeltro.ai/buy is the manual path when the server
-// can't start one.
-const BUY_URL = 'https://zeltro.ai/buy';
-let buyPaymentUrl = '';
-let buyPollTimer: ReturnType<typeof setInterval> | null = null;
-
-function setBuyView(view: 'form' | 'opened' | 'fallback'): void {
-    const show = (id: string, on: boolean) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
-    show('buy-form', view === 'form');
-    show('buy-opened', view === 'opened');
-    show('buy-fallback', view === 'fallback');
-    show('buy-continue', view === 'form');
-    show('buy-enter-key', view === 'opened');
-    const cancel = document.getElementById('buy-cancel');
-    if (cancel) cancel.textContent = view === 'form' ? tr('common.cancel') : tr('common.close');
-    if (view !== 'opened') stopBuyPolling();
-}
-
-function setBuyNote(text: string): void {
-    const note = document.getElementById('buy-note');
-    if (!note) return;
-    note.textContent = text;
-    note.style.display = text ? '' : 'none';
-}
-
-function showBuyLicense(): void {
-    closeAllModals();
-    clearFieldErrors();
-    buyPaymentUrl = '';
-    setBuyNote('');
-    setBuyView('form');
-    const business = document.getElementById('buy-business') as HTMLInputElement | null;
-    if (business && !business.value && licenseInfo?.pending?.business) business.value = licenseInfo.pending.business;
-    showModal('buy-license-modal');
-    setTimeout(() => business?.focus(), 50);
-}
-
-async function continueToPayment(): Promise<void> {
-    clearFieldErrors();
-    setBuyNote('');
-    const business = ((document.getElementById('buy-business') as HTMLInputElement | null)?.value || '').trim();
-    if (!business) { showFieldError('buy-business', tr('license.buy.businessRequired')); return; }
-
-    const button = document.getElementById('buy-continue') as HTMLButtonElement | null;
-    if (button) { button.disabled = true; button.textContent = tr('license.buy.starting'); }
-    let result: any = null;
-    try { result = await ipcRenderer.invoke('license-checkout', { business }); } catch { result = null; }
-    if (button) { button.disabled = false; button.textContent = tr('license.buy.continue'); }
-
-    if (result?.ok && result.url) {
-        buyPaymentUrl = result.url;
-        const text = document.getElementById('buy-opened-text');
-        if (text) text.textContent = tr(result.autoActivate ? 'license.buy.opened' : 'license.buy.openedByEmail');
-        const waiting = document.getElementById('buy-waiting');
-        if (waiting) waiting.style.display = result.autoActivate ? '' : 'none';
-        setBuyView('opened');
-        openUrl(result.url);
-        if (result.autoActivate) startBuyPolling();
-        void refreshLicense();
-        return;
-    }
-    if (result?.reason === 'paid') { handleClaimResult({ status: 'paid', state: result.state }); return; }
-    if (result?.reason === 'busy') { setBuyNote(tr('license.buy.busy')); return; }
-    if (result?.reason === 'invalid' && Array.isArray(result.fields) && result.fields.includes('business')) {
-        showFieldError('buy-business', tr('license.buy.businessRequired'));
-        return;
-    }
-    setBuyView('fallback');
-}
-
-function buyModalOpen(): boolean {
-    return Boolean(document.getElementById('buy-license-modal')?.classList.contains('show'));
-}
-
-function startBuyPolling(): void {
-    stopBuyPolling();
-    buyPollTimer = setInterval(async () => {
-        if (!buyModalOpen()) { stopBuyPolling(); return; }
-        let result: any = null;
-        try { result = await ipcRenderer.invoke('license-claim'); } catch { return; }
-        if (result && result.status !== 'pending') handleClaimResult(result);
-    }, 5000);
-}
-
-function stopBuyPolling(): void {
-    if (buyPollTimer) clearInterval(buyPollTimer);
-    buyPollTimer = null;
-}
-
-// What became of an open order, whether found by the buy window's polling, the
-// Settings button, or the main process in the background.
-function handleClaimResult(result: { status: string; state?: { licensee?: string } }): void {
-    if (result.status === 'paid') {
-        stopBuyPolling();
-        if (buyModalOpen()) closeModal();
-        showSuccess(tr('license.activated', { licensee: result.state?.licensee || '' }));
-    } else if (result.status === 'expired' || result.status === 'cancelled' || result.status === 'unknown') {
-        if (buyModalOpen()) { setBuyView('form'); setBuyNote(tr('license.buy.expired')); }
-    } else if (result.status === 'review') {
-        stopBuyPolling();
-        showError(tr('license.buy.review'));
-    }
-    void refreshLicense();
-}
-
-async function checkForKey(): Promise<void> {
-    let result: any = null;
-    try { result = await ipcRenderer.invoke('license-claim'); } catch { result = null; }
-    if (!result || result.status === 'pending') showNotification(tr('license.pending.notYet'), 'info', 3000);
-    else if (result.status === 'expired' || result.status === 'cancelled' || result.status === 'unknown') {
-        showNotification(tr('license.buy.expired'), 'info', 4000);
-        void refreshLicense();
-    } else handleClaimResult(result);
-}
-
-ipcRenderer.on('license-claimed', (_event: any, result: { status: string; state?: { licensee?: string } }) => handleClaimResult(result));
-
 async function showCreateProject(): Promise<void> {
     showModal('new-project-modal');
     refreshMicButtons();
@@ -3309,14 +3380,11 @@ async function showProjectHostStep(): Promise<void> {
     const caps = await ipcRenderer.invoke('get-platform-capabilities');
     await loadSshProfiles();
 
-    // Windows has no local Zeltro and never will, so "local" is not offered
-    // there at all rather than offered and failing.
     const options: Array<{ id: string; label: string; note: string }> = [];
     if (caps.localZeltro) {
         options.push({ id: 'local', label: tr('common.thisComputer'),
                        note: tr('dash.newProject.localNote') });
     }
-    if (caps.wsl) options.push({ id: WSL_HOST, label: tr('wsl.hostLabel'), note: tr('wsl.hostNote') });
     for (const p of sshProfiles) {
         if (!p.host) continue;   // half-entered host
         // The username lives on the credential now. Reading it off the host
@@ -3330,24 +3398,16 @@ async function showProjectHostStep(): Promise<void> {
     }
 
     if (options.length === 0) {
-        // Windows with no hosts yet. Nothing to choose, and the fix is in
+        // No Zeltro here and no hosts yet. Nothing to choose, and the fix is in
         // Settings, so say so rather than showing an empty chooser.
         hostEl.style.display = 'block';
         if (choice) choice.style.display = 'none';
         hostEl.innerHTML = `
             <p class="app-list-empty" data-testid="no-hosts">
                 ${tr('dash.newProject.noHosts')}<br>
-                ${caps.wslSupported
-                    ? tr('wsl.empty.body')
-                    : caps.remoteOnly
-                    ? tr('dash.newProject.noHostsWindows')
-                    : tr('dash.newProject.noHostsOther')}
+                ${tr('dash.newProject.noHostsOther')}
             </p>
-            ${caps.wslSupported
-                ? `<button class="btn btn-primary" data-testid="no-hosts-wsl"
-                           onclick="closeModal(); showWslSetup('create')">${tr('wsl.card.setUp')}</button>`
-                : ''}
-            <button class="btn ${caps.wslSupported ? 'btn-secondary' : 'btn-primary'}" data-testid="no-hosts-settings"
+            <button class="btn btn-primary" data-testid="no-hosts-settings"
                     onclick="closeModal(); showSettings('hosts')">${tr('dash.newProject.openHostSettings')}</button>`;
         return;
     }
@@ -3364,7 +3424,7 @@ async function showProjectHostStep(): Promise<void> {
     hostEl.innerHTML = options.map((o) => `
         <button type="button" class="kind-option" data-testid="host-${escapeHtml(o.id)}"
                 onclick="chooseProjectHost('${escapeHtml(o.id)}')">
-            <span class="kind-icon">${o.id === 'local' || o.id === WSL_HOST ? '💻' : '🖧'}</span>
+            <span class="kind-icon">${o.id === 'local' ? '💻' : '🖧'}</span>
             <strong>${escapeHtml(o.label)}</strong>
             <span class="kind-note">${escapeHtml(o.note)}</span>
         </button>`).join('');
@@ -3491,8 +3551,7 @@ let modalZ = 1000;
 function showModal(modalId: string): void {
     const modal: HTMLElement | null = document.getElementById(modalId);
     if (modal) {
-        // Above the full-screen "creating your project" overlay when it's up:
-        // the license window its reminder opens went under it, unseen.
+        // Above the full-screen "creating your project" overlay when it's up.
         const overlay = document.getElementById('loading-overlay');
         if (overlay && overlay.style.display !== 'none' && modalZ < 2001) modalZ = 2001;
         modal.style.zIndex = String(++modalZ);
@@ -3502,14 +3561,13 @@ function showModal(modalId: string): void {
 
 // A window doing setup work can't be closed until it's done (Shawn, Nov
 // 2026): no ×, no Close, and closeModal / closeAllModals pass it by. Closing
-// only hid the progress while the work went on. The license window its
-// reminder opens goes on top of it instead.
+// only hid the progress while the work went on.
 function setModalBusy(modalId: string, busy: boolean): void {
     document.getElementById(modalId)?.classList.toggle('busy-lock', busy);
 }
 
 function modalLocked(m: Element): boolean {
-    return m.classList.contains('busy-lock') || (m.id === 'wsl-setup-modal' && wslPhase === 'running');
+    return m.classList.contains('busy-lock');
 }
 
 // Make showModal available globally immediately
@@ -3659,22 +3717,9 @@ function showSuccess(message: string): void {
     currentNotification = showNotification(message, 'success', 5000);
 }
 
-function showError(message: string, report: ShownReport = {}): void {
+function showError(message: string): void {
     hideNotification();
-    currentNotification = showNotification(message, 'error', 8000, report);
-}
-
-// Every error and warning the app shows goes to Bugsink as a handled report
-// (Shawn, 2026-10-22: be liberal), with the output the person saw when there is
-// one. Main scrubs it; `redact` names what only this report knows, such as the
-// project name.
-interface ShownReport { details?: string; redact?: string[] }
-function reportShown(message: string, level: 'error' | 'warning', report: ShownReport = {}): void {
-    const text = String(message).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-    try {
-        ipcRenderer.send('telemetry-error', { type: level === 'warning' ? 'ShownWarning' : 'ShownError', message: text,
-            stack: new Error().stack, handled: true, level, details: report.details, redact: report.redact });
-    } catch { /* app closing */ }
+    currentNotification = showNotification(message, 'error', 8000);
 }
 
 function hideNotification(): void {
@@ -3684,9 +3729,8 @@ function hideNotification(): void {
     }
 }
 
-function showNotification(message: string, type: 'success' | 'error' | 'warning' | 'info' | 'loading' = 'info', duration: number = 5000, report: ShownReport = {}): HTMLElement {
+function showNotification(message: string, type: 'success' | 'error' | 'warning' | 'info' | 'loading' = 'info', duration: number = 5000): HTMLElement {
     hideNotification();
-    if (type === 'error' || type === 'warning') reportShown(message, type, report);
 
     const notification: HTMLElement = document.createElement('div');
     notification.className = `notification notification-${type}`;
@@ -4719,7 +4763,12 @@ const AI_AGENT_RULES: Record<string, {
               modelFormat: true, minNode: 18 },
     hermes: { modelRequired: false, modelRequiredWithBase: true, keyRequired: false, apiBase: true, apiBaseAdvanced: true,
               apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible', endpoints: ['ollama', 'lmstudio', 'openrouter'],
-              modelFormat: true, prereqKey: 'panel.aiEditor.prereqHermes' }
+              modelFormat: true, prereqKey: 'panel.aiEditor.prereqHermes' },
+    // Cline (CLI 3.x, from npm): a Cline account or ChatGPT signed in inside
+    // cline itself, or a key; provider/model, like OpenCode (zeltro-cli #151).
+    cline:  { modelRequired: false, modelRequiredWithBase: true, keyRequired: false, apiBase: true, apiBaseAdvanced: true,
+              apiBaseNoteKey: 'panel.aiEditor.noteOpenAiCompatible', endpoints: ['ollama', 'lmstudio', 'openrouter'],
+              modelFormat: true }
 };
 
 function modelNeeded(agent: string, apiBase: string): boolean {
@@ -4806,7 +4855,6 @@ async function signInOpenRouter(): Promise<void> {
     try { result = await ipcRenderer.invoke('openrouter-sign-in'); } catch { /* reported below */ }
     if (btn) btn.disabled = false;
     if (result.reason === 'replaced') return;
-    track('openrouter_sign_in', result.ok ? { result: 'ok' } : { result: 'failed', reason: result.reason || 'unknown' });
     if (result.ok && result.key) {
         const keyInput = document.getElementById('ai-api-key') as HTMLInputElement | null;
         if (keyInput) keyInput.value = result.key;
@@ -4822,8 +4870,8 @@ function debugAiState(state: any): void {
 }
 
 // Cached per session; the installed CLI does not change underneath us.
-let cliCaps: { qwen: boolean; opencode: boolean; hermes: boolean; clearableEndpoint: boolean; unattended: boolean } =
-    { qwen: true, opencode: true, hermes: true, clearableEndpoint: true, unattended: false };
+let cliCaps: { qwen: boolean; opencode: boolean; hermes: boolean; cline: boolean; clearableEndpoint: boolean; unattended: boolean } =
+    { qwen: true, opencode: true, hermes: true, cline: true, clearableEndpoint: true, unattended: false };
 
 // Settings is now the single entry point; the AI form is one tab inside it.
 // `showAiSettings()` is kept as an alias rather than removed — it is referenced
@@ -5059,346 +5107,14 @@ async function removeSshCredential(index: number): Promise<void> {
     renderSshProfiles();
 }
 
-// --- This PC, through WSL2 (Windows) ----------------------------------------
-//
-// Windows cannot run Zeltro natively, so setup puts Ubuntu in WSL2 and Zeltro
-// in that, and from then on it is the "This PC (WSL)" host — driven through
-// wsl.exe the way an SSH host is driven over the network. The steps run in the
-// main process; this shows them. Closing the window does not stop setup: it
-// carries on, and reopening the window shows where it has got to.
-
-interface WslStatus {
-    supported: boolean;
-    host: { distro: string; user: string } | null;
-    pendingReboot: boolean;
-    rebooted: boolean;
-    running: boolean;
-    distro: string;
-    /** Restarted into the firmware settings to turn on virtualization. */
-    afterFirmware?: boolean;
-    /** The firmware is UEFI, so Windows can restart into its settings. */
-    uefi?: boolean;
-    /** The installer did the admin-only part: setup needs no admin permission. */
-    prepared?: boolean;
-}
-
-// The host id main.ts gives Zeltro in WSL (wsl.ts WSL_HOST_ID).
-const WSL_HOST = 'wsl';
-const WSL_STEPS = ['check', 'features', 'runtime', 'distro', 'account', 'zeltro', 'configure'];
-let wslStatus: WslStatus | null = null;
-let wslSteps: Record<string, { status: string; detail: string }> = {};
-let wslPhase: 'idle' | 'running' | 'reboot' | 'done' | 'failed' = 'idle';
-// A long step has to look alive: Ubuntu took 12 minutes for a real user with
-// nothing moving on screen (Oct 2026). The running step shows how long it has
-// been going and the latest line of output, and the output itself is open.
-let wslStepStarted: Record<string, number> = {};
-let wslLogText = '';
-let wslLastLine = '';
-let wslPendingCr = false;
-let wslTicker: ReturnType<typeof setInterval> | null = null;
-const WSL_LONG_STEPS = ['distro', 'zeltro'];
-let wslMessage = '';
-/** Why the last run stopped, as its reason code ('uac_declined', …). */
-let wslFailReason = '';
-/** Said under the BIOS help when restarting into the firmware didn't happen. */
-let wslBiosNote = '';
-/** The screen is waiting on a choice (start, remote host, close), for the usage counts. */
-let wslChoicePending = false;
-/** The BIOS help has been counted as shown for this run. */
-let wslBiosCounted = false;
-/** This run started on its own after a restart into the firmware settings. */
-let wslAfterBios = false;
-
-async function loadWslStatus(): Promise<WslStatus> {
-    wslStatus = await ipcRenderer.invoke('wsl-status');
-    return wslStatus!;
-}
-
-// This computer's card in Remotes held only its autonomy switch, which is
-// per project now (the project's panel), so there's no card.
-function renderLocalHostCard(): void {
-    const el = document.getElementById('local-host-card');
-    if (el) { el.style.display = 'none'; el.innerHTML = ''; }
-}
-
-async function renderWslCard(): Promise<void> {
-    const el = document.getElementById('wsl-host-card');
-    if (!el) return;
-    const s = await loadWslStatus();
-    if (!s.supported) { el.style.display = 'none'; el.innerHTML = ''; return; }
-    el.style.display = '';
-
-    let body: string;
-    let actions: string;
-    if (s.host) {
-        body = `<p class="ssh-status ok" data-testid="wsl-ready">${tr('wsl.card.ready', {
-            distro: escapeHtml(s.host.distro), user: escapeHtml(s.host.user) })}</p>`;
-        actions = `<button class="btn btn-danger btn-small" data-testid="wsl-forget"
-                           onclick="forgetWsl()">${tr('wsl.card.forget')}</button>`;
-    } else if (s.pendingReboot && !s.rebooted) {
-        body = `<p class="form-help" data-testid="wsl-reboot-pending">${tr('wsl.card.rebootPending')}</p>`;
-        actions = `<button class="btn btn-primary btn-small" data-testid="wsl-restart-card"
-                           onclick="restartForWsl()">${tr('wsl.card.restartNow')}</button>`;
-    } else {
-        body = `<p class="form-help">${tr('wsl.card.intro')}</p>`;
-        actions = `<button class="btn btn-primary btn-small" data-testid="wsl-setup-open"
-                           onclick="showWslSetup()">${s.pendingReboot || s.running
-                               ? tr('wsl.card.continue') : tr('wsl.card.setUp')}</button>`;
-    }
-    el.innerHTML = `
-        <div class="ssh-profile wsl-card" data-testid="wsl-card">
-            <h4>${tr('wsl.card.title')}</h4>
-            ${body}
-            <div class="ssh-actions">${actions}</div>
-        </div>`;
-}
-
-function wslStepIcon(status: string): string {
-    return ({ running: '⏳', done: '✓', skipped: '✓', warning: '⚠', failed: '✗' } as Record<string, string>)[status] || '○';
-}
-
-function renderWslSetup(): void {
-    const list = document.getElementById('wsl-setup-steps');
-    const distro = wslStatus?.distro || 'Ubuntu';
-    const prepared = !!wslStatus?.prepared;
-    if (list) {
-        list.innerHTML = WSL_STEPS.map((id) => {
-            const s = wslSteps[id] || { status: 'pending', detail: '' };
-            // A failure's reason is in the message box below; once is enough.
-            const detail = s.status === 'skipped'
-                ? tr('wsl.step.already')
-                : (s.detail && s.detail !== distro && s.status !== 'failed' ? escapeHtml(s.detail) : '');
-            const live = s.status === 'running' && wslPhase === 'running' ? `
-                <span class="form-help wsl-step-live" data-testid="wsl-step-live">
-                    <span id="wsl-step-elapsed">${wslElapsed(id)}</span>${WSL_LONG_STEPS.includes(id) ? ` · ${tr('wsl.setup.longStep')}` : ''}
-                    <span id="wsl-step-last" class="wsl-step-last">${escapeHtml(wslLastLine)}</span>
-                </span>` : '';
-            return `<li class="wsl-step ${s.status}" data-testid="wsl-step-${id}" data-status="${s.status}">
-                <span class="wsl-step-icon">${wslStepIcon(s.status)}</span>
-                <span class="wsl-step-text">${tr(`wsl.step.${id}`, { distro: escapeHtml(distro) })}
-                    ${detail ? `<span class="form-help">${detail}</span>` : ''}${live}</span>
-            </li>`;
-        }).join('');
-    }
-
-    // Said before the admin prompt appears, and again after it was declined:
-    // a prompt nobody expected is easy to say No to.
-    const intro = document.getElementById('wsl-setup-intro');
-    if (intro) intro.style.display = wslPhase === 'idle' || (wslPhase === 'failed' && wslFailReason === 'uac_declined') ? '' : 'none';
-    // Only when this PC will see a prompt: not after the installer did that part.
-    const admin = document.getElementById('wsl-setup-admin');
-    if (admin) admin.style.display = prepared ? 'none' : '';
-    // Virtualization off in the firmware: the top reason real Windows users
-    // stopped (Oct 2026). Windows can't change it, but can restart into it.
-    const bios = document.getElementById('wsl-bios-help');
-    const vtOff = wslPhase === 'failed' && wslFailReason === 'wsl.check.vtDisabled';
-    if (vtOff && !wslBiosCounted) {
-        wslBiosCounted = true;
-        track('wsl_bios_shown', { uefi: wslStatus?.uefi !== false, after_bios: wslAfterBios });
-    }
-    if (bios) {
-        bios.style.display = vtOff ? '' : 'none';
-        bios.innerHTML = vtOff ? `
-            <h4>${tr('wsl.bios.title')}</h4>
-            <p>${tr('wsl.bios.body')}</p>
-            ${wslStatus?.uefi !== false ? `<button class="btn btn-primary btn-small" data-testid="wsl-bios-restart"
-                onclick="restartIntoFirmware()">${tr('wsl.bios.restart')}</button>` : ''}
-            ${wslBiosNote ? `<p class="ssh-status bad" data-testid="wsl-bios-note">${escapeHtml(wslBiosNote)}</p>` : ''}
-            <p>${tr('wsl.bios.what')}</p>
-            <p class="form-help">${tr('wsl.bios.keysTitle')}</p>
-            <ul class="wsl-bios-keys">${tr('wsl.bios.keys').split('\n').map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>` : '';
-    }
-    const remote = document.getElementById('wsl-remote-instead');
-    if (remote) remote.style.display = wslPhase === 'idle' || wslPhase === 'failed' ? '' : 'none';
-    // No way out while it runs: no Close, no ×, and Escape or a click outside
-    // does nothing (closeModal). Back once it's done or has failed.
-    for (const id of ['wsl-setup-close', 'wsl-setup-x']) {
-        const el = document.getElementById(id);
-        if (el) el.style.display = wslPhase === 'running' ? 'none' : '';
-    }
-    const message = document.getElementById('wsl-setup-message');
-    if (message) {
-        message.style.display = wslMessage ? '' : 'none';
-        message.textContent = wslMessage;
-        message.classList.toggle('ok', wslPhase === 'done');
-    }
-    const start = document.getElementById('wsl-setup-start') as HTMLButtonElement | null;
-    if (start) {
-        start.style.display = wslPhase === 'done' || wslPhase === 'reboot' ? 'none' : '';
-        start.disabled = wslPhase === 'running';
-        start.textContent = wslPhase === 'running' ? tr('wsl.setup.running')
-            : vtOff ? tr('wsl.bios.checkAgain')
-            : wslPhase === 'failed' ? tr('wsl.setup.retry') : tr('wsl.setup.start');
-    }
-    const restart = document.getElementById('wsl-restart-btn');
-    if (restart) restart.style.display = wslPhase === 'reboot' ? '' : 'none';
-    // Straight on to a project: a real user finished setup and then did nothing.
-    const first = document.getElementById('wsl-first-project');
-    if (first) first.style.display = wslPhase === 'done' ? '' : 'none';
-}
-
-// `source` says where it was opened from, for the usage counts: a real
-// question was whether new Windows users ever saw this screen (Nov 2026).
-async function showWslSetup(source = 'card'): Promise<void> {
-    const s = await loadWslStatus();
-    if (s.running) wslPhase = 'running';
-    renderWslSetup();
-    showModal('wsl-setup-modal');
-    wslChoicePending = wslPhase === 'idle' || wslPhase === 'failed';
-    track('wsl_setup_shown', { source, phase: wslPhase, prepared: !!s.prepared });
-}
-
-// What someone did with the screen: start (or retry), a remote host instead,
-// or close it. Once per showing, and again after a failed run.
-function wslChoice(choice: string): void {
-    if (!wslChoicePending) return;
-    wslChoicePending = false;
-    track('wsl_setup_choice', { choice, prepared: !!wslStatus?.prepared, ...(wslFailReason ? { after: wslFailReason } : {}) });
-}
-
-function closeWslSetup(): void {
-    wslChoice('close');
-    closeModal();
-}
-
-function wslRemoteInstead(): void {
-    wslChoice('remote');
-    closeModal();
-    showSettings('hosts');
-}
-
-// Closed some other way than its own buttons (Escape, a click outside).
-function wslSetupClosed(): void {
-    if (wslChoicePending && !document.getElementById('wsl-setup-modal')?.classList.contains('show')) wslChoice('close');
-}
-
-function wslElapsed(step: string): string {
-    const secs = Math.max(0, Math.floor((Date.now() - (wslStepStarted[step] || Date.now())) / 1000));
-    return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
-}
-
-// Setup's output as a terminal would show it: a progress bar redraws its line
-// with \r, so only its latest drawing is kept (and a \r\n split across two
-// chunks is still one line break).
-function appendWslLog(text: string): void {
-    let s = wslPendingCr && !text.startsWith('\n') ? wslLogText.slice(0, wslLogText.lastIndexOf('\n') + 1) : wslLogText;
-    wslPendingCr = false;
-    const parts = text.split(/(\r\n|\n|\r)/);
-    parts.forEach((part, i) => {
-        if (part === '\r') {
-            if (i === parts.length - 2 && parts[i + 1] === '') wslPendingCr = true;
-            else s = s.slice(0, s.lastIndexOf('\n') + 1);
-        } else {
-            s += part === '\r\n' ? '\n' : part;
-        }
-    });
-    wslLogText = s.slice(-200000);
-    const lines = wslLogText.slice(-2000).split('\n');
-    for (let i = lines.length - 1; i >= 0; i--) {
-        const line = lines[i]!.trim();
-        if (line) { wslLastLine = line.length > 140 ? `${line.slice(0, 140)}…` : line; break; }
-    }
-    const log = document.getElementById('wsl-setup-log');
-    if (log) {
-        const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
-        log.textContent = wslLogText;
-        if (atEnd) log.scrollTop = log.scrollHeight;
-    }
-    const last = document.getElementById('wsl-step-last');
-    if (last) last.textContent = wslLastLine;
-}
-
-async function startWslSetup(auto = false): Promise<void> {
-    if (wslPhase === 'running') return;
-    wslChoice(auto ? 'auto' : wslPhase === 'failed' ? 'retry' : 'start');
-    wslBiosCounted = false;
-    wslPhase = 'running';
-    wslSteps = {};
-    wslMessage = '';
-    wslFailReason = '';
-    wslBiosNote = '';
-    wslStepStarted = {};
-    wslLogText = '';
-    wslLastLine = '';
-    wslPendingCr = false;
-    const log = document.getElementById('wsl-setup-log');
-    if (log) log.textContent = '';
-    // The output is open while setup runs: it is the proof that it is working.
-    const details = log?.closest('details') as HTMLDetailsElement | null;
-    if (details) details.open = true;
-    if (wslTicker) clearInterval(wslTicker);
-    wslTicker = setInterval(() => {
-        const running = Object.keys(wslSteps).find((id) => wslSteps[id]?.status === 'running');
-        const el = document.getElementById('wsl-step-elapsed');
-        if (running && el) el.textContent = wslElapsed(running);
-    }, 1000);
-    renderWslSetup();
-
-    let result: any;
-    try {
-        result = await ipcRenderer.invoke('wsl-setup-run', {});
-    } finally {
-        if (wslTicker) { clearInterval(wslTicker); wslTicker = null; }
-    }
-
-    if (result.ok) {
-        wslPhase = 'done';
-        wslMessage = tr('wsl.setup.done');
-        await loadProjects();
-        // GitHub waited for this computer to be ready; then, on a first run,
-        // Add Project.
-        void afterSetupSteps();
-    } else if (result.reboot) {
-        wslPhase = 'reboot';
-        // Said now, so the prompt after the restart isn't a surprise.
-        wslMessage = tr(result.adminAfterRestart ? 'wsl.setup.rebootBodyAdmin' : 'wsl.setup.rebootBody');
-    } else {
-        wslPhase = 'failed';
-        wslMessage = tr('wsl.setup.failed', { detail: result.error || '' });
-        wslChoicePending = true;
-    }
-    wslAfterBios = false;
-    renderWslSetup();
-    void renderWslCard();
-}
-
-async function restartForWsl(): Promise<void> {
-    if (!confirm(tr('wsl.setup.restartConfirm'))) return;
-    await ipcRenderer.invoke('wsl-restart-windows');
-}
-
-async function restartIntoFirmware(): Promise<void> {
-    if (!confirm(tr('wsl.bios.restartConfirm'))) return;
-    wslBiosNote = '';
-    const result = await ipcRenderer.invoke('wsl-restart-firmware').catch(() => ({ ok: false, declined: false }));
-    track('wsl_bios_restart', { result: result?.ok ? 'done' : result?.declined ? 'declined' : 'failed' });
-    if (!result?.ok) {
-        wslBiosNote = result?.declined ? tr('wsl.bios.declined') : tr('wsl.bios.restartFailed');
-        renderWslSetup();
-    }
-}
-
-async function forgetWsl(): Promise<void> {
-    if (!confirm(tr('wsl.card.forgetConfirm'))) return;
-    await ipcRenderer.invoke('wsl-forget');
-    wslPhase = 'idle';
-    wslSteps = {};
-    wslMessage = '';
-    await renderWslCard();
-    await loadProjects();
-}
-
-// At launch. Setup that stopped for a restart carries on by itself; and a PC
-// with nowhere to run a project — no WSL yet, no remote host — opens setup
-// straight away, since that is the one thing to do there. Which is every
-// first run on Windows.
-async function maybeResumeWslSetup(): Promise<void> {
-    try { await resumeWslSetup(); } finally { setSetupCurtain(false); }
+// The first run's last steps, and the end of its backdrop.
+async function finishSetupSteps(): Promise<void> {
+    setSetupCurtain(false);
     void afterSetupSteps();
 }
 
-// The end of the setup chain: GitHub if it waited for this computer to be
-// ready (Windows), then, closing a first run, Add Project (Shawn, Nov 2026),
+// The end of the setup chain: GitHub if it wasn't offered yet, then, closing
+// a first run, Add Project (Shawn, Nov 2026),
 // so a new person goes straight on to making something. Only with no
 // projects yet: an install walked through the first run again by a release
 // (FIRST_RUN_VERSION) already has some. Once, and one run at a time: the
@@ -5410,76 +5126,16 @@ async function afterSetupSteps(): Promise<void> {
     afterSetupRunning = true;
     try {
         while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 300));
-        // Its own finish comes back here, through maybeResumeWslSetup.
+        // Its own finish comes back here, through finishSetupSteps.
         if (await maybeOfferGithub().catch(() => false)) return;
-        void checkStarterAtLaunch();
         if (!firstRunActive) return;
         firstRunActive = false;
         if (!dashboardHosts.length || projects.length) return;
-        track('first_run_add_project', {});
         await createNewProject();
     } finally {
         afterSetupRunning = false;
     }
 }
-
-async function resumeWslSetup(): Promise<void> {
-    const s = await loadWslStatus();
-    if (!s.supported || s.host || s.running) return;
-    // Back from the firmware settings: see whether virtualization is on now.
-    if (s.afterFirmware) {
-        wslAfterBios = true;
-        await showWslSetup('after_bios');
-        await startWslSetup(true);
-        return;
-    }
-    if (s.pendingReboot && s.rebooted) {
-        await showWslSetup('after_restart');
-        await startWslSetup(true);
-    } else if (s.pendingReboot) {
-        // Turned on, and waiting on the restart (the installer's, or setup's
-        // own): say so, rather than show nothing.
-        if (dashboardHosts.length === 0) {
-            wslPhase = 'reboot';
-            wslMessage = tr('wsl.setup.rebootBody');
-            await showWslSetup('restart_pending');
-        }
-    } else if (dashboardHosts.length === 0) {
-        // The installer already did the part that needs admin, so there is
-        // nothing to ask: carry on with it, once. Closed or failed, later
-        // launches show the screen with its Start button as before.
-        if (s.prepared && localStorage.getItem('zeltro-wsl-autostart') !== 'done') {
-            localStorage.setItem('zeltro-wsl-autostart', 'done');
-            await showWslSetup('installer');
-            await startWslSetup(true);
-        } else {
-            await showWslSetup('launch');
-        }
-    }
-}
-
-ipcRenderer.on('wsl-setup-event', (_event: any, ev: { type: string; step?: string; status?: string; detail?: string; text?: string; reason?: string }) => {
-    if (ev.type === 'step' && ev.step) {
-        wslSteps[ev.step] = { status: ev.status || 'running', detail: ev.detail || '' };
-        if ((ev.status || 'running') === 'running') { wslStepStarted[ev.step] = Date.now(); wslLastLine = ''; }
-        if (ev.status === 'failed') wslFailReason = ev.reason || 'unknown';
-        // Whether the trip into the BIOS settings worked.
-        if (wslAfterBios && ev.step === 'check' && ev.status !== 'running') {
-            track('wsl_bios_after', { result: ev.status === 'failed'
-                ? (ev.reason === 'wsl.check.vtDisabled' ? 'still_off' : 'failed') : 'on' });
-        }
-        if (ev.status === 'done' || ev.status === 'failed' || ev.status === 'skipped') {
-            // A failure says why, as a code (the step alone told us nothing).
-            track('wsl_setup', ev.status === 'failed'
-                ? { step: ev.step, result: ev.status, reason: ev.reason || 'unknown' }
-                : { step: ev.step, result: ev.status });
-        }
-        renderWslSetup();
-    } else if (ev.type === 'log' && ev.text) {
-        // Capped inside: the Zeltro installer alone prints thousands of lines.
-        appendWslLog(ev.text);
-    }
-});
 
 function renderSshProfiles(): void {
     const host = document.getElementById('ssh-profile-list');
@@ -5711,13 +5367,11 @@ async function testSshProfile(index: number): Promise<void> {
     renderSshProfiles();
 }
 
-async function showSettings(tab: 'general' | 'appearance' | 'services' | 'hosts' | 'ai' | 'github' | 'license' = 'appearance'): Promise<void> {
+async function showSettings(tab: 'general' | 'appearance' | 'services' | 'hosts' | 'ai' | 'github' = 'appearance'): Promise<void> {
     renderThemePicker();
     await loadSshProfiles();
     renderSshCredentials();
     renderSshProfiles();
-    await renderWslCard();
-    renderLocalHostCard();
 
     // Reflect the stored preference rather than the markup's default.
     const autoBox = document.getElementById('auto-update-check') as HTMLInputElement | null;
@@ -5774,7 +5428,6 @@ function switchSettingsTab(tab: string): void {
         el.style.display = el.dataset.settingsPanel === tab ? 'block' : 'none';
     });
     if (tab === 'services') void refreshServicesPanel();
-    if (tab === 'license') void refreshLicense();
     syncSettingsFooter();
 }
 
@@ -6020,10 +5673,8 @@ async function maybeSetUpAi(): Promise<boolean> {
     return true;
 }
 
-// The first run's order (Shawn, Nov 2026): language, terms, license, then the
-// AI, then (Windows) setting up WSL. The AI comes before WSL: choosing one
-// needs nothing installed, and its sign-in waits for the first project.
-async function afterLicenseStep(): Promise<void> {
+// The first run's order: language, the AI, GitHub, then Add Project.
+async function afterLanguageStep(): Promise<void> {
     const opened = await maybeSetUpAi().catch(() => false);
     // Otherwise finishAiSetup carries on to them.
     if (!opened) void afterAiStep();
@@ -6031,7 +5682,7 @@ async function afterLicenseStep(): Promise<void> {
 
 // The first run's backdrop (Shawn, Nov 2026: the black faded out and in
 // between its windows, showing the app). Up from the first window to the
-// last, which is maybeResumeWslSetup deciding whether there's one more; the
+// last, which is finishSetupSteps deciding whether there's one more; the
 // windows' own backdrops go clear meanwhile. While no window is up yet, it
 // shows that something is happening. Taken down by itself if nothing has
 // been on it for a while, so a missed path can't leave the app behind it.
@@ -6056,7 +5707,7 @@ setInterval(() => {
 
 // After the AI: connecting GitHub, then (Windows) setting up the computer.
 async function afterAiStep(): Promise<void> {
-    if (!(await maybeOfferGithub().catch(() => false))) void maybeResumeWslSetup();
+    if (!(await maybeOfferGithub().catch(() => false))) void finishSetupSteps();
 }
 
 // Closed by Escape or a click outside: the same as Skip.
@@ -6067,10 +5718,6 @@ function aiSetupClosed(): void {
 // --- AI setup screens (first run, and Settings → AI → Add) --------------------
 //
 // One question per screen (Shawn, Nov 2026):
-//   gift     first, while this computer's free credit is there: "use our key
-//            to try it out", your first project on us, which sets up Claude
-//            with no more questions. Not called a gift ("free until…", Shawn)
-//            and the amount isn't shown. "No thanks" goes on to:
 //   pick     which AI, as stacked cards with each one's logo, Claude on top and
 //            recommended. Never called a "CLI": people didn't know a CLI from a
 //            subscription from a key.
@@ -6087,6 +5734,7 @@ const AI_PICK_CARDS: AiPickCard[] = [
     { agent: 'claude', logo: 'claude.svg', bg: '#D97757' },
     { agent: 'codex', logo: 'openai.svg', bg: '#000000' },
     { agent: 'opencode', logo: 'opencode.svg', bg: '#1f1f1f' },
+    { agent: 'cline', logo: 'cline.png', bg: 'transparent' },
     { agent: 'qwen', logo: 'qwen.svg', bg: '#6950EF' },
     { agent: 'agy', logo: 'google.svg', bg: '#4285F4' },
     { agent: 'hermes', logo: 'hermes.png', bg: 'transparent' },
@@ -6119,36 +5767,24 @@ const AI_AGENT_PROVIDERS: Record<string, string[]> = {
     opencode: ['openrouter', 'openai', 'ollama', 'lmstudio', 'custom'],
     qwen: ['openrouter', 'openai', 'ollama', 'lmstudio', 'custom'],
     aider: ['openrouter', 'openai', 'ollama', 'lmstudio', 'custom'],
-    hermes: ['openrouter', 'openai', 'ollama', 'lmstudio', 'custom']
+    hermes: ['openrouter', 'openai', 'ollama', 'lmstudio', 'custom'],
+    cline: ['openrouter', 'openai', 'ollama', 'lmstudio', 'custom']
 };
-/** The AIs the free credit can run: those that take an OpenAI- or Anthropic-style address. */
-function starterFormat(agent: string): '' | 'openai' | 'anthropic' {
-    const e = AI_AGENT_AUTH[agent]?.endpoint;
-    return e === 'openai' || e === 'anthropic' ? e : '';
-}
-
 // The names these screens use: never "CLI" (Antigravity's own name has it).
 function setupName(agent: string): string {
     return agent === 'agy' ? 'Google Antigravity' : agentName(agent);
 }
 
-type AiSetupStep = 'gift' | 'pick' | 'how' | 'key' | 'subscription' | 'github';
+type AiSetupStep = 'pick' | 'how' | 'key' | 'subscription' | 'github';
 let aiSetup: { firstRun: boolean; step: AiSetupStep; agent: string; provider: string; history: AiSetupStep[];
     /** The account the picked AI is already signed in to on this computer, if any. */
     signedInAs: string;
     /** What's selected on a choice screen: clicking a card selects, Continue goes on. */
-    choice: string;
-    /** Opened because Zeltro's key ran out: the new AI takes its place. */
-    replaceStarter?: boolean } | null = null;
+    choice: string } | null = null;
 
-// What the free credit runs: Claude Code, on Claude through Zeltro's proxy.
-const GIFT_AGENT = 'claude';
-
-async function openAiSetup(firstRun: boolean, replaceStarter = false): Promise<void> {
-    // Only the free credit's state decides the first screen, and it's known
-    // here without asking anything. Which AIs this computer's Zeltro can run
-    // (a zeltro run) comes in behind it, for the list of AIs.
-    const starter = await ipcRenderer.invoke('starter-status').catch(() => null);
+async function openAiSetup(firstRun: boolean): Promise<void> {
+    // Which AIs this computer's Zeltro can run (a zeltro run) comes in behind
+    // the first screen, for the list of AIs.
     void ipcRenderer.invoke('get-cli-capabilities').then((caps: any) => {
         if (!caps) return;
         cliCaps = caps;
@@ -6156,9 +5792,7 @@ async function openAiSetup(firstRun: boolean, replaceStarter = false): Promise<v
     }).catch(() => { /* the list stays as it is */ });
     // GitHub's state on the host, asked now so the step after the AI needn't wait.
     if (firstRun) prefetchGithubStatus();
-    const gift = !!starter?.available;
-    aiSetup = { firstRun, step: gift ? 'gift' : 'pick', agent: '', provider: '', history: [], signedInAs: '', choice: gift ? 'yes' : 'claude', replaceStarter };
-    track('ai_setup_shown', { first_run: firstRun, gift });
+    aiSetup = { firstRun, step: 'pick', agent: '', provider: '', history: [], signedInAs: '', choice: 'claude' };
     renderAiSetup();
     showModal('ai-setup-modal');
 }
@@ -6183,7 +5817,6 @@ function aiSetupBack(): void {
 function defaultAiChoice(): string {
     const s = aiSetup;
     if (!s) return '';
-    if (s.step === 'gift') return 'yes';
     if (s.step === 'how') return AI_AGENT_AUTH[s.agent]?.subscription ? 'subscription' : 'key';
     return '';
 }
@@ -6201,8 +5834,7 @@ function selectAiSetupChoice(choice: string): void {
 }
 
 // The footer's Continue (Save on the key screen, Done at the end).
-// A click that waits on something (the free credit's claim, GitHub, a
-// sign-in) shows it's working, and can't be clicked twice.
+// A click that waits on something (GitHub, a sign-in) shows it's working, and can't be clicked twice.
 async function aiSetupContinue(): Promise<void> {
     const go = document.getElementById('ai-setup-save') as HTMLButtonElement | null;
     if (go?.classList.contains('busy')) return;
@@ -6214,7 +5846,6 @@ async function aiSetupStep(): Promise<void> {
     const s = aiSetup;
     if (!s) return;
     const c = s.choice;
-    if (s.step === 'gift') { await chooseAiStarter(); return; }
     if (s.step === 'github') { await githubSetupContinue(); return; }
     if (s.step === 'pick') { if (c) await pickAiSetupAgent(c); return; }
     if (s.step === 'how') { if (c === 'subscription') await chooseAiSubscription(); else aiSetupGo('key'); return; }
@@ -6247,32 +5878,18 @@ function renderAiSetup(): void {
     const body = document.getElementById('ai-setup-step');
     set('ai-setup-error', '');
     show('ai-setup-back', s.history.length > 0);
-    // The gift has its own "no thanks"; GitHub, once connected, has nothing to skip.
+    // GitHub, once connected, has nothing to skip.
     show('ai-setup-skip', s.step === 'pick' || (s.step === 'github' && githubConnect.phase !== 'done'));
     set('ai-setup-skip', tr(s.firstRun ? 'aiSetup.skip' : 'common.cancel'));
     const go = document.getElementById('ai-setup-save') as HTMLButtonElement | null;
     if (go) {
         go.textContent = tr(s.step === 'key' ? 'aiSetup.save' : s.step === 'subscription' ? 'aiSetup.done'
-            : s.step === 'gift' ? 'aiSetup.gift.accept' : s.step === 'github' ? githubSetupButton() : 'aiSetup.continue');
+            : s.step === 'github' ? githubSetupButton() : 'aiSetup.continue');
         go.disabled = ((s.step === 'pick' || s.step === 'how') && !s.choice)
             || (s.step === 'github' && (githubConnect.phase === 'starting' || githubConnect.phase === 'waiting'));
     }
     const name = setupName(s.agent);
     if (!body) return;
-
-    if (s.step === 'gift') {
-        set('ai-setup-title', tr('aiSetup.gift.title'));
-        set('ai-setup-intro', '');
-        body.innerHTML = `
-            <div class="ai-gift" data-testid="ai-gift">
-                <div class="ai-gift-art" aria-hidden="true">🚀</div>
-                <h4>${escapeHtml(tr('aiSetup.gift.headline'))}</h4>
-                <p>${escapeHtml(tr('aiSetup.gift.body'))}</p>
-                <button type="button" class="btn-link ai-gift-decline" data-testid="ai-gift-decline"
-                        onclick="declineGift()">${escapeHtml(tr('aiSetup.gift.decline'))}</button>
-            </div>`;
-        return;
-    }
 
     if (s.step === 'github') {
         renderGithubSetup(body);
@@ -6284,7 +5901,8 @@ function renderAiSetup(): void {
         set('ai-setup-intro', '');
         // What this computer's Zeltro can run; Gemini CLI is retired.
         const offered = AI_PICK_CARDS.filter((c) =>
-            (c.agent !== 'qwen' || cliCaps.qwen) && (c.agent !== 'opencode' || cliCaps.opencode) && (c.agent !== 'hermes' || cliCaps.hermes));
+            (c.agent !== 'qwen' || cliCaps.qwen) && (c.agent !== 'opencode' || cliCaps.opencode) && (c.agent !== 'hermes' || cliCaps.hermes)
+            && (c.agent !== 'cline' || cliCaps.cline));
         if (!offered.some((c) => c.agent === s.choice)) s.choice = '';
         body.innerHTML = `<div class="ai-pick-list" role="radiogroup">${offered.map((c) => aiChoiceCard(c.agent, `
                 ${aiLogo(c.agent)}
@@ -6369,7 +5987,6 @@ async function fillAiSetupModels(base: string): Promise<void> {
 async function pickAiSetupAgent(agent: string): Promise<void> {
     if (!aiSetup) return;
     aiSetup.agent = agent;
-    track('ai_setup_pick', { agent, first_run: aiSetup.firstRun });
     // Already signed in to its subscription here (Claude Code from the terminal,
     // say): the sign-in option says so, and choosing it asks nothing more.
     // Asked behind the next screen (a zeltro run, seconds under WSL), which
@@ -6385,15 +6002,6 @@ async function pickAiSetupAgent(agent: string): Promise<void> {
     }
 }
 
-// "No thanks" to Zeltro's key: on to choosing an AI, with your own plan or key.
-function declineGift(): void {
-    if (!aiSetup) return;
-    track('ai_setup_gift', { result: 'declined' });
-    aiSetupGo('pick');
-    aiSetup.choice = 'claude';
-    renderAiSetup();
-}
-
 function setAiSetupProvider(id: string): void {
     if (!aiSetup) return;
     aiSetup.provider = id;
@@ -6405,7 +6013,6 @@ async function aiSetupOpenRouterSignIn(): Promise<void> {
     if (note) note.textContent = tr('panel.aiEditor.openrouterWaiting');
     const result = await ipcRenderer.invoke('openrouter-sign-in').catch(() => ({ ok: false, reason: 'ipc' }));
     if (result.reason === 'replaced') return;
-    track('openrouter_sign_in', result.ok ? { result: 'ok' } : { result: 'failed', reason: result.reason || 'unknown' });
     if (result.ok && result.key) {
         const key = document.getElementById('ai-setup-key') as HTMLInputElement | null;
         if (key) key.value = result.key;
@@ -6429,13 +6036,11 @@ async function saveAiSetupProfile(input: { auth: AiAuth; apiKey?: string; apiBas
     const result = await ipcRenderer.invoke('save-ai-profile', {
         name: freshProfileName(`${setupName(s.agent)}${input.suffix ? ` · ${input.suffix}` : ''}`),
         agent: s.agent, auth: input.auth, model: input.model || '', apiBase: input.apiBase || '', apiKey: input.apiKey || '',
-        // The first one is the default; adding more later doesn't change it,
-        // except to take the place of Zeltro's used-up key.
-        makeDefault: s.firstRun || aiProfiles.length === 0 || !!s.replaceStarter
+        // The first one is the default; adding more later doesn't change it.
+        makeDefault: s.firstRun || aiProfiles.length === 0
     });
     if (!result?.ok) throw new Error(result?.error || tr('panel.aiEditor.saveFailed'));
     await loadAiProfiles();
-    if (s.replaceStarter) void replaceStarterProfiles(result.id);
     return result.id;
 }
 
@@ -6456,7 +6061,6 @@ async function saveAiSetupKey(): Promise<void> {
         await saveAiSetupProfile({ auth: p.auth, apiKey: key, apiBase: p.auth === 'endpoint' ? base : '', model,
             suffix: p.auth === 'endpoint' ? (p.label || tr('aiSetup.key.custom')) : '' });
     } catch (e) { return fail((e as Error).message); }
-    track('ai_setup_done', { agent: s.agent, how: 'key', provider: p.id, first_run: s.firstRun });
     finishAiSetup();
 }
 
@@ -6469,7 +6073,6 @@ async function chooseAiSubscription(): Promise<void> {
         if (err) err.textContent = (e as Error).message;
         return;
     }
-    track('ai_setup_done', { agent: s.agent, how: 'subscription', first_run: s.firstRun });
     // Signed in now where this computer already runs Zeltro, with the AI's own
     // sign-in (the app opens the browser and takes the code back). On a fresh
     // computer (Windows before its setup) that waits for the first project.
@@ -6489,39 +6092,6 @@ async function chooseAiSubscription(): Promise<void> {
     aiSetupGo('subscription');
 }
 
-async function chooseAiStarter(): Promise<void> {
-    const s = aiSetup;
-    if (!s) return;
-    s.agent = GIFT_AGENT;
-    const err = document.getElementById('ai-setup-error');
-    const go = document.getElementById('ai-setup-save') as HTMLButtonElement | null;
-    if (go) go.disabled = true;
-    const claim = await ipcRenderer.invoke('starter-claim', starterFormat(s.agent)).catch(() => null);
-    if (go) go.disabled = false;
-    if (!claim?.ok) {
-        track('ai_setup_starter', { agent: s.agent, result: 'failed', reason: claim?.reason || 'unknown' });
-        // Gone or not available after all: on to choosing an AI of their own.
-        // Too many tries from one network is temporary; anything else means
-        // it isn't there for this computer (main.ts decides what's final).
-        aiSetupGo('pick');
-        s.choice = 'claude';
-        renderAiSetup();
-        const after = document.getElementById('ai-setup-error');
-        // Used here already, or all given out: for good. Switched off, a
-        // network problem or anything unexpected: right now.
-        const reason = claim?.reason || '';
-        if (after) after.textContent = tr(reason === 'rate_limited' ? 'aiSetup.starter.rateLimited'
-            : ['used_up', 'claimed', 'pool_exhausted'].includes(reason) ? 'aiSetup.starter.unavailable' : 'aiSetup.starter.notNow');
-        return;
-    }
-    try {
-        await saveAiSetupProfile({ auth: 'endpoint', apiBase: claim.base, apiKey: claim.token, model: claim.model,
-            suffix: tr('aiSetup.starter.profile') });
-    } catch (e) { if (err) err.textContent = (e as Error).message; return; }
-    track('ai_setup_done', { agent: s.agent, how: 'starter', first_run: s.firstRun });
-    finishAiSetup();
-}
-
 async function finishAiSetup(): Promise<void> {
     const firstRun = !!aiSetup?.firstRun;
     if (firstRun) markAiSetupAsked();
@@ -6530,14 +6100,13 @@ async function finishAiSetup(): Promise<void> {
     if (firstRun && await maybeOfferGithub().catch(() => false)) return;
     aiSetup = null;
     hideModal('ai-setup-modal');
-    if (firstRun) void maybeResumeWslSetup();
+    if (firstRun) void finishSetupSteps();
 }
 
 // The × and Skip: nothing saved. On the first run that still counts as asked,
 // and setup carries on to what's next.
 function closeAiSetup(): void {
     if (aiSetup?.step === 'github') { void finishGithubSetup(); return; }
-    if (aiSetup) track('ai_setup_closed', { step: aiSetup.step, agent: aiSetup.agent, first_run: aiSetup.firstRun });
     void finishAiSetup();
 }
 
@@ -6575,7 +6144,6 @@ async function maybeOfferGithub(): Promise<boolean> {
     if (!aiSetup) aiSetup = { firstRun: true, step: 'github', agent: '', provider: '', history: [], signedInAs: '', choice: '' };
     aiSetup.step = 'github';
     aiSetup.history = [];
-    track('github_setup_shown', {});
     renderAiSetup();
     showModal('ai-setup-modal');
     return true;
@@ -6660,12 +6228,11 @@ async function githubSetupContinue(): Promise<void> {
 
 async function finishGithubSetup(): Promise<void> {
     if (githubConnect.phase === 'waiting' || githubConnect.phase === 'starting') void ipcRenderer.invoke('github-web-login-cancel');
-    track('github_setup_closed', { result: githubConnect.phase === 'done' ? 'connected' : githubConnect.phase });
     void ipcRenderer.invoke('github-setup-asked', true);
     githubConnect.phase = 'idle';
     aiSetup = null;
     hideModal('ai-setup-modal');
-    void maybeResumeWslSetup();
+    void finishSetupSteps();
 }
 
 // Wherever the connect panel is showing.
@@ -6682,7 +6249,6 @@ ipcRenderer.on('github-login-event', async (_e: any, ev: { event: string; code?:
     } else if (ev.event === 'done') {
         const st = await ipcRenderer.invoke('get-github-status', g.host).catch(() => null);
         Object.assign(g, { phase: 'done', login: st?.login || '' });
-        track('github_connected', { where: g.where });
         if (g.where === 'settings') { g.phase = 'idle'; showSuccess(tr('sys.github.signedIn')); void loadGithubStatus(); return; }
         if (g.where === 'import') { g.phase = 'idle'; void loadImportRepos(); return; }
     } else if (ev.event === 'error') {
@@ -6763,9 +6329,9 @@ async function loadAiSettingsForm(): Promise<void> {
     // Hide agents this CLI cannot actually run. The cheap-models support is on
     // zeltro-cli `dev` and not its `master`, so a current install has no qwen —
     // offering it would produce "Unsupported AI agent" at the point of use.
-    // OpenCode and Hermes Agent arrived later still, so they are gated the same way.
+    // OpenCode, Hermes Agent and Cline arrived later still, so they are gated the same way.
     cliCaps = await ipcRenderer.invoke('get-cli-capabilities');
-    for (const agent of ['qwen', 'opencode', 'hermes'] as const) {
+    for (const agent of ['qwen', 'opencode', 'hermes', 'cline'] as const) {
         const option = document.querySelector(`#ai-agent option[value="${agent}"]`) as HTMLOptionElement | null;
         if (option) {
             option.hidden = !cliCaps[agent];
@@ -7206,17 +6772,12 @@ async function setCreateProfile(profileId: string): Promise<void> {
 async function checkCreateReady(): Promise<void> {
     const warning = document.getElementById('create-no-agent');
     const classifyBtn = document.getElementById('create-classify-btn') as HTMLButtonElement;
-    // No host at all (a Windows PC before WSL setup, or a machine without
-    // Zeltro and no remotes): the way forward is setting one up, as on the
-    // New Project screen.
+    // No host at all (a machine without Zeltro and no remotes): the way
+    // forward is setting one up, as on the New Project screen.
     if (dashboardHosts.length === 0) {
         if (warning) {
-            warning.innerHTML = `${escapeHtml(tr('dash.newProject.noHosts'))} ${escapeHtml(platformCaps?.wslSupported
-                ? tr('wsl.empty.body') : platformCaps?.remoteOnly ? tr('dash.newProject.noHostsWindows') : tr('dash.newProject.noHostsOther'))}
+            warning.innerHTML = `${escapeHtml(tr('dash.newProject.noHosts'))} ${escapeHtml(tr('dash.newProject.noHostsOther'))}
                 <div class="create-setup-actions">
-                ${platformCaps?.wslSupported
-                    ? `<button class="btn btn-primary btn-small" data-testid="create-setup-wsl"
-                               onclick="closeModal(); showWslSetup('create')">${tr('wsl.card.setUp')}</button>` : ''}
                 <button class="btn btn-secondary btn-small" data-testid="create-open-hosts"
                         onclick="closeModal(); showSettings('hosts')">${tr('dash.newProject.openHostSettings')}</button>
                 </div>`;
@@ -7529,13 +7090,11 @@ async function handleCreateFromChoice(): Promise<void> {
         reconcileStreamOutput('create-output', { ...result, stdout: stripAnsi(result.stdout || '') });
 
         if (result.code !== 0) {
-            showError(tr('panel.createAi.createFailed', { code: result.code }),
-                { details: `zeltro ${args[0]} ${args[1] || ''}\n${stripAnsi(result.stdout || '')}\n${result.stderr || ''}`, redact: [sanitized] });
+            showError(tr('panel.createAi.createFailed', { code: result.code }));
             if (title) title.textContent = tr('panel.createAi.createFailedTitle', { name: sanitized, code: result.code });
             createDone();
             return;
         }
-        track('project_created', { method: 'ai', [args[0] === 'install' ? 'app' : 'framework']: String(args[1] || '') });
         // The project keeps the profile it was made with.
         await setProjectProfile(host, sanitized, profileId);
 
@@ -8699,9 +8258,6 @@ function sendCompose(project: string): void {
 
     typeIntoSession(session, text);
     noteTurnStarted(session.id);
-    // The outline in the preview was for this message.
-    const page = session.view.querySelector('webview') as any;
-    if (page) void ipcRenderer.invoke('preview-pick-clear', page.getWebContentsId()).catch(() => null);
     input.value = '';
     input.focus();
 }
@@ -8824,10 +8380,6 @@ async function openAgentTerminal(options: AgentTerminalOptions): Promise<void> {
         term.cols, term.rows, projectUnattended(hostId, project));
     if (started.ok) {
         const profile = aiProfiles.find((p) => p.id === options.profileId);
-        track('ai_session_opened', {
-            agent: profile?.agent || hostAiCaps.get(hostId)?.agent || '',
-            host_kind: hostId === 'local' ? 'local' : hostId === WSL_HOST ? 'wsl' : 'ssh'
-        });
     }
 
     if (!started.ok) {
@@ -8902,7 +8454,6 @@ async function setProjectUnattended(key: string, on: boolean): Promise<void> {
     const { hostId, name } = splitProjectKey(key);
     await ipcRenderer.invoke('set-project-unattended', hostId, name, on);
     if (on) delete projectUnattendedOff[key]; else projectUnattendedOff[key] = false;
-    track('project_unattended', { result: on ? 'on' : 'off' });
     const live = sessionForProject(hostId, name);
     if (live && !live.exited) showNotification(tr('panel.dock.unattendedNext'), 'info', 5000);
     const tab = projectTabs.get(key);
@@ -9047,7 +8598,8 @@ const AI_AGENT_AUTH: Record<string, { subscription: string; apiKey: boolean; end
     qwen:     { subscription: '', apiKey: true, endpoint: 'openai' },
     aider:    { subscription: '', apiKey: true, endpoint: 'openai' },
     opencode: { subscription: 'ChatGPT', apiKey: true, endpoint: 'openai' },
-    hermes:   { subscription: 'Nous Portal / ChatGPT', apiKey: true, endpoint: 'openai' }
+    hermes:   { subscription: 'Nous Portal / ChatGPT', apiKey: true, endpoint: 'openai' },
+    cline:    { subscription: 'Cline / ChatGPT', apiKey: true, endpoint: 'openai' }
 };
 
 function authChoices(agent: string): AiAuth[] {
@@ -9059,7 +8611,7 @@ function authChoices(agent: string): AiAuth[] {
 
 const AI_AGENT_NAMES: Record<string, string> = {
     claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity CLI', gemini: 'Gemini CLI', qwen: 'Qwen Code', aider: 'Aider',
-    opencode: 'OpenCode', hermes: 'Hermes Agent'
+    opencode: 'OpenCode', hermes: 'Hermes Agent', cline: 'Cline'
 };
 
 // What a host's CLI can do with profiles, asked once per host and cached.
@@ -9271,8 +8823,10 @@ function signInAgent(hostId: string, agent: string, status?: AgentStatus): Promi
 const AGENT_LOGIN_COMMANDS: Record<string, string> = {
     opencode: 'opencode auth login',
     hermes: 'hermes setup',
-    // agy signs in to a Google account inside its own first screen.
-    agy: 'agy'
+    // agy signs in to a Google account inside its own first screen, and
+    // cline to a Cline account or ChatGPT inside its own.
+    agy: 'agy',
+    cline: 'cline'
 };
 
 async function startAgentLogin(): Promise<void> {
@@ -9545,10 +9099,6 @@ ipcRenderer.on('pty-data', (_event: any, payload: { sessionId: string; data: str
         session.term.write(payload.data);
         session.lastOutputAt = Date.now();
         checkTerminalQuestion(session);
-        // The proxy's own words when Zeltro's key has run out (or its token
-        // is gone): the agent prints them.
-        if (session.profileId && /starter credit is used up|starter token is not valid/i.test(payload.data)
-            && isStarterProfileId(session.profileId)) void starterGone();
     }
     noteOutput(payload.sessionId);
 });
@@ -9919,7 +9469,6 @@ async function handleInstallApp(): Promise<void> {
         reconcileInstallOutput(result);
 
         if (result.code === 0) {
-            track('project_created', { method: 'app', app: app.slug });
             await projectCreatedWith('local', target, selectedProfile('install-ai-profile'));
             // Exit 0 is not "it works". `zeltro install` exits 0 after its
             // readiness retries are exhausted, printing "returned HTTP 000 — it
@@ -9948,8 +9497,7 @@ async function handleInstallApp(): Promise<void> {
                 }
             }
         } else {
-            showError(tr('flow.install.failed', { code: result.code }),
-                { details: `zeltro install ${app.slug}\n${stripAnsi(result.stdout || '')}\n${result.stderr || ''}`, redact: [projectName] });
+            showError(tr('flow.install.failed', { code: result.code }));
             if (title) title.textContent = tr('flow.install.failedTitle', { app: app.display, code: result.code });
         }
 
@@ -10084,7 +9632,6 @@ function showImportForm(): void {
     importQuery = '';
     importRepos = null;
     importReposError = '';
-    track('import_shown', {});
     void loadImportRepos();
 }
 
@@ -10212,12 +9759,10 @@ async function submitImport(): Promise<void> {
     hideLoadingOverlay();
     const out = parseJsonOut(result);
     if (result.code !== 0 || out?.status === 'error') {
-        track('project_imported', { result: 'failed', from_list: !!importPicked });
         showError(tr('flow.clone.failed', { error: out?.message || out?.error || result.stderr || result.stdout }));
         return;
     }
     const project = String(out?.project_name || name || repo.replace(/\.git$/, '').split(/[/:]/).pop() || '');
-    track('project_imported', { result: 'ok', from_list: !!importPicked, mode });
     await projectCreatedWith(host, project, profileId);
     showSuccess(tr('flow.clone.success', { project }));
     await loadProjects();
@@ -10234,17 +9779,15 @@ function closeModal(): void {
     const z = (el: HTMLElement) => Number(el.style.zIndex) || 1000;
     open.reduce((top, el) => (z(el) >= z(top) ? el : top)).classList.remove('show');
     agentReadyClosed();
-    wslSetupClosed();
     aiSetupClosed();
 }
 
 function closeAllModals(): void {
     document.querySelectorAll('.modal.show').forEach((m) => {
-        if (m.id === 'terms-modal' || modalLocked(m)) return;
+        if (modalLocked(m)) return;
         m.classList.remove('show');
     });
     agentReadyClosed();
-    wslSetupClosed();
     aiSetupClosed();
 }
 
@@ -10499,7 +10042,6 @@ async function submitNewProject(): Promise<void> {
             );
             return;
         }
-        track('project_created', { method: 'framework', framework: String(cleanArgs[0] || '') });
         await projectCreatedWith(newProjectHost, sanitizedContainerName, selectedProfile('project-ai-profile'));
 
         hideLoadingOverlay();
@@ -10829,7 +10371,6 @@ async function renameProject(oldName: string, newName: string, github: boolean):
     if (hadTab) { ensureProjectTab(hostId, renamed); if (wasShowing) selectProject(newKey); else renderTabStrip(); }
     if (selectedProjectKey === oldKey) selectedProjectKey = newKey;
 
-    track('project_renamed', { method: out.kind === 'folder' ? 'folder' : 'docker' });
     if (out.start_error) showError(tr('flow.rename.notRestarted', { name: renamed }));
     if (github && out.github && !out.github.renamed) {
         showError(tr('flow.rename.githubFailed', { error: out.github.error || '' }));
@@ -11043,7 +10584,6 @@ async function submitEditProject(): Promise<void> {
 (window as any).aiSetupOpenRouterSignIn = aiSetupOpenRouterSignIn;
 (window as any).saveAiSetupKey = saveAiSetupKey;
 (window as any).chooseAiSubscription = chooseAiSubscription;
-(window as any).chooseAiStarter = chooseAiStarter;
 (window as any).finishAiSetup = finishAiSetup;
 (window as any).selectAiSetupChoice = selectAiSetupChoice;
 (window as any).aiSetupContinue = aiSetupContinue;
@@ -11151,9 +10691,6 @@ async function submitEditProject(): Promise<void> {
 (window as any).startAutoRefresh = startAutoRefresh;
 (window as any).stopAutoRefresh = stopAutoRefresh;
 (window as any).showCreateProject = showCreateProject;
-(window as any).restartIntoFirmware = restartIntoFirmware;
-(window as any).closeWslSetup = closeWslSetup;
-(window as any).wslRemoteInstead = wslRemoteInstead;
 (window as any).onFrameworkChange = onFrameworkChange;
 (window as any).onRuntimeChange = onRuntimeChange;
 (window as any).sendCompose = sendCompose;
@@ -11162,6 +10699,10 @@ async function submitEditProject(): Promise<void> {
 (window as any).previewReload = previewReload;
 (window as any).previewOpenExternal = previewOpenExternal;
 (window as any).previewPick = previewPick;
+(window as any).removePickNote = removePickNote;
+(window as any).clearPickNotes = clearPickNotes;
+(window as any).sendPickNotes = sendPickNotes;
+(window as any).__pickNotesPrompt = pickNotesPrompt;
 (window as any).toggleDictation = toggleDictation;
 (window as any).attachFiles = attachFiles;
 (window as any).dismissTileNotice = dismissTileNotice;
@@ -11313,7 +10854,6 @@ async function refreshGuiRestart(): Promise<void> {
 setInterval(() => { void refreshGuiRestart(); }, 60000);
 
 function restartZeltro(): void {
-    track('gui_restart', {});
     void ipcRenderer.invoke('restart-app');
 }
 
@@ -11326,7 +10866,6 @@ async function checkUpdatesInBackground(): Promise<void> {
     const gui = updateStatus.find((r) => r.id === 'gui');
     if (gui && guiAutoUpdatable(gui) && autoUpdateCheckEnabled()) {
         const done = await ipcRenderer.invoke('update-repo', 'gui').catch(() => null);
-        track('gui_auto_update', { result: done?.ok ? 'ok' : 'failed' });
         if (done?.ok) updateStatus = await ipcRenderer.invoke('check-updates').catch(() => updateStatus) || updateStatus;
     }
     await refreshGuiRestart();
@@ -11474,7 +11013,6 @@ async function autoUpdateLocalCli(): Promise<void> {
     // Quietly (Shawn, Nov 2026: no prompt, no message). A failure shows in
     // the Updates panel, and is tried again at the next launch.
     const result = await ipcRenderer.invoke('cli-host-update', 'local').catch(() => null);
-    track('cli_auto_update', { host_kind: 'local', result: result?.ok ? 'ok' : 'failed' });
 }
 
 // A CLI that updates itself: a clean checkout only behind its upstream. With
@@ -11493,7 +11031,6 @@ async function autoUpdateHostClis(): Promise<void> {
     const due = Object.values(hostCliStatus).filter(cliAutoUpdatable);
     for (const h of due) {
         const ok = await runHostCliUpdate(h.hostId, true);
-        track('cli_auto_update', { host_kind: h.hostId === WSL_HOST ? 'wsl' : 'ssh', result: ok ? 'ok' : 'failed' });
     }
 }
 
@@ -11752,7 +11289,6 @@ function projectAddress(hostId: string, name: string): string {
     const project = projects.find((p) => ((p as any).hostId || 'local') === hostId && p.name === name) as any;
     if (!project) return '';
     if (hostId === 'local') return project.localUrl || '';
-    if (hostId === WSL_HOST) return project.port ? `http://localhost:${project.port}` : '';
     const profile = sshProfiles.find((p) => p.id === hostId);
     return profile && project.port ? `http://${profile.host}:${project.port}` : '';
 }
@@ -11921,10 +11457,6 @@ function handleGuiEvent(src: { session?: TerminalSession | undefined; project: s
     // What a person would see in the preview, checked once the page has
     // reloaded; problems go to the agent (checkPreviewHealth).
     if ((event === 'turn-done' || event === 'build-done') && src.session) void checkPreviewHealth(src.session);
-    // On Zeltro's key, what's left is asked after each turn.
-    if ((event === 'turn-done' || event === 'build-done') && src.session?.profileId && isStarterProfileId(src.session.profileId)) {
-        void checkStarterBalance(src.session.profileId);
-    }
     if (sessionOnScreen(src.session)) return;
     if (event === 'turn-done') {
         if (notifyPref('turn')) markAttention(src.key, 'turn');
@@ -11948,7 +11480,6 @@ const SETTINGS_TABS: Record<string, 'general' | 'appearance' | 'services' | 'hos
 
 async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> {
     // Hook events are counted by nobody: they fire every turn.
-    if (req.action !== 'event') track('gui_action', { action: req.action });
     const src = guiSource(hostId, req);
     const a = req.args || {};
     const refuse = (error: string) => guiReply(hostId, req.id, 'refused', { error });
@@ -12039,21 +11570,9 @@ async function handleGuiRequest(hostId: string, req: GuiRequest): Promise<void> 
             return;
         }
         case 'report': {
-            // `zeltro gui report "<what went wrong>" [--details "…"]`: an agent
-            // that hits a problem with Zeltro itself files it in Bugsink, like
-            // the app's own errors and through the same scrubbing (Shawn, Oct
-            // 2026). The project's name is taken out too.
-            const title = String(a.title || '').trim().slice(0, 200);
-            if (!title) { await refuse('report needs a short description of what went wrong.'); return; }
-            const caps = await aiCapsFor(src.hostId).catch(() => ({} as any));
-            const hostKind = src.hostId === 'local' ? 'local' : src.hostId === WSL_HOST ? 'wsl' : 'ssh';
-            const details = `Reported by the agent (${src.session?.agent || caps?.agent || 'unknown'}, ${hostKind} host).\n\n`
-                + String(a.details || '').slice(0, 4000);
-            try {
-                ipcRenderer.send('telemetry-error', { type: 'AgentReport', message: title, handled: true, level: 'warning',
-                    details, redact: [src.project] });
-            } catch { /* app closing */ }
-            await guiReply(hostId, req.id, 'ok', { result: { sent: true } });
+            // Zeltro collects nothing since it went open source (Dec 2026), so
+            // there's nowhere to file it: the agent tells the person instead.
+            await refuse('Zeltro does not collect reports. Tell the person what went wrong; they can report it at https://github.com/CaneBayComputers/zeltro-gui/issues.');
             return;
         }
         case 'status': {
@@ -12126,173 +11645,16 @@ setInterval(() => {
 }, 1000);
 
 
-// ---------------------------------------------------------------------------
-// Terms, license key, usage counts and error reports
-//
-// The terms are agreed to on first run (after the language), and again when
-// they change. They include sending anonymous usage counts and scrubbed error
-// reports, which is required, so the only other choice is Quit. The main
-// process sends nothing until they are accepted.
-// ---------------------------------------------------------------------------
-
-function track(name: string, data: Record<string, unknown> = {}): void {
-    try { ipcRenderer.send('telemetry-event', name, data); } catch { /* app closing */ }
-}
-
-window.addEventListener('error', (e: ErrorEvent) => {
-    try {
-        ipcRenderer.send('telemetry-error', { type: e.error?.name || 'Error', message: e.message, stack: e.error?.stack });
-    } catch { /* app closing */ }
-});
-window.addEventListener('unhandledrejection', (e: PromiseRejectionEvent) => {
-    const r: any = e.reason;
-    try {
-        ipcRenderer.send('telemetry-error', { type: r?.name || 'UnhandledRejection', message: r?.message || String(r), stack: r?.stack });
-    } catch { /* app closing */ }
-});
-
-async function maybeAskTerms(): Promise<void> {
-    const state = await ipcRenderer.invoke('terms-state');
-    if (state.accepted) {
-        afterTermsAccepted();
-        return;
-    }
-    // Agreed to an earlier version: the same screen, saying the terms changed
-    // and what changed, so an update can't quietly change what was agreed to.
-    const updated = !!state.previous;
-    const title = document.getElementById('terms-title');
-    if (title) title.textContent = tr(updated ? 'terms.updatedTitle' : 'terms.title');
-    const news = document.getElementById('terms-whats-new');
-    if (news) news.style.display = updated ? '' : 'none';
-    if (updated) track('terms_updated_shown', { from: state.previous, to: state.version });
-    showModal('terms-modal');
-}
-
-async function acceptTerms(): Promise<void> {
-    await ipcRenderer.invoke('terms-accept');
-    document.getElementById('terms-modal')?.classList.remove('show');
-    afterTermsAccepted();
-}
-
-function declineTerms(): void {
-    void ipcRenderer.invoke('terms-decline');
-}
-
-let appStartReported = false;
-
-// What waits for the terms: the launch count, and then anything that would
-// otherwise pop up over them (Windows' WSL setup, the optional AI setup).
-function afterTermsAccepted(): void {
-    // What the Windows installer's WSL step did, once per install.
-    ipcRenderer.send('report-windows-prepare');
-    if (!appStartReported) {
-        appStartReported = true;
-        track('app_start', {
-            language: i18nState.language, theme: currentTheme, licensed: licenseInfo?.kind === 'licensed',
-            hosts_local: dashboardHosts.filter((h) => h.id === 'local').length,
-            hosts_wsl: dashboardHosts.filter((h) => h.id === WSL_HOST).length,
-            hosts_ssh: dashboardHosts.filter((h) => h.id !== 'local' && h.id !== WSL_HOST).length
-        });
-    }
-    void maybeShowLicenseNag();
+// After the language, on every launch: the AI and GitHub steps when they're
+// still to do, ending on Add Project on a first run; and the hosts' CLIs are
+// kept up to date in the background.
+let afterLanguageStarted = false;
+function afterLanguage(): void {
+    if (afterLanguageStarted) return;
+    afterLanguageStarted = true;
+    void afterLanguageStep();
     // After the dashboard has its hosts; nothing on screen waits for it.
     setTimeout(() => { void autoUpdateHostClis(); }, 20000);
-}
-
-// --- The license --------------------------------------------------------------
-
-interface LicenseInfo {
-    kind: 'none' | 'licensed' | 'disabled' | 'invalid' | 'unverified';
-    licensee?: string;
-    hint?: string;
-    installId: string;
-    pending?: { order: string; business: string } | null;
-}
-
-let licenseInfo: LicenseInfo | null = null;
-
-async function refreshLicense(): Promise<void> {
-    licenseInfo = await ipcRenderer.invoke('license-state');
-    renderLicense();
-}
-
-// The panel above the projects stays until a valid key is in. Shawn: no
-// dismiss. It is the whole of what an unlicensed copy does differently.
-function renderLicense(): void {
-    const info = licenseInfo;
-    const panel = document.getElementById('license-panel');
-    if (panel) panel.style.display = info && info.kind !== 'licensed' ? '' : 'none';
-    document.querySelectorAll<HTMLElement>('[data-license-nag]').forEach((el) => {
-        el.style.display = info && info.kind !== 'licensed' ? '' : 'none';
-    });
-
-    const status = document.getElementById('license-status');
-    if (status && info) {
-        const text: Record<LicenseInfo['kind'], string> = {
-            none: tr('license.status.none'),
-            licensed: tr('license.status.licensed', { licensee: info.licensee || '' }),
-            disabled: tr('license.status.disabled', { hint: info.hint || '' }),
-            invalid: tr('license.status.invalid', { hint: info.hint || '' }),
-            unverified: tr('license.status.unverified', { hint: info.hint || '' })
-        };
-        status.textContent = text[info.kind];
-        status.className = `license-status ${info.kind}`;
-    }
-    const remove = document.getElementById('license-remove');
-    if (remove) remove.style.display = info && info.kind !== 'none' ? '' : 'none';
-    const id = document.getElementById('license-install-id');
-    if (id && info) id.textContent = info.installId;
-    const pending = document.getElementById('license-pending');
-    const showPending = Boolean(info?.pending && info.kind !== 'licensed');
-    if (pending) pending.style.display = showPending ? '' : 'none';
-    const pendingText = document.getElementById('license-pending-text');
-    if (pendingText && showPending && info?.pending) {
-        pendingText.textContent = tr('license.pending.text', { order: info.pending.order, business: info.pending.business });
-    }
-}
-
-async function activateLicense(): Promise<void> {
-    const input = document.getElementById('license-key') as HTMLInputElement | null;
-    const button = document.getElementById('license-activate') as HTMLButtonElement | null;
-    if (!input) return;
-    if (button) button.disabled = true;
-    try {
-        const result = await ipcRenderer.invoke('license-activate', input.value);
-        if (result.ok) {
-            input.value = '';
-            showSuccess(tr('license.activated', { licensee: result.state?.licensee || '' }));
-        } else {
-            showError(result.error || tr('license.status.invalid', { hint: '' }));
-        }
-    } finally {
-        if (button) button.disabled = false;
-        await refreshLicense();
-    }
-}
-
-async function removeLicense(): Promise<void> {
-    if (!confirm(tr('license.removeConfirm'))) return;
-    await ipcRenderer.invoke('license-remove');
-    await refreshLicense();
-}
-
-// Once per launch, for a copy with no valid key; then whatever else startup had
-// to show (Windows' WSL setup).
-let licenseNagShown = false;
-
-async function maybeShowLicenseNag(): Promise<void> {
-    await refreshLicense();
-    if (licenseNagShown || licenseInfo?.kind === 'licensed') {
-        void afterLicenseStep();
-        return;
-    }
-    licenseNagShown = true;
-    showModal('license-nag-modal');
-}
-
-function closeLicenseNag(): void {
-    document.getElementById('license-nag-modal')?.classList.remove('show');
-    void afterLicenseStep();
 }
 
 // --- "The AI is asking you something" -------------------------------------------------
@@ -12336,7 +11698,6 @@ function checkTerminalQuestion(session: TerminalSession): void {
         session.view.classList.toggle('asking', asking);
         dockOfView(session.view)?.classList.toggle('asking', asking);
         if (asking && !was) {
-            track('terminal_question_shown', {});
             // Not looking at it: the project's tab says it needs them.
             if (activeTabKey !== projectKey(session.hostId, session.project)) markAttention(projectKey(session.hostId, session.project), 'input');
         }
@@ -12386,7 +11747,6 @@ async function checkPreviewHealth(session: TerminalSession): Promise<void> {
     state.sent += 1;
     state.last = signature;
     previewNudges.set(session.id, state);
-    track('preview_check_nudge', { count: problems.length });
     typeIntoSession(session, `Zeltro checked this project's preview after your last turn and found problems a person would see:\n${
         problems.map((p) => `- ${p}`).join('\n')}\nPlease fix them, then check the preview again (zeltro gui screenshot).`);
 }
@@ -12414,108 +11774,9 @@ function previewProblems(h: any): string[] {
     return out;
 }
 
-// --- Zeltro's key used up -----------------------------------------------------------
-//
-// Someone on Zeltro's key alone, once it runs out (Shawn, Nov 2026): a
-// window says so, once per computer, and Connect my AI goes on to the AI
-// setup screens. Noticed from the proxy's own refusal in a session's output,
-// from what's left after each turn on that key, and once at launch when the
-// default AI is that key. The AI they connect becomes the default, the used
-// up one is removed, and sessions that ran on it start again on the new one.
-
-function isStarterProfileId(id: string): boolean {
-    const p = aiProfiles.find((x) => x.id === id);
-    return !!p && /\/api\/v1\/starter\//.test(p.apiBase || '');
-}
-
-async function checkStarterBalance(profileId: string): Promise<void> {
-    const r = await ipcRenderer.invoke('starter-balance', profileId).catch(() => null);
-    if (r?.gone) await starterGone();
-}
-
-let starterGoneShowing = false;
-async function starterGone(): Promise<void> {
-    if (starterGoneShowing) return;
-    starterGoneShowing = true;
-    try {
-        if (await ipcRenderer.invoke('starter-out-notified').catch(() => true)) return;
-        await ipcRenderer.invoke('starter-out-notified', true);
-        // After whatever window is up now (a first run, a sign-in).
-        while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 500));
-        track('starter_used_up_shown', {});
-        showModal('starter-out-modal');
-    } finally {
-        starterGoneShowing = false;
-    }
-}
-
-async function connectAfterStarter(): Promise<void> {
-    closeModal();
-    track('starter_used_up_connect', {});
-    await openAiSetup(false, true);
-}
-
-// The AI connected after Zeltro's key ran out takes its place: the default,
-// the used-up profile removed, and its sessions started again on the new AI
-// once the setup screens (and any sign-in) are done.
-async function replaceStarterProfiles(newId: string): Promise<void> {
-    await loadAiProfiles();
-    const starters = aiProfiles.filter((p) => p.id !== newId && /\/api\/v1\/starter\//.test(p.apiBase || ''));
-    if (!starters.length) return;
-    const ids = new Set(starters.map((p) => p.id));
-    const sessions = [...terminalSessions.values()].filter((s) => s.profileId && ids.has(s.profileId) && !s.exited);
-    for (const p of starters) await ipcRenderer.invoke('delete-ai-profile', p.id).catch(() => null);
-    await ipcRenderer.invoke('set-default-ai-profile', newId).catch(() => null);
-    await loadAiProfiles();
-    void renderAiProfileList();
-    if (!sessions.length) return;
-    while (document.querySelector('.modal.show')) await new Promise((r) => setTimeout(r, 500));
-    for (const session of sessions) {
-        const { project, hostId } = session;
-        killTerminal(session.id);
-        await startResumeSession(project, hostId, newId);
-    }
-}
-
-// At launch: the default AI on Zeltro's key, and nothing left on it.
-async function checkStarterAtLaunch(): Promise<void> {
-    await loadAiProfiles().catch(() => null);
-    if (defaultAiProfileId && isStarterProfileId(defaultAiProfileId)) await checkStarterBalance(defaultAiProfileId);
-}
-
-// --- Report a problem ------------------------------------------------------------
+// --- Report a problem: Zeltro's GitHub issues ---------------------------------------
 
 function showReportProblem(): void {
-    for (const id of ['report-title', 'report-details']) {
-        const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
-        if (el) el.value = '';
-    }
-    clearFieldErrors();
-    showModal('report-modal');
-    track('report_shown', {});
-    setTimeout(() => (document.getElementById('report-title') as HTMLInputElement | null)?.focus(), 50);
+    void ipcRenderer.invoke('open-issues');
 }
 
-async function sendReportProblem(): Promise<void> {
-    const val = (id: string) => (document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null)?.value.trim() || '';
-    const title = val('report-title');
-    if (!title) { showFieldError('report-title', tr('report.needTitle')); return; }
-    const send = document.getElementById('report-send') as HTMLButtonElement | null;
-    send?.classList.add('busy');
-    const r = await ipcRenderer.invoke('user-report', { title, details: val('report-details'), email: val('report-email') })
-        .catch(() => ({ ok: false, reason: 'network' }));
-    send?.classList.remove('busy');
-    track('report_sent', { result: r.ok ? 'ok' : 'failed', reason: r.ok ? '' : String(r.reason || '') });
-    if (!r.ok) {
-        showError(tr(r.reason === 'off' ? 'report.off' : r.reason === 'terms' ? 'report.terms' : 'report.failed'));
-        return;
-    }
-    closeModal();
-    showSuccess(tr('report.thanks'));
-}
-
-function copyInstallId(): void {
-    if (licenseInfo?.installId) void navigator.clipboard.writeText(licenseInfo.installId);
-}
-
-void refreshLicense();

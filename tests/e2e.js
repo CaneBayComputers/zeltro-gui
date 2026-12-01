@@ -85,79 +85,7 @@ async function run() {
   // peers. ZELTRO_BUS_DIR is the CLI's own override, and the app honours it.
   const TEST_BUS_DIR = require('path').join(require('os').tmpdir(), `zeltro-gui-test-bus-${process.pid}`);
 
-  // Stand-ins for the license server, Umami and Bugsink. The license server
-  // signs with a throwaway Ed25519 key, so the app's signature check runs for
-  // real; the others just record what arrives.
-  const cryptoT = require('crypto');
-  const licenseKeys = cryptoT.generateKeyPairSync('ed25519');
-  const LICENSE_PUB = Buffer.from(licenseKeys.publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64');
-  const VALID_KEY = `zeltro-gui-key-${'A'.repeat(28)}Te5t`;
-  const DISABLED_KEY = `zeltro-gui-key-${'D'.repeat(32)}`;
-  const received = { usage: [], errors: [], license: [], checkout: [], claims: [] };
-  const fakeOrders = {};
-  const fakeServer = require('http').createServer((req, res) => {
-    let body = '';
-    req.on('data', (d) => { body += d; });
-    req.on('end', () => {
-      if (req.url === '/api/v1/licenses/verify') {
-        const j = JSON.parse(body || '{}');
-        received.license.push(j);
-        const status = j.key === VALID_KEY ? 'valid' : j.key === DISABLED_KEY ? 'disabled' : 'invalid';
-        const now = new Date();
-        const payload = JSON.stringify({ status, licensee: status === 'valid' ? 'Acme Test Co' : '',
-          license_type: 'commercial-lifetime', install_id: j.install_id, key_last4: String(j.key).slice(-4),
-          issued_at: now.toISOString(), expires_at: new Date(now.getTime() + 30 * 864e5).toISOString() });
-        res.end(JSON.stringify({ payload, signature: cryptoT.sign(null, Buffer.from(payload), licenseKeys.privateKey).toString('base64') }));
-      } else if (req.url === '/api/v1/checkout') {
-        // The license server's checkout: records an order with a claim code and
-        // answers with the ValorPay page. An open order sent back with its claim
-        // (same business) is returned as is, without a new claim. "Down Co"
-        // fails like an outage, "Busy Co" hits the rate limit, and "Evil Co"
-        // answers with a page that is not ValorPay's, which the app must refuse.
-        const j = JSON.parse(body || '{}');
-        received.checkout.push(j);
-        res.setHeader('Content-Type', 'application/json');
-        const url = 'https://securelink-staging.valorpaytech.com/?hostedpage=abc';
-        const open = j.order && fakeOrders[j.order];
-        if (j.business === 'Down Co') { res.statusCode = 503; res.end('{"error":"payments unavailable"}'); }
-        else if (j.business === 'Busy Co') { res.statusCode = 429; res.end('{"reason":"busy","retry_after":60}'); }
-        else if (j.business === 'Evil Co') res.end(JSON.stringify({ order: 'ZL-EVIL', url: 'https://evil.example/pay', claim: 'c-evil' }));
-        else if (open && open.claim === j.claim && open.business === j.business && open.status === 'pending') {
-          res.end(JSON.stringify({ order: j.order, url }));
-        } else {
-          const order = `ZL-TEST-${Object.keys(fakeOrders).length + 1}`;
-          const claim = cryptoT.randomBytes(32).toString('base64url');
-          fakeOrders[order] = { claim, business: j.business, status: 'pending' };
-          res.end(JSON.stringify({ order, url, claim }));
-        }
-      } else if (req.url === '/api/v1/checkout/status') {
-        const j = JSON.parse(body || '{}');
-        received.claims.push(j);
-        res.setHeader('Content-Type', 'application/json');
-        const o = fakeOrders[j.order];
-        if (!o || o.claim !== j.claim) { res.statusCode = 404; res.end('{"status":"unknown"}'); }
-        else res.end(JSON.stringify(o.status === 'paid' ? { status: 'paid', key: VALID_KEY, business: o.business } : { status: o.status }));
-      } else if (req.url === '/api/send') {
-        received.usage.push({ ua: req.headers['user-agent'], body: JSON.parse(body || '{}') });
-        res.end('{}');
-      } else if (req.url.startsWith('/api/1/envelope')) {
-        received.errors.push({ auth: req.headers['x-sentry-auth'], body });
-        res.end('{}');
-      } else {
-        res.statusCode = 404;
-        res.end();
-      }
-    });
-  });
-  await new Promise((r) => fakeServer.listen(0, '127.0.0.1', r));
-  const FAKE = `127.0.0.1:${fakeServer.address().port}`;
-  // A stand-in wsl.exe, so the WSL host (Windows' "This PC") runs here too.
-  const FAKE_WSL = require('path').join(__dirname, 'fake-wsl.sh');
-  const { app, win } = await launchApp({ env: {
-    ZELTRO_BUS_DIR: TEST_BUS_DIR, ZELTRO_WSL_EXE: FAKE_WSL,
-    ZELTRO_LICENSE_URL: `http://${FAKE}/api/v1/licenses/verify`, ZELTRO_LICENSE_PUBLIC_KEY: LICENSE_PUB,
-    ZELTRO_USAGE_URL: `http://${FAKE}`, ZELTRO_USAGE_SITE: 'suite-site', ZELTRO_ERRORS_DSN: `http://suitekey@${FAKE}/1`
-  } });
+  const { app, win } = await launchApp({ env: { ZELTRO_BUS_DIR: TEST_BUS_DIR } });
   // Uncaught errors in the page — an animation frame that throws dies
   // silently otherwise, and the backdrop just stops.
   const pageErrors = [];
@@ -219,22 +147,6 @@ async function run() {
         /--idea\b/.test(helpText), helpText.slice(0, 200));
     }
 
-    // Production addresses are for packaged builds only, so development runs
-    // never land in the real stats or error list.
-    {
-      const { loadServices } = require('../dist/services.js');
-      const empty = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'zeltro-svc-'));
-      const dev = loadServices(empty, {}, false);
-      const shipped = loadServices(empty, {}, true);
-      check('a development run reports nowhere unless told to',
-        !dev.usageUrl && !dev.errorsDsn && !dev.licenseUrl, JSON.stringify(dev));
-      check('…while a packaged build reports to stats.zeltro.ai and errors.zeltro.ai, and checks keys at license.zeltro.ai',
-        /^https:\/\/stats\.zeltro\.ai/.test(shipped.usageUrl) && /@errors\.zeltro\.ai\//.test(shipped.errorsDsn)
-          && Boolean(shipped.usageSite) && shipped.licenseUrl === 'https://license.zeltro.ai/api/v1/licenses/verify',
-        JSON.stringify(shipped));
-      require('fs').rmSync(empty, { recursive: true, force: true });
-    }
-
     // --- Dashboard ------------------------------------------------------
     console.log('\ndashboard');
 
@@ -257,15 +169,9 @@ async function run() {
       { polling: 250, timeout: 45000 }
     );
 
-    // A copy with no license key shows the commercial reminder once per launch.
-    // It's one click to go on, which the rest of the suite needs anyway.
-    await win.waitForSelector('#license-nag-modal.show', { timeout: 20000 }).catch(() => {});
-    check('an unlicensed copy shows the commercial reminder at startup', await win.isVisible('#license-nag-modal.show'));
-    await screenshot(win, '00-license-reminder');
-    await win.click(t('license-nag-continue'));
-    await win.waitForTimeout(300);
-    check('…and one click continues', !(await win.isVisible('#license-nag-modal.show')));
-
+    // Nothing asks for a license, terms or a purchase at startup (Dec 2026).
+    check('no license, terms or purchase window at startup',
+      await win.locator('#license-nag-modal, #terms-modal, #buy-license-modal').count() === 0);
 
     // Real project cards replace the hardcoded placeholder. Asserting on any
     // .project-card would pass on that static placeholder and prove nothing, so
@@ -304,8 +210,8 @@ async function run() {
     // Help/Patreon/Donate moved out of the header into the footer, alongside a
     // link to the CLI the GUI is a front end for.
     // Help is gone, GitHub now points at the GUI repo, and Settings/Donate
-    // moved into the top nav. The footer carries GitHub plus the licence line.
-    for (const id of ['site-link', 'footer-terms', 'footer-commercial']) {
+    // moved into the top nav. The footer carries the site, the source and reports.
+    for (const id of ['site-link', 'footer-source', 'footer-report']) {
       check(`footer link "${id}" present`, await win.locator(`.app-footer ${t(id)}`).count() === 1);
     }
     check('the donate button is gone', await win.locator(t('donate')).count() === 0);
@@ -624,7 +530,7 @@ async function run() {
     // --with-token is the only non-interactive route: the browser flow needs a
     // terminal to print a code in and a browser on the machine running it.
     // One click since Nov 2026: gh's browser sign-in, its code shown in the
-    // app (works over SSH and WSL too); a pasted token is the fallback.
+    // app (works over SSH too); a pasted token is the fallback.
     check('sign-in is gh\'s browser sign-in, with a pasted token as the fallback',
       /gh auth login --web /.test(ghSrc) && /gh auth login --with-token/.test(ghSrc));
 
@@ -1853,7 +1759,7 @@ async function run() {
       const realSend = ipcRenderer.send;
       const saved = [];
       let finish;
-      ipcRenderer.send = (channel, ...args) => { if (channel !== 'telemetry-event') realSend.call(ipcRenderer, channel, ...args); };
+      ipcRenderer.send = (channel, ...args) => realSend.call(ipcRenderer, channel, ...args);
       ipcRenderer.invoke = async (channel, ...args) => {
         if (channel === 'ensure-sudo') return true;
         if (channel === 'project-idea-save') { saved.push(args); return { success: true }; }
@@ -1905,135 +1811,6 @@ async function run() {
 
     await win.click('#create-ai-modal .modal-close');
     await win.waitForTimeout(200);
-
-    // Buying starts in the app (Shawn, 2026-09-29/30). The buyer gives only a
-    // business name; the license server records the order, answers with a
-    // ValorPay payment page and a claim code, and the app opens the page. The
-    // app then collects and activates the key itself once the order is paid.
-    // No email in the app, and no price.
-    {
-      const run = (fill, keepOpen = false) => win.evaluate(async ({ f, keep }) => {
-        const opened = [];
-        const real = window.openUrl;
-        window.openUrl = (u) => opened.push(u);
-        try {
-          showBuyLicense();
-          await new Promise((r) => setTimeout(r, 200));
-          for (const [id, v] of Object.entries(f)) document.getElementById(id).value = v;
-          await continueToPayment();
-          await new Promise((r) => setTimeout(r, 200));
-          const modal = document.getElementById('buy-license-modal');
-          const vis = (id) => getComputedStyle(document.getElementById(id)).display !== 'none';
-          return { opened, form: vis('buy-form'), done: vis('buy-opened'), fallback: vis('buy-fallback'),
-            waiting: vis('buy-waiting'), note: vis('buy-note') ? document.getElementById('buy-note').textContent : '',
-            doneText: document.getElementById('buy-opened-text').textContent, text: modal.innerText,
-            fields: [...modal.querySelectorAll('input')].map((i) => i.id),
-            businessError: document.getElementById('buy-business-error').textContent,
-            buttons: [...document.querySelectorAll('button[data-i18n="license.panel.buy"]')].map((b) => b.getAttribute('onclick')) };
-        } finally { window.openUrl = real; if (!keep) closeAllModals(); }
-      }, { f: fill, keep: keepOpen });
-      const state = () => win.evaluate(() => require('electron').ipcRenderer.invoke('license-state'));
-
-      const before = received.checkout.length;
-      const empty = await run({ 'buy-business': '' });
-      check('Buy a license asks only for a business name, and needs one before anything is sent',
-        empty.form && empty.businessError && received.checkout.length === before && empty.fields.join() === 'buy-business',
-        JSON.stringify({ fields: empty.fields, err: empty.businessError }));
-      check('…every Buy button opens it', empty.buttons.length >= 6 && empty.buttons.every((o) => o === 'showBuyLicense()'), empty.buttons.join(' | '));
-
-      const good = await run({ 'buy-business': 'Acme Test Co' });
-      const sent = received.checkout[received.checkout.length - 1] || {};
-      check('…sends the business name, with this install, to the license server\'s checkout',
-        sent.business === 'Acme Test Co' && /^[0-9a-f-]{36}$/.test(sent.install_id || '') && Boolean(sent.app_version)
-          && !('email' in sent) && !('claim' in sent), JSON.stringify(sent));
-      check('…opens the payment page it answers with, and waits for the payment',
-        good.opened.length === 1 && /valorpaytech\.com/.test(good.opened[0]) && good.done && good.waiting,
-        JSON.stringify({ opened: good.opened, done: good.done, waiting: good.waiting }));
-      const firstOrder = (await state()).pending?.order;
-      const stored = require('fs').readFileSync(require('path').join(require('./helpers').testUserDataDir(), 'license.json'), 'utf8');
-      check('…remembers the order, with its claim code kept encrypted',
-        /^ZL-TEST-/.test(firstOrder || '') && !stored.includes(fakeOrders[firstOrder]?.claim || 'none'), stored.slice(0, 200));
-
-      const ordersBefore = Object.keys(fakeOrders).length;
-      await run({ 'buy-business': 'Acme Test Co' });
-      const again = received.checkout[received.checkout.length - 1] || {};
-      check('…and asking again sends that order back, so no second order is made',
-        again.order === firstOrder && again.claim === fakeOrders[firstOrder].claim && Object.keys(fakeOrders).length === ordersBefore,
-        JSON.stringify({ order: again.order, n: Object.keys(fakeOrders).length }));
-
-      await win.evaluate(() => refreshLicense());
-      await win.evaluate(() => window.showSettings('license'));
-      await win.waitForTimeout(400);
-      const pendingRow = await win.evaluate(() => ({
-        shown: getComputedStyle(document.getElementById('license-pending')).display !== 'none',
-        text: document.getElementById('license-pending-text').textContent }));
-      check('Settings → License shows the order waiting for payment, with a way to check',
-        pendingRow.shown && pendingRow.text.includes(firstOrder) && pendingRow.text.includes('Acme Test Co'), JSON.stringify(pendingRow));
-      await win.evaluate(() => closeAllModals());
-
-      // Paid while the buy window is open: the app collects the key itself.
-      await run({ 'buy-business': 'Acme Test Co' }, true);
-      const claimsBefore = received.claims.length;
-      fakeOrders[firstOrder].status = 'paid';
-      let activated = false;
-      try {
-        await win.waitForFunction(() => licenseInfo?.kind === 'licensed' && !document.getElementById('buy-license-modal').classList.contains('show'),
-          null, { polling: 250, timeout: 15000 });
-        activated = true;
-      } catch { /* reported below */ }
-      const after = await state();
-      const claimSent = received.claims[received.claims.length - 1] || {};
-      check('once the order is paid, the app activates the key itself and closes the buy window',
-        activated && after.kind === 'licensed' && after.licensee === 'Acme Test Co' && !after.pending,
-        JSON.stringify({ activated, kind: after.kind, pending: after.pending }));
-      check('…asking with only the order number and its claim code',
-        received.claims.length > claimsBefore && Object.keys(claimSent).sort().join() === 'claim,order', JSON.stringify(Object.keys(claimSent)));
-      await win.evaluate(() => require('electron').ipcRenderer.invoke('license-remove'));
-      await win.evaluate(() => refreshLicense());
-      received.license.length = 0;
-
-      // Paid while the buy window was closed: pressing Buy again collects the
-      // key instead of starting a second purchase.
-      await run({ 'buy-business': 'Beta Co' });
-      const beta = (await state()).pending?.order;
-      fakeOrders[beta].status = 'paid';
-      const ordersBeforeBeta = Object.keys(fakeOrders).length;
-      const checkoutsBeforeBeta = received.checkout.length;
-      await run({ 'buy-business': 'Beta Co' });
-      const afterBeta = await state();
-      check('an order paid in the meantime is collected when Buy is pressed again, not bought twice',
-        afterBeta.kind === 'licensed' && !afterBeta.pending && Object.keys(fakeOrders).length === ordersBeforeBeta
-          && received.checkout.length === checkoutsBeforeBeta, JSON.stringify({ kind: afterBeta.kind, pending: afterBeta.pending }));
-      await win.evaluate(() => require('electron').ipcRenderer.invoke('license-remove'));
-      await win.evaluate(() => refreshLicense());
-      received.license.length = 0;
-
-      // An order that expired, or that the server no longer knows, is dropped.
-      await run({ 'buy-business': 'Gamma Co' });
-      const gamma = (await state()).pending?.order;
-      fakeOrders[gamma].status = 'expired';
-      const expired = await win.evaluate(() => require('electron').ipcRenderer.invoke('license-claim'));
-      check('an expired order is dropped, so the next Buy starts a fresh one',
-        expired.status === 'expired' && !(await state()).pending, JSON.stringify(expired));
-      await run({ 'buy-business': 'Delta Co' });
-      const delta = (await state()).pending?.order;
-      fakeOrders[delta].claim = 'someone-else';
-      const wrong = await win.evaluate(() => require('electron').ipcRenderer.invoke('license-claim'));
-      check('…and so is one whose claim code the server doesn\'t accept', wrong.status === 'unknown' && !(await state()).pending, JSON.stringify(wrong));
-
-      const busy = await run({ 'buy-business': 'Busy Co' });
-      check('…too many requests says to try again shortly, and opens nothing', busy.form && busy.note && busy.opened.length === 0,
-        JSON.stringify({ note: busy.note, opened: busy.opened }));
-
-      const down = await run({ 'buy-business': 'Down Co' });
-      check('…falls back to the manual payment page when the server can\'t start one', down.fallback && down.opened.length === 0, JSON.stringify(down).slice(0, 160));
-
-      const evil = await run({ 'buy-business': 'Evil Co' });
-      check('…and never opens a payment page that is not ValorPay\'s', evil.opened.length === 0 && evil.fallback && !(await state()).pending,
-        JSON.stringify(evil.opened));
-
-      check('…with no price shown anywhere in it', ![empty, good, down].some((r) => /\$\s?\d|US\$|99[.,]99/.test(r.text)));
-    }
 
     // This computer's own CLI updates itself too, quietly, on by default in
     // every build (Shawn, Nov 2026); a checkout with commits or edits of its
@@ -2147,7 +1924,7 @@ async function run() {
       });
       const src = ['src/main.ts', 'src/renderer.ts', 'src/index.html']
         .map((f) => require('fs').readFileSync(require('path').join(require('./helpers').ROOT, f), 'utf8')).join('\n');
-      // The old hidden sandbox credit is gone for good; Zeltro's starter key
+      // The old hidden sandbox credit and the starter key are gone for good:
       // (Nov 2026) is only ever claimed when the person picks it.
       check('no hidden credit: the old sandbox is gone and nothing claims one behind the person\'s back',
         !/zeltro sandbox|'sandbox-|ZELTRO_HARDWARE_ID/i.test(src) && !r.asked.some((c) => /sandbox|starter/.test(c)), r.asked.join(','));
@@ -2247,7 +2024,12 @@ async function run() {
           const noFolders = ipc.invoke;
           ipc.invoke = async (ch, ...a) => {
             if (ch === 'get-platform-capabilities') {
-              return { ...(await realInvoke.call(ipc, ch, ...a)), localZeltro: true, wsl: true };
+              return { ...(await realInvoke.call(ipc, ch, ...a)), localZeltro: true };
+            }
+            // A second machine: an SSH host, as on any desk with a server.
+            if (ch === 'get-ssh-store') {
+              const store = await realInvoke.call(ipc, ch, ...a);
+              return { ...store, hosts: [...(store?.hosts || []), { id: 'suite-second-host', label: 'Second', host: '192.0.2.10' }] };
             }
             return noFolders.call(ipc, ch, ...a);
           };
@@ -2494,8 +2276,8 @@ async function run() {
         r.oldCli.disabled && /newer Zeltro CLI/.test(r.oldCli.help) && r.oldCli.github === 'none', JSON.stringify(r.oldCli));
     }
 
-    // Create with AI on a PC with nowhere to run Zeltro (Windows before WSL
-    // setup) offered "the Zeltro CLI on local is too old". It now says what's
+    // Create with AI on a computer with nowhere to run Zeltro offered "the
+    // Zeltro CLI on local is too old". It now says what's
     // missing, with the way to set it up; and a host whose CLI doesn't answer
     // is called unreachable, not old.
     {
@@ -2507,7 +2289,7 @@ async function run() {
         const out = {};
         try {
           dashboardHosts.splice(0, dashboardHosts.length);
-          platformCaps = { ...(savedCaps || {}), platform: 'win32', localZeltro: false, remoteOnly: true, wslSupported: true, wsl: false };
+          platformCaps = { ...(savedCaps || {}), localZeltro: false };
           createProfileId = ''; createHost = 'local';
           await checkCreateReady();
           const w = document.getElementById('create-no-agent');
@@ -2528,8 +2310,8 @@ async function run() {
         }
         return out;
       });
-      check('Create with AI with no host to run on offers to set Zeltro up, not "CLI too old"',
-        /data-testid="create-setup-wsl"/.test(r.none.html) && !/too old/i.test(r.none.html) && r.none.disabled, r.none.html.slice(0, 160));
+      check('Create with AI with no host to run on points at Settings → Hosts, not "CLI too old"',
+        /data-testid="create-open-hosts"/.test(r.none.html) && !/too old/i.test(r.none.html) && r.none.disabled, r.none.html.slice(0, 160));
       check('…and a host whose CLI doesn\'t answer is called unreachable, not old',
         /isn't answering/.test(r.down.message) && !/too old/i.test(r.down.message), r.down.message);
     }
@@ -2663,14 +2445,13 @@ async function run() {
     check('the framework catalogue is cached per host, not globally',
       /frameworkCatalogHost === hostId/.test(catalogSrc));
 
-    // Windows has no local Zeltro, so 'local' must not be offered there. Cannot
-    // be run here, so assert the decision.
+    // A computer without Zeltro of its own doesn't offer 'local'.
     const hostStepSrc = catalogSrc.slice(catalogSrc.indexOf('async function showProjectHostStep'),
                                          catalogSrc.indexOf('function chooseProjectHost'));
     check('local is offered only when this machine can run Zeltro',
       /if \(caps\.localZeltro\)/.test(hostStepSrc));
     check('a machine with no hosts at all points at the settings that fix it',
-      /no-hosts-settings/.test(hostStepSrc) && /remoteOnly/.test(hostStepSrc));
+      /no-hosts-settings/.test(hostStepSrc));
 
     // Put back exactly what this machine had, rather than leaving it empty.
     await win.evaluate(async (profiles) => {
@@ -3176,31 +2957,16 @@ async function run() {
     check('the unconfigured message names the command that fixes it',
       /zeltro configure/.test(testBlock));
 
-    // --- Windows is remote-only -------------------------------------------
-    //
-    // Cannot be verified by running it here, so assert the decision rather than
-    // the outcome. Zeltro is Docker plus bash scripts and the deliberate call is
-    // remote hosts rather than WSL, so on Windows there is no local install to
-    // make and the installer — which installs and configures a LOCAL CLI —
-    // would offer something that cannot succeed.
-    const winSrc = require('fs').readFileSync(
-      require('path').join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
-    const chooser = winSrc.slice(winSrc.indexOf('const zeltroStatus: string = checkZeltroStatus()'),
-                                 winSrc.indexOf('// Open DevTools in development'));
-    check('Windows skips the installer and loads the dashboard',
-      /win32/.test(chooser) && chooser.indexOf('win32') < chooser.indexOf('installer.html'),
-      'expected the win32 branch to come before any installer.html load');
-
     const platformCaps = await app.evaluate(async ({ ipcMain }) =>
       ipcMain._invokeHandlers.get('get-platform-capabilities')({}));
     check('the app reports whether it can run Zeltro locally',
-      typeof platformCaps.localZeltro === 'boolean' && typeof platformCaps.remoteOnly === 'boolean'
-      && platformCaps.remoteOnly === (platformCaps.platform === 'win32'),
+      typeof platformCaps.localZeltro === 'boolean' && !('remoteOnly' in platformCaps) && !('wsl' in platformCaps),
       JSON.stringify(platformCaps));
 
     // Remote configure must not hang on a sudo password prompt nobody can
     // answer — `sudo -n` fails immediately instead, so the user is told the
     // real reason rather than "timed out".
+    const winSrc = require('fs').readFileSync(require('path').join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
     const cfgHandler = winSrc.slice(winSrc.indexOf("ipcMain.handle('configure-ssh-host'"));
     check('remote configure fails fast rather than waiting on a sudo prompt',
       /sudo -n true/.test(cfgHandler.slice(0, 1400))
@@ -3380,7 +3146,7 @@ async function run() {
     // OpenCode and Hermes Agent likewise, and they take a model only when an
     // endpoint is set: against a provider they have defaults, a bare server has
     // none. Neither save below reaches ai-set, which would install the agent.
-    for (const agent of ['opencode', 'hermes']) {
+    for (const agent of ['opencode', 'hermes', 'cline']) {
       const usable = await win.evaluate((a) => {
         const o = document.querySelector(`#ai-agent option[value="${a}"]`);
         return !!o && !o.hidden && !o.disabled;
@@ -4404,9 +4170,8 @@ async function run() {
         }));
       await win.evaluate(() => window.closeAiSetup());
 
-      // The free start comes first, "use our key to try it out" (Nov 2026), and the GitHub step
-      // after the AI. The main-process answers are stood in for: no claim and
-      // no GitHub sign-in leave this machine.
+      // The GitHub step after the AI. The main-process answers are stood in
+      // for: no GitHub sign-in leaves this machine.
       const stub = (handlers) => app.evaluate(({ ipcMain, BrowserWindow }, list) => {
         global.__stubbed = global.__stubbed || {};
         for (const [name, body] of Object.entries(list)) {
@@ -4420,28 +4185,6 @@ async function run() {
         for (const [name, h] of Object.entries(global.__stubbed || {})) { ipcMain.removeHandler(name); ipcMain.handle(name, h); }
         global.__stubbed = {};
       });
-      await stub({ 'starter-status': 'return { available: true };', 'starter-claim': "return { ok: false, reason: 'used_up' };" });
-      await win.click(t('ai-profile-add'));
-      await win.waitForSelector(t('ai-gift'), { state: 'visible', timeout: 8000 });
-      check('with the free start there, the setup opens on it: use Zeltro\'s key, or no thanks',
-        await win.evaluate(() => /Zeltro's key/.test(document.querySelector('[data-testid="ai-setup-continue"]')?.textContent || '')
-          && !!document.querySelector('[data-testid="ai-gift-decline"]')
-          && getComputedStyle(document.getElementById('ai-setup-skip')).display === 'none'
-          && !/\$|dollar|gift|\bCLI\b/i.test(document.getElementById('ai-setup-step')?.textContent || '')));
-      await screenshot(win, '38-ai-gift');
-      await win.click(t('ai-gift-decline'));
-      await win.waitForSelector(t('ai-choice-claude'), { state: 'visible', timeout: 5000 });
-      check('"no thanks" goes on to choosing an AI, Claude selected, with a way back',
-        await win.evaluate(() => document.querySelector('[data-testid="ai-choice-claude"]')?.classList.contains('selected')
-          && getComputedStyle(document.getElementById('ai-setup-back')).display !== 'none'));
-      await win.click(t('ai-setup-back'));
-      await win.waitForSelector(t('ai-gift'), { state: 'visible', timeout: 5000 });
-      await win.click(t('ai-setup-continue'));
-      await win.waitForSelector(t('ai-choice-claude'), { state: 'visible', timeout: 8000 });
-      check('a gift that turns out to be gone says so and goes on to choosing an AI',
-        (await win.textContent(t('ai-setup-error'))).length > 0, await win.textContent(t('ai-setup-error')));
-      await win.evaluate(() => window.closeAiSetup());
-
       await stub({
         'github-setup-asked': 'return false;',
         'get-github-status': "return { installed: true, loggedIn: !!global.__ghDone, login: 'octo-test' };",
@@ -4552,372 +4295,31 @@ async function run() {
         /writeSecretFile/.test(mainSrcP) && /apiKeyFile/.test(mainSrcP.slice(mainSrcP.indexOf('async function profileLaunch'))));
     }
 
-    // --- Zeltro on this PC through WSL2 (Windows) -------------------------
-    //
-    // The decisions are pure and tested directly; the host itself is driven
-    // through fake-wsl.sh, which runs each command here the way wsl.exe runs it
-    // in a distro. What this cannot cover is Windows itself — features,
-    // elevation, the reboot — which is verified on a real machine.
-    console.log('\nwsl');
+    // --- Notes pinned on the preview (Dec 2026) ---------------------------------
+    // Picking parts of the preview leaves a numbered note on each; Send all
+    // sends them as one request. Driven on a real project by hand (two picks,
+    // remove one, send); here, the pieces that decide what's sent.
+    console.log('\npreview notes');
     {
-      const pathW = require('path');
-      const fsW = require('fs');
-      const osW = require('os');
-      const W = require(pathW.join(require('./helpers').ROOT, 'dist/wsl.js'));
-
-      const utf16 = Buffer.from('Ubuntu-24.04\r\nError code: Wsl/InstallDistro/HCS_E_HYPERV_NOT_INSTALLED\r\n', 'utf16le');
-      const decoded = W.decodeWslOutput(utf16);
-      check('wsl.exe\'s UTF-16 output is decoded, so its errors can be matched',
-        W.classifyInstallFailure(decoded) === 'wsl.error.hypervisor' && W.distroListed(decoded, 'ubuntu-24.04')
-        && !decoded.includes('\0'), JSON.stringify(decoded.slice(0, 40)));
-      check('a Linux program\'s UTF-8 output is left as it is', W.decodeWslOutput(Buffer.from('héllo')) === 'héllo');
-      // Two of the first three real Windows users stopped at the Ubuntu
-      // download or the admin prompt (Oct 2026).
-      check('a blocked or failed Ubuntu download is named as one, not as this PC',
-        W.classifyInstallFailure('Error code: Wsl/InstallDistro/WININET_E_NAME_NOT_RESOLVED') === 'wsl.error.download'
-        && W.classifyInstallFailure('Error: 0x80072efd') === 'wsl.error.download'
-        && W.classifyInstallFailure('Error: 0x80070422') === 'wsl.error.download'
-        && W.classifyInstallFailure('Error: 0x80370102 HCS_E_HYPERV_NOT_INSTALLED') === 'wsl.error.hypervisor'
-        && W.classifyInstallFailure('Error code: Wsl/InstallDistro/E_UNEXPECTED') === null);
-      // A real user's five setups (Oct 2026) all stopped here, on a WSL too old
-      // to find Ubuntu-24.04 in Microsoft's list.
-      check('setup output keeps only the latest drawing of a progress bar, and shows it under the running step',
-        await win.evaluate(() => {
-          const saved = [wslLogText, wslLastLine, wslPendingCr];
-          wslLogText = ''; wslPendingCr = false;
-          appendWslLog('Downloading\r\n[== 7%]\r'); appendWslLog('\r[==== 38%]'); appendWslLog('\n');
-          const ok = wslLogText === 'Downloading\n[==== 38%]\n' && wslLastLine === '[==== 38%]';
-          [wslLogText, wslLastLine, wslPendingCr] = saved;
-          return ok;
-        }));
-      {
-        // Updates (Shawn, Oct 2026): checked at launch and every few hours,
-        // downloaded straight away, put in with one restart, never restarted
-        // for the person; a brew upgrade waits for Zeltro to quit.
-        const rendU = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
-        const mainU = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
-        check('a new Zeltro is found every few hours, downloaded by itself, and installed with one restart',
-          /setInterval\(\(\) => \{ if \(autoUpdateCheckEnabled\(\)\) void checkUpdatesInBackground\(\); \}, UPDATE_RECHECK_MS\)/.test(rendU)
-          && /appRow\?\.appState === 'available' && autoUpdateCheckEnabled\(\)\) void downloadAppUpdate\(true\)/.test(rendU)
-          && /data-testid="update-banner-restart"/.test(rendU)
-          && /macBrewPending = brew;/.test(mainU) && !/spawn\(brew, \['upgrade'/.test(mainU));
-        // app.relaunch() on Linux starts the new copy with "no new privileges"
-        // (Electron restarts through a helper that has it), so sudo could never
-        // run in it again: creating a project failed after an update (Oct 2026).
-        const linuxInstall = mainU.slice(mainU.indexOf('async function installLinuxUpdate'), mainU.indexOf('// Start a fresh Zeltro once this one has quit'));
-        check('after a Linux update Zeltro restarts itself, not through app.relaunch, so sudo still works in it',
-          /restartLinuxApp\(\);/.test(linuxInstall) && !/app\.relaunch\(/.test(linuxInstall)
-          && /spawn\('\/bin\/sh', \['-c', script, process\.execPath, \.\.\.process\.argv\.slice\(1\)\], \{ detached: true/.test(mainU));
-        check('installing an update covers the window with a spinner until Zeltro restarts, and lifts it if the install fails',
-          /showLoadingOverlay\(tr\('flow\.updates\.installingTitle'\)[^]*?if \(result && result\.ok === false\) \{\s*hideLoadingOverlay\(\);/.test(rendU));
-        check('a Linux update installs with sudo when it needs no password, and asks through pkexec only when it does',
-          /spawn\('sudo', \['-n', \.\.\.pkg\.install\(linuxUpdateFile\)\]/.test(mainU)
-          && /password is required\|[^\n]*\.test\(result\.stderr\)\) \{\s*result = await collect\(spawn\('pkexec'/.test(mainU));
-      }
-      {
-        const mainA = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
-        check('the Linux account is made even when a group by its name already exists',
-          /useradd -m -s \/bin\/bash -G sudo \$\(getent group \$\{user\} >\/dev\/null && echo "-g \$\{user\}"\) \$\{user\}/.test(mainA));
-      }
-      check('a distro WSL can\'t find is named as one',
-        W.classifyInstallFailure('Error code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND') === 'wsl.error.distroNotFound');
-      {
-        const mainW = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
-        const htmlW = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/index.html'), 'utf8');
-        check('a failed Ubuntu install is tried again with --web-download, except when WSL can\'t start a VM',
-          /'--install', '--web-download', '-d', distro, '--no-launch'/.test(mainW)
-          && /lastFailure !== 'wsl\.error\.hypervisor' && lastFailure !== 'wsl\.error\.distroNotFound'\) \{\s*log\(/.test(mainW));
-        check('a distro WSL can\'t find makes setup update WSL and try again',
-          /=== 'wsl\.error\.distroNotFound'\) \{\s*log\([^\n]*updateForDistro[^\n]*\n\s*const updated = await updateWsl\(\);/.test(mainW));
-        check('setup says up front that Windows will ask for admin, and offers a first project when done',
-          /id="wsl-setup-intro"/.test(htmlW) && /id="wsl-first-project"[^>]*showCreateProject\(\)/.test(htmlW));
-        // The top blocker for real Windows users (Oct 2026): virtualization off
-        // in the firmware, which Windows can't change but can restart into.
-        const rendW = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
-        check('virtualization off offers a restart into the firmware settings, and setup checks again after it',
-          /shutdown\.exe \/r \/fw/.test(mainW) && /id="wsl-bios-help"/.test(htmlW)
-          && /wslFailReason === 'wsl\.check\.vtDisabled'/.test(rendW) && /if \(s\.afterFirmware\)/.test(rendW)
-          && /wslAfterFirmware: false/.test(mainW));
-        // Windows first run, Nov 2026: the per-machine installer does the
-        // admin-only part, so the app asks nothing and just carries on.
-        const pkgW = JSON.parse(fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'package.json'), 'utf8'));
-        const nshW = fsW.readFileSync(pathW.join(require('./helpers').ROOT, 'packaging/installer.nsh'), 'utf8');
-        const prepW = W.parseWindowsPrepare('﻿{"version":1,"at":1000,"virtualization":"off","features":"enabled","restart":true,"wslUpdate":"updated","error":""}');
-        check('the installer is per-machine and turns on WSL on a fresh install only, with the restart on its finish page',
-          pkgW.build.nsis.perMachine === true && /\$\{ifNot\} \$\{isUpdated\}[\s\S]*windows-prepare\.ps1[\s\S]*\$\{If\} \$0 == 3010\s*SetRebootFlag true/.test(nshW)
-          && /Sysnative\\WindowsPowerShell/.test(nshW)
-          && fsW.existsSync(pathW.join(require('./helpers').ROOT, 'packaging/windows-prepare.ps1')));
-        // The progress page shows it on one line and cut the first version off
-        // mid-word (seen on the HP laptop, Nov 2026).
-        const prepLinesW = [...nshW.matchAll(/LangString zeltroPrepareWsl \d+ "(.*)"/g)].map(m => m[1]);
-        check('the installer\'s WSL status line fits on its progress page, in all 7 installer languages',
-          prepLinesW.length === 7 && prepLinesW.every(l => l.length <= 85));
-        check('what the installer did is read back: its restart is pending until Windows boots after it',
-          prepW && prepW.virtualization === 'off' && W.prepareStatus(prepW, 999).restartPending
-          && !W.prepareStatus(prepW, 1001).restartPending && W.prepareStatus(prepW, 1001).prepared
-          && !W.prepareStatus(W.parseWindowsPrepare('{"at":1,"features":"enabled","wslUpdate":"failed"}'), 2).prepared
-          && W.parseWindowsPrepare('nonsense') === null && !W.prepareStatus(null, 1).prepared);
-        check('the app asks for admin once, for the features and the WSL update together',
-          /const alsoUpdate = !\(await runtimeCurrent\(\)\);/.test(mainW) && /\.\.\.\(alsoUpdate \? \['try \{'/.test(mainW)
-          && /prepPending && !saved/.test(mainW) && /'wsl\.setup\.rebootBodyAdmin'/.test(rendW));
-        // Shawn, Nov 2026: no lead line and no marketing bullets, just the steps.
-        check('the first screen is just the steps, and carries on by itself after the installer',
-          !/id="wsl-setup-lead"/.test(htmlW) && !/id="wsl-setup-payoff"/.test(htmlW) && /class="wsl-what"/.test(htmlW)
-          && !/list\.style\.display = wslPhase === 'idle'/.test(rendW)
-          && /s\.prepared && localStorage\.getItem\('zeltro-wsl-autostart'\) !== 'done'/.test(rendW));
-        check('the setup screen counts being shown, the choice made, and the BIOS help and its outcome',
-          /track\('wsl_setup_shown'/.test(rendW) && /track\('wsl_setup_choice'/.test(rendW)
-          && /track\('wsl_bios_shown'/.test(rendW) && /track\('wsl_bios_after'/.test(rendW)
-          && /wslSetupClosed\(\);/.test(rendW) && /reportUsage\('wsl_installer'/.test(mainW));
-        const signW = require(pathW.join(require('./helpers').ROOT, 'scripts/azure-sign.js'));
-        const fullW = { endpoint: 'e', account: 'a', profile: 'p', publisher: 'CN=x' };
-        const credsW = { AZURE_TENANT_ID: 't', AZURE_CLIENT_ID: 'c', AZURE_CLIENT_SECRET: 's' };
-        check('Windows builds are code signed only when the Azure account and credentials are all there',
-          pkgW.build.win.sign === 'scripts/azure-sign.js' && !pkgW.build.win.publisherName
-          && /AZURE_TENANT_ID/.test(signW.whyNotSigning({ endpoint: '' }, {}, 'win32'))
-          && signW.whyNotSigning(fullW, credsW, 'win32') === '' && signW.whyNotSigning(fullW, credsW, 'linux') !== '');
-      }
-      {
-        // The app preview shows whatever page a project serves, inside an app
-        // whose own window runs Node: the page must get none of that.
-        const R = require('./helpers').ROOT;
-        const mainP = fsW.readFileSync(pathW.join(R, 'src/main.ts'), 'utf8');
-        const rendP = fsW.readFileSync(pathW.join(R, 'src/renderer.ts'), 'utf8');
-        check('the app preview gets no Node, no preload and a sandbox, and opens new windows in the browser',
-          /webviewTag: true/.test(mainP) && /will-attach-webview/.test(mainP) && /delete prefs\.preload/.test(mainP)
-          && /prefs\.nodeIntegration = false/.test(mainP) && /prefs\.sandbox = true/.test(mainP)
-          && /setWindowOpenHandler[\s\S]{0,160}action: 'deny'/.test(mainP));
-        // Tabs since Nov 2026 (Shawn): Home's grid only opens projects; each
-        // project's tab is its app, with a dock beside it (right, bottom or
-        // its own window) holding the controls, the terminal and the message
-        // box. A folder project is all dock. A hidden terminal is never fitted.
-        check('a project\'s tab is its app with a dock beside it, and folder projects get only the dock',
-          /<div class="tab-body">\s*<div class="session-preview">/.test(rendP) && /<div class="dock-session"><\/div>/.test(rendP)
-          && /if \(isFolder\(project\)\) return null;/.test(rendP)
-          && /\.session-view\.no-preview \.tab-body > \.tab-dock \{ flex: 1 1 auto;/.test(fsW.readFileSync(pathW.join(R, 'src/styles.css'), 'utf8'))
-          && /if \(!session\.view\.classList\.contains\('active'\)\) return;/.test(rendP));
-        check('the dock\'s own window is the only one the page may open, and it gets the page\'s styles, theme and functions',
-          /frameName === 'zeltro-dock' && \(url === '' \|\| url === 'about:blank'\)/.test(mainP)
-          && /window\.open\('', 'zeltro-dock'/.test(rendP) && /querySelectorAll\('link\[rel="stylesheet"\], style'\)/.test(rendP)
-          && /new MutationObserver\(\(\) => mirrorTheme\(\)\)/.test(rendP) && /typeof v === 'function' && !\(k in w\)/.test(rendP)
-          && /session\.term\.open\(session\.pane\)/.test(rendP));
-        check('closing a project\'s AI session keeps its tab; closing the tab ends the session',
-          /function killTerminal[^]*?renderDockIdle\(tab\)/.test(rendP) && /function closeProjectTab[^]*?killTerminal\(session\.id\)/.test(rendP));
-        check('a preview of a dev server still starting (502/503/504) says so and retries',
-          /\[502, 503, 504\]\.includes\(e\.httpResponseCode\) && startingTries < 20/.test(rendP));
-        check('the agent can refresh the preview, and a finished turn refreshes it',
-          /case 'preview': \{[^]*?refreshSessionPreview\(src\.session, path\)/.test(rendP)
-          && /if \(event === 'turn-done' \|\| event === 'build-done'\) refreshSessionPreview\(src\.session\);/.test(rendP));
-        // The message box says the agent is working; the panel beside it with
-        // what the agent said it was doing was dropped (Shawn, Nov 2026), and
-        // `zeltro gui status` is still accepted, quietly.
-        check('the message box shows when the agent is working; no "what it is doing" panel; gui status still accepted',
-          /session\.view\.classList\.toggle\('agent-busy', working\)/.test(rendP)
-          && !/agent-summary/.test(rendP) && /case 'status': \{[^}]*return;/.test(rendP));
-        check('an agent can screenshot its app (off screen when another project is showing) and file a bug in Bugsink',
-          /case 'screenshot': \{[^]*?screenshotForAgent\(src\.session, path\)/.test(rendP)
-          && /classList\.add\('capturing'\)/.test(rendP) && /Promise\.race\(\[page\.capturePage\(\)/.test(rendP)
-          && /case 'report': \{[^]*?type: 'AgentReport'[^]*?redact: \[src\.project\]/.test(rendP));
-        check('the uploads folder is kept out of git through .git/info/exclude, never the project\'s .gitignore',
-          /EXCLUDE_UPLOADS_SCRIPT\(path\.dirname\(dir\)\)/.test(mainP) && /\.git\/info\/exclude/.test(mainP)
-          && /EXCLUDE_UPLOADS_SCRIPT\(`\$\{projectsDir\}\/\$\{projectName\}`\)/.test(mainP));
-        check('a session opened before the first capability check still gets ZELTRO_GUI_SESSION',
-          /if \(!hostGuiActions\.has\(hostId\)\) await aiCapsOf\(hostId\)/.test(mainP));
-        // "Chat about element": the picker runs in a world of its own inside
-        // the page, only in a preview this window owns, and freezes the page.
-        const P = require(pathW.join(R, 'dist/element-picker.js'));
-        const tr = (k, v) => ({ 'flow.pick.lead': `About ({page}):`, 'flow.pick.source': 'Source', 'flow.pick.element': 'Element', 'flow.pick.text': 'Text',
-          'flow.pick.inside': 'Inside', 'flow.pick.path': 'CSS path', 'flow.pick.screenshot': 'Screenshot' }[k] || k)
-          .replace('{page}', v?.page ?? '');
-        const note = P.describePick({ page: '/pricing', tag: '<button class="cta">', text: 'Buy now', inside: 'section#pricing',
-          path: '#pricing > div > button', source: 'resources/views/pricing.blade.php', rect: { x: 0, y: 0, width: 1, height: 1 }, viewport: { width: 1, height: 1 } }, tr, '.zeltro-uploads/pick-1.png');
-        const script = P.pickerScript({ hint: 'Click' });
-        check('a pick becomes a readable note with the source file, text, section, path and screenshot',
-          note === 'About (/pricing):\n- Source: resources/views/pricing.blade.php\n- Element: <button class="cta">\n- Text: “Buy now”\n- Inside: section#pricing'
-            + '\n- CSS path: #pricing > div > button\n- Screenshot: .zeltro-uploads/pick-1.png', note);
-        check('the picker runs isolated from the page, only in this window\'s preview, and freezes it',
-          /executeJavaScriptInIsolatedWorld\(PICKER_WORLD/.test(mainP) && /guest\.hostWebContents === event\.sender/.test(mainP)
-          && /'submit'\]/.test(script) && /stopImmediatePropagation/.test(script) && !/addEventListener\('mousemove'/.test(script));
-        // Electron runs no script in a page until it has finished loading, so
-        // on a page that never finished the picker never started and the click
-        // pressed the page's button (Shawn, Oct 2026).
-        check('a page still loading is stopped so the picker starts, and the spinner stops once the page is up',
-          /pageSettled\(guest, \(\) => over\)/.test(mainP) && /guest\.isLoadingMainFrame\(\)\) guest\.stop\(\);/.test(mainP)
-          && /page\.addEventListener\('dom-ready', loaded\);/.test(rendP)
-          && /querySelector\('webview'\)\?\.remove\(\);\s*\/\/[^\n]*\n\s*session\.view\.classList\.remove\('preview-loading'\);/.test(rendP));
-        // Electron cancels the reload of a page that answered a form POST
-        // without a word (Bugsink ZELTRO-GUI-9).
-        check('a refresh of a page that answered a POST loads the page the form came from, since Electron will not reload it',
-          /details\.method === 'POST'\) \{\s*previewPosted\.add/.test(mainP)
-          && /if \(previewPosted\.has\(guest\.id\)\) await guest\.loadURL\(previewLastGet\.get\(guest\.id\) \|\| guest\.getURL\(\)\)/.test(mainP)
-          && /function refreshSessionPreview[^]*?reloadPreviewPage\(page\);[^]*?\n}/.test(rendP)
-          && !/function (refreshSessionPreview|previewReload)\([^]*?page\.reload\(\);[^]*?\n}/.test(rendP.replace(/function reloadPreviewPage[^]*?\n}/, '')));
-      }
-      // A failed WSL setup reports why, as a code: the step alone left a real
-      // user's two failures unexplained (Oct 2026).
-      check('a WSL setup failure reports a usable reason code',
-        W.wslReason('Wsl/InstallDistro/0x80370102') === 'Wsl.InstallDistro.0x80370102'
-        && W.wslReason('wsl.error.hypervisor') === 'wsl.error.hypervisor' && W.wslReason('exit_1') === 'exit_1'
-        && W.wslReason('') === 'unknown' && W.wslReason('C:\\Users\\me secret') === 'CUsersmesecret'
-        && W.wslReason('x'.repeat(60)).length === 40);
-      {
-        const mainSrc = require('fs').readFileSync(pathW.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
-        const fails = mainSrc.match(/return fail\('[a-z]+', [^\n]*\);/g) || [];
-        check('…every way setup can fail gives one', fails.length >= 12 && fails.every((f) => /\), [^)]*\);$|, '[a-z_]+'\);$|`\);$|\)\);$/.test(f) && f.split(',').length >= 3),
-          fails.filter((f) => f.split(',').length < 3).join(' | '));
-        const TELW = require(pathW.join(require('./helpers').ROOT, 'dist/telemetry.js'));
-        check('…and the usage report keeps it, and nothing else new',
-          JSON.stringify(TELW.usageData({ step: 'distro', result: 'failed', reason: 'Wsl.InstallDistro.0x80370102', detail: 'C:/Users/me' }))
-            === '{"step":"distro","result":"failed","reason":"Wsl.InstallDistro.0x80370102"}');
-      }
-      {
-        const dec = new W.WslStreamDecoder();
-        const whole = Buffer.from('Installing: Ubuntu 24.04 LTS', 'utf16le');
-        const text = dec.write(whole.subarray(0, 7)) + dec.write(whole.subarray(7));
-        check('a UTF-16 character split across chunks is not cut in half', text === 'Installing: Ubuntu 24.04 LTS', JSON.stringify(text));
-      }
-      check('installer colour codes and progress returns are cleaned for the log',
-        W.stripAnsi('\x1b[0;32m✓ Docker\x1b[0m\r 50%\r100%\n') === '✓ Docker\n 50%\n100%\n');
-
-      const b = (n) => W.assessBuild(n);
-      check('Windows builds are judged as the CLI\'s installer judges them',
-        b(18000).reason === 'wsl.check.tooOldForWsl2' && b(18363).reason === 'wsl.check.tooOldForInstall'
-        && b(19045).ok && b(19045).edition === 'Windows 10' && b(22631).edition === 'Windows 11'
-        && W.windowsBuild('10.0.22631') === 22631);
-      const v = W.assessVirtualization;
-      check('a running hypervisor passes even though the CPU flags then read false',
-        v({ hypervisor: true, vtFirmware: false, slat: false }).ok);
-      check('firmware virtualization off is refused; missing SLAT only warns',
-        v({ hypervisor: false, vtFirmware: false, slat: true }).reason === 'wsl.check.vtDisabled'
-        && v({ hypervisor: false, vtFirmware: true, slat: false }).warning === 'wsl.check.noSlat');
-      check('a Windows user name becomes a safe Linux one',
-        W.linuxUserName('John Smith') === 'johnsmith' && W.linuxUserName('1st') === 'u1st'
-        && W.linuxUserName('') === 'zeltro' && W.linuxUserName("o'brien; rm") === 'obrienrm');
-      check('declining UAC is recognised', W.uacDeclined('This command cannot be run due to the error: The operation was canceled by the user.'));
-      {
-        const script = `echo "it's" '$HOME' \\ done`;
-        const args = W.wslArgs('Ubuntu-24.04', 'shawn', script);
-        const last = args[args.length - 1];
-        const b64 = (last.match(/printf %s (\S+) \|/) || [])[1] || '';
-        check('commands reach bash through --exec, with nothing in them any layer can re-quote',
-          args.includes('--exec') && args.indexOf('--exec') < args.indexOf('bash')
-          && !/["'\\]/.test(last) && Buffer.from(b64, 'base64').toString('utf8') === script, last);
-      }
-      {
-        const tmp = fsW.mkdtempSync(pathW.join(osW.tmpdir(), 'zeltro-wsl-'));
-        const files = W.wslFiles(tmp);
-        W.writeSetupState(files, { stage: 'reboot', distro: 'Ubuntu-24.04', user: 'u', bootedAt: 1_000_000 });
-        const st = W.readSetupState(files);
-        check('setup remembers it is waiting on a restart, and knows when one happened',
-          st && !W.rebootedSince(st, 1_030_000) && W.rebootedSince(st, 1_000_000 + 10 * 60_000));
-        fsW.rmSync(tmp, { recursive: true, force: true });
-      }
-
-      // The host itself, through the stand-in.
-      const hostFile = pathW.join(require('./helpers').testUserDataDir(), 'wsl-host.json');
-      fsW.writeFileSync(hostFile, JSON.stringify({ distro: 'TestDistro', user: osW.userInfo().username }));
-      const ipcW = (ch, ...a) => win.evaluate(([c, args]) => require('electron').ipcRenderer.invoke(c, ...args), [ch, a]);
-      try {
-        const caps = await ipcW('get-platform-capabilities');
-        check('a set-up WSL distro is reported as a host', caps.wsl === true && caps.wslSupported === true);
-
-        const status = await ipcW('execute-zeltro-on', 'wsl', 'status', ['--all', '--json-output']);
-        let parsed = null;
-        try { parsed = JSON.parse(status.stdout); } catch { /* checked below */ }
-        check('zeltro runs in the distro through wsl.exe', status.code === 0 && parsed !== null,
-          `exit ${status.code}: ${(status.stderr || status.stdout || '').slice(0, 160)}`);
-        const names = await ipcW('bus-host-names', ['wsl']);
-        check('the agent bus can name the WSL host', names.wsl === osW.hostname().split('.')[0], JSON.stringify(names));
-        const cliStatus = await ipcW('cli-host-status', 'wsl');
-        check('a host\'s Zeltro CLI version is read over whatever reaches it',
-          cliStatus.kind === 'git' && /^[0-9a-f]{7,}$/.test(cliStatus.local) && typeof cliStatus.behind === 'number', JSON.stringify(cliStatus));
-        const aiCaps = await ipcW('get-ai-caps', 'wsl');
-        check('AI profiles can be probed on the WSL host', typeof aiCaps.overrides === 'boolean' && aiCaps.overrides === true);
-
-        // A terminal: node-pty running wsl.exe. The argument is every quoting
-        // hazard at once, and must arrive exactly as sent.
-        const tricky = `it's "quoted" $HOME \\ ; done`;
-        const pty = await app.evaluate(async ({ ipcMain }, arg) => {
-          const handler = ipcMain._invokeHandlers.get('pty-start-on');
-          let out = '';
-          let exited = null;
-          const sender = { isDestroyed: () => false, send: (ch, p) => {
-            if (ch === 'pty-data') out += p.data;
-            if (ch === 'pty-exit') exited = p.exitCode;
-          } };
-          const started = await handler({ sender }, 'wsl', 'suite-wsl-pty', '/tmp', 'printf', ['%s\\n', arg], '', 80, 24);
-          for (let i = 0; i < 50 && exited === null; i++) await new Promise((r) => setTimeout(r, 100));
-          return { started, out, exited };
-        }, tricky);
-        check('a terminal opens in the distro, and arguments arrive exactly as sent',
-          pty.started.ok && pty.exited === 0 && pty.out.includes(tricky), JSON.stringify(pty).slice(0, 200));
-
-        await win.evaluate(() => window.refreshDashboardHosts());
-        check('the dashboard lists "This PC (WSL)" as a host',
-          (await win.evaluate(() => window.__dashboardHosts())).some((h) => h.id === 'wsl' && h.label === 'This PC (WSL)'));
-
-        await win.evaluate(() => window.showSettings('hosts'));
-        await win.waitForSelector(t('wsl-card'), { state: 'visible', timeout: 8000 });
-        check('Settings shows the WSL host as ready', await win.isVisible(t('wsl-ready')));
-        await screenshot(win, '30-wsl-ready');
-        await win.evaluate(() => window.closeAllModals());
-      } finally {
-        fsW.rmSync(hostFile, { force: true });
-        await win.evaluate(() => window.refreshDashboardHosts());
-      }
-
-      // Not set up: the card offers setup, and setup refuses a machine that is
-      // not Windows at its first step — here, that is every machine.
-      await win.evaluate(() => window.showSettings('hosts'));
-      await win.waitForSelector(t('wsl-setup-open'), { state: 'visible', timeout: 8000 });
-      await win.click(t('wsl-setup-open'));
-      await win.waitForSelector('#wsl-setup-modal.show', { timeout: 8000 });
-      check('the setup window lists every step before it starts',
-        await win.locator('#wsl-setup-steps .wsl-step').count() === 7);
-      await win.click(t('wsl-setup-start'));
-      await win.waitForSelector(`${t('wsl-step-check')}[data-status="failed"]`, { timeout: 15000 });
-      const msg = await win.textContent(t('wsl-setup-message'));
-      check('a Windows build too old for WSL2 is refused before anything changes',
-        /1903/.test(msg || '') && await win.getAttribute(t('wsl-step-features'), 'data-status') === 'pending', msg || '');
-      await screenshot(win, '31-wsl-setup-refused');
-      check('the setup window asks nothing first, and offers a remote host instead',
-        await win.locator('#wsl-setup-modal input').count() === 0
-        && await win.locator('#wsl-setup-modal .stage-intro').count() === 0
-        && await win.locator(t('wsl-remote-instead')).count() === 1);
-      await win.evaluate(() => window.closeAllModals());
-
-      // With nowhere to run a project (no WSL, no remote host), setup opens by
-      // itself at launch: every first run on Windows. Here "local" is a host,
-      // so the list is emptied for the check and restored after.
-      await win.evaluate(async () => { dashboardHosts = []; wslPhase = 'idle'; wslSteps = {}; wslMessage = ''; await maybeResumeWslSetup(); });
-      await win.waitForTimeout(500);
-      check('setup opens by itself when there is nowhere to run a project',
-        await win.isVisible('#wsl-setup-modal.show'));
-      await win.evaluate(async () => { closeAllModals(); await refreshDashboardHosts(); });
-      await win.evaluate(async () => { await maybeResumeWslSetup(); });
-      await win.waitForTimeout(300);
-      check('and stays closed once there is somewhere to run one',
-        !(await win.isVisible('#wsl-setup-modal.show')));
-
-      // Git identity moved out of setup, into Settings → GitHub, per host. Read
-      // for real; never written, since this is the machine's own git config.
-      {
-        const own = (k) => { try { return require('child_process').execSync(`git config --global ${k}`).toString().trim(); } catch { return ''; } };
-        const id = await ipcW('get-git-identity', 'local');
-        check('Settings reads a host\'s git identity', id.ok && id.name === own('user.name') && id.email === own('user.email'),
-          JSON.stringify(id));
-        const empty = await ipcW('set-git-identity', 'local', ' ', '');
-        check('an empty git identity is refused rather than written', empty.ok === false && !!empty.detail);
-        await win.evaluate(() => window.showSettings('github'));
-        await win.waitForSelector(t('git-identity-name'), { state: 'visible', timeout: 8000 });
-        await win.waitForTimeout(800);
-        check('the GitHub tab shows the host\'s git identity',
-          (await win.inputValue(t('git-identity-name'))) === own('user.name'));
-        await screenshot(win, '32-git-identity');
-        await win.evaluate(() => window.closeAllModals());
-      }
-      check('WSL is dropped from the hosts once forgotten',
-        !(await win.evaluate(() => window.__dashboardHosts())).some((h) => h.id === 'wsl'));
+      const P = require(require('path').join(require('./helpers').ROOT, 'dist/element-picker.js'));
+      check('several numbered outlines can stay in the page, each removable on its own',
+        /__zeltroMarks/.test(P.pickerScript({ hint: 'x', n: 3 })) && /"n":3/.test(P.pickerScript({ hint: 'x', n: 3 }))
+        && /__zeltroMarks/.test(P.clearMarkScript) && /\[7\]/.test(P.removeMarkScript(7)) && /rect\(\)/.test(P.marksScript));
+      const pick = (text, path) => ({ page: '/', tag: '<button class="x">', text, inside: 'form', path, source: '', rect: { x: 0, y: 0, width: 1, height: 1 }, viewport: { width: 9, height: 9 } });
+      const prompt = await win.evaluate((picks) => window.__pickNotesPrompt([
+        { n: 1, pick: picks[0], screenshot: '.zeltro-uploads/a.png', text: 'Make it green' },
+        { n: 3, pick: picks[1], screenshot: '', text: '  Bigger  ' }]), [pick('Save', 'form > button'), pick('Title', 'h1')]);
+      check('Send all is one request: each instruction, numbered, then where it is',
+        /these 2 changes/.test(prompt) && /^1\. Make it green\n   About this part of the page/m.test(prompt)
+        && /CSS path: form > button/.test(prompt) && /^2\. Bigger\n/m.test(prompt) && /Screenshot: \.zeltro-uploads\/a\.png/.test(prompt), prompt);
+      const one = await win.evaluate((p) => window.__pickNotesPrompt([{ n: 1, pick: p, screenshot: '', text: 'Hide it' }]), pick('Save', 'button'));
+      check('…and one note reads as one change', /^Please make this change/.test(one) && !/these 1/.test(one), one.split('\n')[0]);
+      const rendN = require('fs').readFileSync(require('path').join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
+      check('only notes with something written are sent, and sending clears them and their outlines',
+        /filter\(\(x\) => x\.text\.trim\(\)\)/.test(rendN) && /clearPickNotes\(key\);\n\}/.test(rendN)
+        && /'preview-pick-clear'/.test(rendN.slice(rendN.indexOf('function clearPickNotes'))));
+      check('a normal message no longer clears the outlines the notes point at',
+        !/preview-pick-clear/.test(rendN.slice(rendN.indexOf('function sendCompose'), rendN.indexOf('interface AgentTerminalOptions'))));
     }
 
     // --- Sign in with OpenRouter (OAuth PKCE) ----------------------------------
@@ -4961,16 +4363,15 @@ async function run() {
       const fsA = require('fs'); const pathA = require('path'); const R = require('./helpers').ROOT;
       const rendA = fsA.readFileSync(pathA.join(R, 'src/renderer.ts'), 'utf8');
       const mainA = fsA.readFileSync(pathA.join(R, 'src/main.ts'), 'utf8');
-      const after = rendA.slice(rendA.indexOf('function afterTermsAccepted'), rendA.indexOf('function afterTermsAccepted') + 600);
-      check('first run: language, terms, license, then the AI, then GitHub, then WSL',
-        !/maybeSetUpAi/.test(after) && /closeLicenseNag[\s\S]{0,200}afterLicenseStep\(\)/.test(rendA)
-        && /async function afterLicenseStep[\s\S]{0,300}afterAiStep\(\)/.test(rendA)
-        && /async function afterAiStep[\s\S]{0,200}maybeOfferGithub\(\)[\s\S]{0,80}maybeResumeWslSetup/.test(rendA)
-        && /async function finishAiSetup[\s\S]{0,500}maybeOfferGithub\(\)[\s\S]{0,200}if \(firstRun\) void maybeResumeWslSetup\(\)/.test(rendA)
-        && /async function finishGithubSetup[\s\S]{0,600}maybeResumeWslSetup\(\)/.test(rendA));
-      check('GitHub waits for a host: offered after the Windows setup when there was none',
-        /if \(!host\) return false;/.test(rendA) && /wslPhase = 'done';[\s\S]{0,250}afterSetupSteps\(\)/.test(rendA));
-      check('a first run ends on Add Project, after GitHub and the PC\'s setup, when there are no projects yet',
+      check('first run: language, then the AI, then GitHub, then Add Project; no terms or license step',
+        /await setUiLanguage[\s\S]{0,200}afterLanguage\(\);/.test(rendA)
+        && /function afterLanguage\(\)[\s\S]{0,300}afterLanguageStep\(\)/.test(rendA)
+        && /async function afterLanguageStep[\s\S]{0,300}afterAiStep\(\)/.test(rendA)
+        && /async function afterAiStep[\s\S]{0,200}maybeOfferGithub\(\)[\s\S]{0,80}finishSetupSteps/.test(rendA)
+        && /async function finishAiSetup[\s\S]{0,500}maybeOfferGithub\(\)[\s\S]{0,200}if \(firstRun\) void finishSetupSteps\(\)/.test(rendA)
+        && /async function finishGithubSetup[\s\S]{0,600}finishSetupSteps\(\)/.test(rendA)
+        && !/maybeAskTerms|maybeShowLicenseNag|afterLicenseStep/.test(rendA));
+      check('a first run ends on Add Project, after GitHub, when there are no projects yet',
         /async function afterSetupSteps[\s\S]{0,600}maybeOfferGithub\(\)[\s\S]{0,300}if \(!dashboardHosts\.length \|\| projects\.length\) return;[\s\S]{0,120}createNewProject\(\)/.test(rendA)
         && /if \(firstLaunch\) \{ setSetupCurtain\(true\); firstRunActive = true; \}/.test(rendA));
       check('connecting GitHub is gh\'s browser sign-in on the host: code copied, GitHub opened here, git set up after',
@@ -4980,25 +4381,18 @@ async function run() {
         /'openrouter-claude': \{[^}]*base: 'https:\/\/openrouter\.ai\/api' \}/.test(rendA)
         && /openrouter: +\{[^}]*base: 'https:\/\/openrouter\.ai\/api\/v1' \}/.test(rendA)
         && /claude: \['anthropic', 'openrouter-claude', 'ollama-claude', 'custom'\]/.test(rendA));
-      const status = mainA.slice(mainA.indexOf("ipcMain.handle('starter-status'"), mainA.indexOf("ipcMain.handle('starter-claim'"));
-      check('the free start is offered without asking the server, and only claimed on the click',
-        status.length > 0 && !/postJson|fetch|https?:/.test(status) && /readUiSettings\(\)\.starterDone !== true/.test(status)
-        && /chooseAiStarter[\s\S]{0,500}'starter-claim'/.test(rendA));
       check('a first run always shows the AI screens; only an update carries a signed-in AI over silently',
         /const firstLaunch = !i18nState\.chosen;/.test(rendA)
         && /const caps = !firstLaunch \? await aiCapsFor[\s\S]{0,200}agent \? await ipcRenderer\.invoke\('agent-status'/.test(rendA)
         && /signedInAs[\s\S]{0,200}aiSetup\.how\.signedInAs/.test(rendA));
-      check('changed terms are shown again, saying they changed and what changed',
-        /const TERMS_VERSION = '2026-11-07'/.test(mainA) && /previous: before && before !== TERMS_VERSION/.test(mainA)
-        && /tr\(updated \? 'terms\.updatedTitle' : 'terms\.title'\)/.test(rendA));
       check('a new FIRST_RUN_VERSION walks every install through the first run once, keeping its data',
         /const FIRST_RUN_VERSION = '[\d-]+';/.test(mainA)
-        && /writeUiSettings\(\{ firstRunVersion: FIRST_RUN_VERSION, languageChosen: false, termsAccepted: '',\s*aiSetupAsked: false, githubSetupAsked: false \}\)/.test(mainA)
+        && /writeUiSettings\(\{ firstRunVersion: FIRST_RUN_VERSION, languageChosen: false,\s*aiSetupAsked: false, githubSetupAsked: false \}\)/.test(mainA)
         && /forceFirstRunOnce\(\); applyStoredLanguage\(\); createWindow\(\);/.test(mainA)
         && /if \(aiProfiles\.length && !forced\)/.test(rendA));
       check('the first run has one backdrop under all its windows, down when it ends; slow host checks never hold up a screen',
         /if \(firstLaunch\) \{ setSetupCurtain\(true\);/.test(rendA)
-        && /try \{ await resumeWslSetup\(\); \} finally \{ setSetupCurtain\(false\); \}/.test(rendA)
+        && /async function finishSetupSteps[\s\S]{0,80}setSetupCurtain\(false\)/.test(rendA)
         && /const caps = !firstLaunch \? await aiCapsFor/.test(rendA)
         && /aiSetupGo\('how'\);\s*const host = dashboardHosts\[0\]\?\.id;/.test(rendA)
         && /if \(firstRun\) prefetchGithubStatus\(\);/.test(rendA));
@@ -5012,24 +4406,18 @@ async function run() {
           && G.parseGhAuthJson('{"hosts":{"github.com":[{"login":"a","active":true,"state":"success","scopes":"repo, gist"}]}}').login === 'a'
           && /account = parseGhAuthText\(/.test(mainA));
       }
-      check('Report a problem goes to Bugsink as a UserReport, scrubbed, the reply email kept, from the footer and the Help menu',
-        /ipcMain\.handle\('user-report'/.test(mainA) && /type: 'UserReport'/.test(mainA) && /contact: email \|\| undefined/.test(mainA)
-        && /L\('reportProblem'\)/.test(mainA) && /showReportProblem\(\)/.test(fsA.readFileSync(pathA.join(R, 'src/index.html'), 'utf8')));
+      check('Report a problem opens GitHub issues, from the footer and the Help menu',
+        /L\('reportProblem'\), click: \(\) => \{ shell\.openExternal\(ISSUES_URL\)/.test(mainA)
+        && /showReportProblem\(\)/.test(fsA.readFileSync(pathA.join(R, 'src/index.html'), 'utf8')));
       {
         const instHtml = fsA.readFileSync(pathA.join(R, 'src/installer.html'), 'utf8');
         const instTs = fsA.readFileSync(pathA.join(R, 'src/installer.ts'), 'utf8');
-        check('no way back or out while setup runs: the installer\'s Back, and the Windows setup\'s Close and ×',
-          /id="back-btn"[^>]*style="display: none;"/.test(instHtml) && /getElementById\('back-btn'\)[^;]*;\s*if \(backBtn\) backBtn\.style\.display = 'none';/.test(instTs)
-          && /el\.style\.display = wslPhase === 'running' \? 'none' : ''/.test(rendA)
-          && /m\.id === 'wsl-setup-modal' && wslPhase === 'running'/.test(rendA));
+        check('no way back while the installer runs',
+          /id="back-btn"[^>]*style="display: none;"/.test(instHtml) && /getElementById\('back-btn'\)[^;]*;\s*if \(backBtn\) backBtn\.style\.display = 'none';/.test(instTs));
       }
-      check('when Zeltro\'s key runs out: one styled window per computer, then the AI setup, and the new AI replaces the key',
-        /ipcMain\.handle\('starter-balance'/.test(mainA) && /starter credit is used up\|starter token is not valid/.test(rendA)
-        && /if \(await ipcRenderer\.invoke\('starter-out-notified'\)/.test(rendA) && /showModal\('starter-out-modal'\)/.test(rendA)
-        && /await openAiSetup\(false, true\)/.test(rendA) && /if \(s\.replaceStarter\) void replaceStarterProfiles\(result\.id\)/.test(rendA));
-      check('setup work can\'t be closed mid-way (Create with AI building, an app installing), and Buy a license opens on top of it, and of the overlay',
+      check('setup work can\'t be closed mid-way (Create with AI building, an app installing), and windows open above the overlay',
         /setModalBusy\('create-ai-modal', stage === 'building'\)/.test(rendA) && /setModalBusy\('install-app-modal', true\)/.test(rendA)
-        && /if \(m\.id === 'terms-modal' \|\| modalLocked\(m\)\) return;/.test(rendA)
+        && /if \(modalLocked\(m\)\) return;/.test(rendA)
         && /overlay\.style\.display !== 'none' && modalZ < 2001\) modalZ = 2001/.test(rendA));
       check('Home always has its Add Project button, projects or not', /grid\.innerHTML = homeAddProject\(\) \+ hostBanner/.test(rendA));
       check('after the agent\'s turn, Zeltro checks the preview (failed files, error/login/blank page) and tells the agent, never the same findings twice',
@@ -5044,156 +4432,6 @@ async function run() {
       check('a question in any agent\'s terminal raises "answer in the terminal", unless switched off in Settings',
         /notifyPref\('ask'\) && \(!!session\.askEvent \|\| terminalAsking\(session\)\)/.test(rendA)
         && /if \(seen === 0 && LINE_QUESTION\.test\(line\)\) return true;/.test(rendA));
-      check('a used-up or spent free start is never offered again',
-        /reason === 'used_up' \|\| reason === 'pool_exhausted'[^\n]*starterDone: true/.test(mainA));
-    }
-
-    // --- License key, terms, usage counts and error reports -------------------
-    console.log('\nlicense and telemetry');
-    {
-      const pathT = require('path');
-      const LIC = require(pathT.join(require('./helpers').ROOT, 'dist/license.js'));
-      const TEL = require(pathT.join(require('./helpers').ROOT, 'dist/telemetry.js'));
-      check('only zeltro-gui-key- plus 32 letters and digits is a key',
-        LIC.looksLikeKey(VALID_KEY) && !LIC.looksLikeKey('zeltro-gui-key-short') && !LIC.looksLikeKey('sk-' + 'x'.repeat(40))
-        && LIC.looksLikeKey(`  ${VALID_KEY}\n`));
-      {
-        const payload = JSON.stringify({ status: 'valid', licensee: 'X', license_type: 'commercial-lifetime', install_id: 'i1',
-          key_last4: 'Te5t', issued_at: new Date().toISOString(), expires_at: new Date(Date.now() + 864e5).toISOString() });
-        const signature = cryptoT.sign(null, Buffer.from(payload), licenseKeys.privateKey).toString('base64');
-        check('a signed answer is accepted, for this install only',
-          !!LIC.verifyAnswer({ payload, signature }, LICENSE_PUB, 'i1') && !LIC.verifyAnswer({ payload, signature }, LICENSE_PUB, 'i2'));
-        check('an answer changed after signing is rejected',
-          !LIC.verifyAnswer({ payload: payload.replace('"X"', '"Y"'), signature }, LICENSE_PUB, 'i1'));
-        const expired = JSON.parse(payload); expired.expires_at = new Date(Date.now() - 1000).toISOString();
-        check('a valid answer past its expiry needs checking again',
-          LIC.licenseState(VALID_KEY, expired, Date.now()).kind === 'unverified'
-          && LIC.licenseState(VALID_KEY, JSON.parse(payload), Date.now()).kind === 'licensed'
-          && LIC.licenseState('', null, Date.now()).kind === 'none');
-      }
-      const dirty = 'ENOENT: open /home/shawn/zeltro-projects/acme-corp/.env for shawn@build-server.lan at 192.168.1.40 '
-        + `key ${VALID_KEY} token ghp_${'a'.repeat(36)} mail jane@acme.com C:\\Users\\Jane\\x getaddrinfo ENOTFOUND build-server.lan`;
-      const clean = TEL.scrub(dirty, { home: '/home/shawn', user: 'shawn' });
-      check('error text is scrubbed of paths, users, hosts, IPs, emails and keys',
-        !/shawn|acme-corp|build-server|192\.168|jane@|Jane|ghp_a|AAAA/.test(clean), clean);
-      check('WSL error codes survive scrubbing: they are the useful part',
-        TEL.scrub('Error code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND') === 'Error code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND'
-        && TEL.scrub('Wsl/Service/CreateInstance/CreateVm/HCS/HCS_E_HYPERV_NOT_INSTALLED').endsWith('HCS_E_HYPERV_NOT_INSTALLED'));
-      {
-        // Shown errors and failed setups go too (Shawn, Oct 2026: be liberal),
-        // with the output the person saw, minus what only that report knows.
-        const env = TEL.errorEnvelope({ type: 'WslSetupFailed', message: 'distro: x', process: 'main', handled: true,
-          details: 'Installing as Jane Doe for my-secret-app\nError code: Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND' },
-          { installId: 'i', release: '1', platform: 'win32', arch: 'x64', osVersion: '10', language: 'en' },
-          { redact: ['Jane Doe', 'my-secret-app'] });
-        const ev = JSON.parse(env.split('\n')[2]);
-        check('a handled report is marked handled and carries its scrubbed output',
-          ev.exception.values[0].mechanism.handled === true && ev.tags.handled === 'true'
-          && /WSL_E_DISTRO_NOT_FOUND/.test(ev.extra.details) && !/Jane|my-secret/.test(ev.extra.details), ev.extra?.details);
-        const mainR = require('fs').readFileSync(pathT.join(require('./helpers').ROOT, 'src/main.ts'), 'utf8');
-        const rendR = require('fs').readFileSync(pathT.join(require('./helpers').ROOT, 'src/renderer.ts'), 'utf8');
-        check('every shown error and warning is reported, and a failed Windows setup with its log',
-          /if \(type === 'error' \|\| type === 'warning'\) reportShown\(/.test(rendR)
-          && /type: 'WslSetupFailed'[^]*?details: `\$\{message\}\\n\\n\$\{setupLog\}`/.test(mainR));
-        check('a retried setup that fails again with new output is reported again, not dropped as a repeat',
-          /createHash\('sha1'\)\.update\(err\.details/.test(mainR) && /\$\{output\}`;/.test(mainR));
-      }
-      {
-        const SVC = require(pathT.join(require('./helpers').ROOT, 'dist/services.js'));
-        const tmp = require('fs').mkdtempSync(pathT.join(require('os').tmpdir(), 'zeltro-svc-'));
-        require('fs').writeFileSync(pathT.join(tmp, 'services.json'),
-          JSON.stringify({ licenseUrl: 'http://fake/verify', licensePublicKey: 'ZmFrZWtleWZha2VrZXlmYWtla2V5ZmFrZWtleWZha2U=' }));
-        const packaged = SVC.loadServices(tmp, {}, true);
-        const dev = SVC.loadServices(tmp, {}, false);
-        check('a packaged build ignores any override of the license key, so nobody can license themselves',
-          packaged.licensePublicKey === 'ygP7E6vb5aekoHiI3nOvLqJF8EzTwc2DbCW1JvofvLk=' && packaged.licenseUrl === 'http://fake/verify'
-          && SVC.loadServices(tmp, { ZELTRO_LICENSE_PUBLIC_KEY: 'x' }, true).licensePublicKey === packaged.licensePublicKey);
-        check('…while a development run may still point at a test key', dev.licensePublicKey.startsWith('ZmFrZ'));
-        require('fs').rmSync(tmp, { recursive: true, force: true });
-      }
-      check('usage events carry only listed, plain fields',
-        JSON.stringify(TEL.usageData({ framework: 'laravel', project: 'acme-corp', app: 'has space', count: 3 })) === '{"framework":"laravel","count":3}');
-      // Umami's session id rotates; the install id is what tells one returning
-      // install from several new ones (Oct 2026).
-      {
-        const ev = TEL.usageEvent('app_start', { days_since_install: 4 }, 'site',
-          { installId: '0f0e0d0c-0b0a-4908-8706-050403020100', release: '1', platform: 'linux', arch: 'x64', osVersion: '6', language: 'en' });
-        check('every usage event carries the install id, and app_start can say how old the install is',
-          ev?.payload?.data?.install_id === '0f0e0d0c-0b0a-4908-8706-050403020100' && ev.payload.data.days_since_install === 4);
-      }
-
-      // The app itself, against the stand-in servers.
-      await win.waitForTimeout(1500);
-      const start = received.usage.find((u) => u.body?.payload?.name === 'app_start');
-      check('launch is counted once the terms are accepted, to the configured site',
-        !!start && start.body.payload.website === 'suite-site' && /ZeltroGUI\//.test(start.ua || ''), JSON.stringify(received.usage[0] || {}));
-      check('a usage event holds no project, host or path', !received.usage.some((u) => /shawn|zeltro-projects|\/home\//.test(JSON.stringify(u.body))));
-
-      await win.evaluate(() => refreshLicense());
-      check('the license bar shows across the top while unlicensed', await win.isVisible(t('license-panel'))
-        && await win.evaluate(() => document.getElementById('license-panel').getBoundingClientRect().width > window.innerWidth * 0.9));
-      await screenshot(win, '36-license-panel');
-      await win.evaluate(() => window.showSettings('license'));
-      await win.waitForSelector(t('license-key'), { state: 'visible', timeout: 8000 });
-      await win.waitForTimeout(400);
-      check('Settings → License shows the install id', /^[0-9a-f-]{36}$/.test((await win.textContent(t('license-install-id'))) || ''));
-
-      await win.fill(t('license-key'), 'not-a-key');
-      await win.click(t('license-activate'));
-      await win.waitForTimeout(600);
-      check('a malformed key is refused before anything is sent', received.license.length === 0);
-
-      await win.fill(t('license-key'), VALID_KEY);
-      await win.click(t('license-activate'));
-      await win.waitForFunction(() => /Acme Test Co/.test(document.getElementById('license-status')?.textContent || ''), null, { polling: 250, timeout: 8000 });
-      const sent = received.license[received.license.length - 1] || {};
-      check('the key is checked with the license server: key, install id, version and OS only',
-        sent.key === VALID_KEY && /^[0-9a-f-]{36}$/.test(sent.install_id) && !!sent.app_version && !!sent.platform
-        && Object.keys(sent).sort().join() === 'app_version,install_id,key,platform', JSON.stringify(Object.keys(sent)));
-      check('a valid key hides the license panel', !(await win.isVisible(t('license-panel'))));
-      check('…and the reminder on the project-creation screens',
-        await win.evaluate(() => [...document.querySelectorAll('[data-license-nag]')].every((e) => e.style.display === 'none')));
-      await screenshot(win, '37-license-settings');
-      const stored = require('fs').readFileSync(pathT.join(require('./helpers').testUserDataDir(), 'license.json'), 'utf8');
-      check('the key is not stored in plain text', !stored.includes(VALID_KEY.slice(15)));
-
-      await win.evaluate(() => { window.__realConfirm = window.confirm; window.confirm = () => true; });
-      await win.click(t('license-remove'));
-      await win.waitForTimeout(500);
-      check('removing the key brings the panel back', await win.isVisible(t('license-panel'))
-        && await win.evaluate(() => [...document.querySelectorAll('[data-license-nag]')].every((e) => e.style.display === '')));
-      await win.fill(t('license-key'), DISABLED_KEY);
-      await win.click(t('license-activate'));
-      await win.waitForTimeout(1200);
-      check('a disabled key says so, and the panel stays',
-        /disabled/i.test((await win.textContent(t('license-status'))) || '') && await win.isVisible(t('license-panel')));
-      await win.click(t('license-remove'));
-      await win.waitForTimeout(400);
-      await win.evaluate(() => { window.confirm = window.__realConfirm; window.closeAllModals(); });
-
-      // An error in the page is reported, scrubbed.
-      await win.evaluate(() => setTimeout(() => { throw new Error('boom reading /home/shawn/zeltro-projects/acme-corp/app.js'); }, 0));
-      await win.waitForTimeout(2000);
-      const report = received.errors.find((e) => e.body.includes('boom reading'));
-      check('an uncaught error in the page is reported to the error tracker',
-        !!report && /sentry_key=suitekey/.test(report.auth || ''), String(received.errors.length));
-      check('…with no username, path or project in it', !!report && !/shawn|acme-corp/.test(report.body));
-
-      // The terms: shown when not yet agreed to, and not closable any other way.
-      const uiPath = pathT.join(require('./helpers').testUserDataDir(), 'ui-settings.json');
-      const ui = JSON.parse(require('fs').readFileSync(uiPath, 'utf8'));
-      require('fs').writeFileSync(uiPath, JSON.stringify({ ...ui, termsAccepted: 'an-older-version' }));
-      await win.evaluate(() => maybeAskTerms());
-      await win.waitForTimeout(300);
-      check('terms not yet agreed to are asked for', await win.isVisible('#terms-modal.show'));
-      await screenshot(win, '38-terms');
-      await win.evaluate(() => { window.closeAllModals(); closeModal(); });
-      check('the terms cannot be closed without an answer', await win.isVisible('#terms-modal.show'));
-      await win.click(t('terms-accept'));
-      await win.waitForTimeout(300);
-      check('agreeing records the current terms and closes the window',
-        !(await win.isVisible('#terms-modal.show'))
-        && JSON.parse(require('fs').readFileSync(uiPath, 'utf8')).termsAccepted === ui.termsAccepted);
     }
 
     // --- Installers -----------------------------------------------------
@@ -5518,36 +4756,31 @@ async function run() {
       }
     }
 
-    // --- The Windows installer ------------------------------------------
-    //
-    // A real NSIS .exe built on GitHub's Windows runner, replacing the
-    // PowerShell route for customers. Unsigned by choice, so SmartScreen warns;
-    // everything else should be as a proper install is.
+    // --- Open source, Linux only, nothing sent home (Dec 2026) -------------
     {
       const pkg = JSON.parse(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8'));
-      const nsis = pkg.build?.nsis || {};
-      check('the Windows build is an NSIS installer',
-        (pkg.build?.win?.target || []).some((x) => (x.target || x) === 'nsis'), JSON.stringify(pkg.build?.win));
-      // Admin once, in the installer, which turns WSL on too (Nov 2026, 1a1ef66).
-      check('it installs for every user, asking for admin once in the installer, with its pages shown',
-        nsis.oneClick === false && nsis.perMachine === true, JSON.stringify(nsis));
-      check('it makes Start Menu and Desktop shortcuts and offers to launch',
-        nsis.createStartMenuShortcut && nsis.createDesktopShortcut && nsis.runAfterFinish);
-      check('uninstalling keeps the person\'s settings', nsis.deleteAppDataOnUninstall === false);
-      check('the installer asks for a language, in every one NSIS has of ours',
-        nsis.multiLanguageInstaller && nsis.displayLanguageSelector
-        && ['en_US', 'es_ES', 'pt_BR', 'fr_FR', 'de_DE', 'zh_CN', 'ja_JP'].every((l) => (nsis.installerLanguages || []).includes(l)));
-      const nsh = fsMod.readFileSync(pathMod.join(ROOT, nsis.include || 'packaging/installer.nsh'), 'utf8');
-      check('the installer hands its language to the app', /installer-language\.txt/.test(nsh) && /\$LANGUAGE/.test(nsh));
       const mainW = fsMod.readFileSync(pathMod.join(ROOT, 'src/main.ts'), 'utf8');
-      check('the app maps each installer language back to its own',
-        [[1033, 'en'], [3082, 'es'], [1046, 'pt'], [1036, 'fr'], [1031, 'de'], [2052, 'zh-Hans'], [1041, 'ja']]
-          .every(([id, code]) => new RegExp(`${id}: '${code}'`).test(mainW)));
-      check('installed copies update from the public zeltro-releases repo',
-        (pkg.build?.publish || []).some((p) => p.provider === 'github' && p.repo === 'zeltro-releases')
-        && !!(pkg.dependencies || {})['electron-updater']);
-      // Otherwise moving from the PowerShell install to the installer loses
-      // every SSH host and AI profile: Electron names the folder after the app.
+      const rendW = fsMod.readFileSync(pathMod.join(ROOT, 'src/renderer.ts'), 'utf8');
+      const html = fsMod.readFileSync(pathMod.join(ROOT, 'src/index.html'), 'utf8');
+      const lic = fsMod.readFileSync(pathMod.join(ROOT, 'LICENSE'), 'utf8');
+      const readme = fsMod.readFileSync(pathMod.join(ROOT, 'README.md'), 'utf8');
+      const all = mainW + rendW + html;
+      check('the app is MIT licensed, and says so',
+        /^MIT License/.test(lic) && /Cane Bay Computers/.test(lic) && pkg.license === 'MIT'
+        && /\[MIT\]\(LICENSE\)/.test(readme) && /data-testid="footer-source"/.test(html));
+      check('no license keys, terms, purchase or donation anywhere',
+        !/license-activate|license-state|terms-accept|terms-state|showBuyLicense|zeltro\.ai\/(buy|commercial|terms|privacy)|donate|patreon|ko-fi/i.test(all)
+        && !['src/license.ts', 'src/telemetry.ts', 'src/services.ts'].some((f) => fsMod.existsSync(pathMod.join(ROOT, f))));
+      check('nothing is sent home: no usage counts, error reports or starter credit',
+        !/telemetry-event|telemetry-error|stats\.zeltro|errors\.zeltro|license\.zeltro|starter-claim|bugsink|umami/i.test(all)
+        && !/\btrack\(/.test(rendW));
+      check('a problem report opens GitHub issues', /SOURCE_URL = 'https:\/\/github\.com\/CaneBayComputers\/zeltro-gui'/.test(mainW) && /ISSUES_URL = `\$\{SOURCE_URL\}\/issues\/new`/.test(mainW) && /'open-issues'/.test(rendW));
+      check('Linux only: no Windows, WSL or macOS code paths or builds',
+        !/process\.platform === '(win32|darwin)'|WslExecutor|wsl\.exe|osascript|electron-updater/.test(mainW)
+        && !pkg.build.win && !pkg.build.mac && !pkg.build.nsis && !fsMod.existsSync(pathMod.join(ROOT, 'src/wsl.ts')));
+
+      // Otherwise moving from a source install to a package loses every SSH
+      // host and AI profile: Electron names the folder after the app.
       // Run for real against scratch folders: this is the difference between
       // an upgrade and someone's SSH hosts appearing to vanish.
       {
@@ -5584,62 +4817,27 @@ async function run() {
           fsMod.readFileSync(pathMod.join(d, 'zeltro-gui', 'ssh-hosts.json'), 'utf8') === 'current');
         for (const dir of [a, b, c, d]) fsMod.rmSync(dir, { recursive: true, force: true });
       }
-      check('the suite\'s own --user-data-dir is left alone',
-        /hasSwitch\('user-data-dir'\)/.test(mainW) && /prepareUserData\(app\.getPath\('appData'\), fs\)/.test(mainW));
-      // Closed source (Shawn, 2026-09-28): an EULA, free for personal use and a
-      // lifetime commercial license. The metadata and the app's links agree.
-      {
-        const lic = fsMod.readFileSync(pathMod.join(ROOT, 'LICENSE'), 'utf8');
-        const html = fsMod.readFileSync(pathMod.join(ROOT, 'src/index.html'), 'utf8');
-        check('the license is the closed-source EULA, everywhere it is stated',
-          /END USER LICENSE AGREEMENT/.test(lic) && /zeltro\.ai\/commercial/.test(lic) && !/99[.,]99|for US\$\d/.test(lic) && !/PolyForm/.test(lic)
-          && pkg.license === 'SEE LICENSE IN LICENSE'
-          && /data-testid="footer-commercial"[^>]*zeltro\.ai\/commercial/.test(html)
-          && /data-testid="license-buy"[\s\S]{0,80}showBuyLicense\(\)/.test(html)
-          && !/patreon|ko-fi|github\.com\/sponsors/i.test(html));
-        const cats = fsMod.readdirSync(pathMod.join(ROOT, 'src/i18n')).map((f) => fsMod.readFileSync(pathMod.join(ROOT, 'src/i18n', f), 'utf8'));
-        check('no price anywhere in the app: it lives on zeltro.ai only',
-          !/\$\s?\d|\d\s?\$|US\$|99[.,]99/.test(html) && cats.every((c) => !/\$\s?\d|\d\s?\$|US\$|99[.,]99|美元|米ドル/.test(c)));
-      }
-      check('the taskbar matches the installed shortcuts', /setAppUserModelId\('com\.canebaycomputers\.zeltro'\)/.test(mainW));
 
-      // Releases are built on our own machines by scripts/release.sh (Linux
-      // here, macOS and Windows over ssh) and published from here: no CI.
+      // Releases are built here by scripts/release.sh, Linux only, and
+      // published from here: no CI.
       const rel = fsMod.readFileSync(pathMod.join(ROOT, 'scripts/release.sh'), 'utf8');
-      const relMac = fsMod.readFileSync(pathMod.join(ROOT, 'scripts/release-mac.sh'), 'utf8');
-      const relWin = fsMod.readFileSync(pathMod.join(ROOT, 'scripts/release-windows.ps1'), 'utf8');
-      check('releases are built locally, with no GitHub Actions workflow',
-        !fsMod.existsSync(pathMod.join(ROOT, '.github/workflows/build-packages.yml')) && /build_linux/.test(rel) && /build_mac/.test(rel) && /build_windows/.test(rel));
-      check('the Windows installer is built on Windows, as NSIS', /--win nsis --x64/.test(relWin));
-      check('macOS builds both architectures, x64 under Rosetta with an x64 Node',
-        /for arch in arm64 x64/.test(rel) && /arch -x86_64/.test(relMac) && /node-\$ARCH/.test(relMac) && /lipo -archs/.test(relMac));
-      check('a release carries what installed copies need to update',
-        /Zeltro-Setup-\$VERSION\.exe\.blockmap/.test(rel) && /windows\/latest\.yml/.test(rel) && /Zeltro-Setup-\$VERSION\.exe/.test(rel));
-      check('every release also carries the installer as Zeltro-Setup.exe, for the website\'s download link',
-        /cp "\$OUT\/windows\/Zeltro-Setup-\$VERSION\.exe" "\$OUT\/windows\/Zeltro-Setup\.exe"/.test(rel));
-      check('each package\'s version is the release tag\'s',
-        /npm version --no-git-tag-version --allow-same-version "\$VERSION"/.test(rel)
-        && /npm version --no-git-tag-version --allow-same-version "\$VERSION"/.test(relMac) && /allow-same-version \$Version/.test(relWin));
-      check('every build ships protected code', [rel, relMac, relWin].every((x) => /npm run protect/.test(x))
-        && /"pack": "npm run build-ts && npm run protect && electron-builder --dir"/.test(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8')));
-      check('releases are published to the public zeltro-releases repo, and only the newest stays',
+      check('releases are built locally for Linux, with no GitHub Actions workflow',
+        !fsMod.existsSync(pathMod.join(ROOT, '.github/workflows/build-packages.yml')) && /build_linux/.test(rel)
+        && !/build_mac|build_windows|ZR_MAC|ZR_WIN/.test(rel));
+      check('a release carries latest.yml, which installed copies read to find it',
+        /printf 'version: %s/.test(rel) && /"\$OUT\/latest\.yml"/.test(rel) && /RELEASES_LATEST}\/latest\.yml/.test(mainW));
+      check('each package\'s version is the release tag\'s', /npm version --no-git-tag-version --allow-same-version "\$VERSION"/.test(rel));
+      check('the source is built as it is: no obfuscation step',
+        !/npm run protect|obfuscat|bytenode/.test(rel + JSON.stringify(pkg)) && !fsMod.existsSync(pathMod.join(ROOT, 'scripts/protect.js')));
+      check('releases are published to zeltro-releases, and only the newest stays',
         /RELEASES_REPO=CaneBayComputers\/zeltro-releases/.test(rel) && /gh release delete "\$old"/.test(rel) && /--latest/.test(rel));
-      check('nothing is published unless every platform built', /missing \$f/.test(rel) && rel.indexOf('missing $f') < rel.indexOf('publish_all() {'));
-      check('no source goes into any platform\'s package',
-        ['files', 'linux', 'win'].every((k) => (k === 'files' ? pkg.build.files : pkg.build[k].files).includes('!src/**/*.ts')));
-      // A clean Windows machine has no Visual C++ runtime, and onnxruntime
-      // (dictation) cannot load without it. It ships app-local, beside the module.
-      check('the Windows build ships the Visual C++ runtime beside onnxruntime',
-        /msvcp140\.dll/.test(relWin) && /msvcp140_1\.dll/.test(relWin) && /vcruntime140\.dll/.test(relWin) && /vcruntime140_1\.dll/.test(relWin)
-        && /onnxruntime-node\\bin\\napi-v6\\win32\\x64/.test(relWin));
-      const pkgU = JSON.parse(fsMod.readFileSync(pathMod.join(ROOT, 'package.json'), 'utf8'));
+      check('nothing is published unless every package built', /missing \$f/.test(rel) && rel.indexOf('missing $f') < rel.indexOf('publish_all() {'));
       check('native libraries are unpacked from the asar so the OS can load them',
         ['node_modules/sharp/**', 'node_modules/@img/**', 'node_modules/onnxruntime-node/**']
-          .every((g) => (pkgU.build.asarUnpack || []).includes(g)));
-      check('each package carries only its own platform\'s onnxruntime',
-        (pkgU.build.win.files || []).some((f) => /onnxruntime-node.*linux/.test(f))
-        && (pkgU.build.linux.files || []).some((f) => /onnxruntime-node.*win32/.test(f))
-        && (pkgU.build.linux.files || []).some((f) => /providers_cuda/.test(f)));
+          .every((g) => (pkg.build.asarUnpack || []).includes(g)));
+      check('the Linux packages carry only Linux\'s onnxruntime, without the GPU providers',
+        (pkg.build.linux.files || []).some((f) => /onnxruntime-node.*win32/.test(f))
+        && (pkg.build.linux.files || []).some((f) => /providers_cuda/.test(f)));
 
       // The Updates panel for an installed copy: a version, a download, a restart.
       const rows = await win.evaluate(() => ({
@@ -5662,7 +4860,6 @@ async function run() {
       /^Exec=zeltro-gui$/m.test(desktop), desktop.match(/^Exec=.*$/m)?.[0] || '');
   } finally {
     await app.close();
-    fakeServer.close();
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);
